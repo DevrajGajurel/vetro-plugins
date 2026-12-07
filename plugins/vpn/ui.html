@@ -72,7 +72,8 @@ function showProfiles(d){var s=$('profile'),t=$('profiles'),list=d.profiles||[];
   tr.appendChild(el('td',p.error?'cannot be used: '+p.error:p.endpoint+' · '+kind(p)+(p.dns.length?' · DNS '+p.dns.join(', '):''),p.error?'bad':'note'));
   var b=el('button','Remove');b.onclick=function(){removeProfile(p.name,b)};var td=el('td');td.appendChild(b);tr.appendChild(td);t.appendChild(tr)});
  s.value=chosen?d.profile:''}
-function show(d){data=d;var ok=d.installed!==false;$('missing').hidden=ok;ids.forEach(function(id){$(id).disabled=!ok||busy});
+function show(d){data=d;var ok=d.installed!==false&&!d.refused;$('missing').hidden=d.installed!==false;ids.forEach(function(id){$(id).disabled=!ok||busy});
+ if(d.refused){$('status').textContent=d.error||'This TV refused to run the VPN program.';$('status').className='bad';$('detail').textContent='';$('token').textContent='';return}
  if(!ok){$('status').textContent='The VPN program is not installed.';$('status').className='bad';$('detail').textContent='';$('token').textContent='';
   var li=d.lastInstall&&d.lastInstall.result;$('missingText').textContent=!d.canDownload?'No download is configured in this Shard version. Install nordtv into /opt/nordtv by hand (see the Shard README).':'nordtv is downloaded from the address pinned in this Shard and installed only if its SHA-256 matches.'+(li&&li!=='installed'&&li!=='current'?' Last attempt: '+li+'.':'');$('install').hidden=!d.canDownload;return}
  $('provider').value=d.provider==='wireguard'?'wireguard':'nordvpn';showProfiles(d);

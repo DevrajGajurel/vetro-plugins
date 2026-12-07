@@ -13,6 +13,17 @@ The token and the profiles, keys included, are kept on the TV only and never sho
 click to confirm) turns the VPN off and deletes the token, every profile, the settings and the log, as after a fresh
 install; the VPN program stays.
 
+> [!WARNING]
+> **TVs whose firmware runs only programs signed by Samsung are not supported yet.** The VPN program (`nordtv`) is
+> not signed by Samsung, so on these TVs the kernel logs `file … is not signed` and every start fails with
+> *Operation not permitted*. This is not only Tizen 9 and later: it was reported on a QN85F (2025) in
+> [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
+> [vetro#364](https://github.com/andrearicci93/vetro/issues/364), on a QN85D still on Tizen 8 in
+> [vetro#364](https://github.com/andrearicci93/vetro/issues/364), and on an S90H on Tizen 10 in
+> [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1). Moving the file does not help. Since 1.1.2 the
+> tab says so instead of showing the shell's error, and the Shard stops trying to connect. Supporting these TVs needs
+> the VPN program rewritten for the TV's own signed .NET runtime, as Vetro's launcher is.
+
 ## Full tunnel or split
 
 A profile's `AllowedIPs` decides what goes through the VPN:
@@ -148,7 +159,7 @@ All through `ctx.execute`, as root.
 
 | When | Command | Why |
 | --- | --- | --- |
-| before every command below | `umask 077`; `chmod 700 /opt/nordtv`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/nordtv/nordtv` and `/opt/nordtv/profiles`; `stat -c %u /dev/shm/nordtv.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/nordtv/nordtv` and `/dev/shm/nordtv.d/nordtv`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/nordtv.d` | keep the folders root-only and stage the program where it runs |
+| before every command below | `umask 077`; `chmod 700 /opt/nordtv`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/nordtv/nordtv` and `/opt/nordtv/profiles`; `stat -c %u /dev/shm/nordtv.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/nordtv/nordtv` and `/dev/shm/nordtv.d/nordtv`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/nordtv.d`; after a new copy, or while `/dev/shm/nordtv.d/refused` exists, `nordtv version` once: exit code 126 creates that file and stops the command, any other removes it | keep the folders root-only, stage the program where it runs, and find out whether the TV runs it at all (see the warning at the top) |
 | 15 s after the Shard starts, then every 2 minutes while it has not worked, and on **Download and install**; one at a time, never during another change | `mkdir -p /opt/nordtv`; if the binary or its pinned hash is missing: `find` removes leftovers of an interrupted install older than 5 minutes; `mktemp` twice in `/opt/nordtv`, `curl -fsSL --max-time 90` the URL above into the first, `sha256sum` check of that file, `gunzip` of that same file into the second, `chmod 700`, `mv` to `/opt/nordtv/nordtv`, write the hash to `/opt/nordtv/.source` | install the pinned binary (nothing is downloaded when it is already there) |
 | page opens, **Refresh**, every 60 s | `cat /opt/nordtv/.source`, `nordtv state` (page: `nordtv status -json`) | read the state and the profiles (never their keys), and whether the pinned binary is the one installed; `status` also asks NordVPN for the public IP |
 | country list (NordVPN only) | `nordtv countries` | names for the country picker |
@@ -160,7 +171,8 @@ All through `ctx.execute`, as root.
 | **Reset VPN** | `nordtv stop`, then `rm -f /opt/nordtv/token /opt/nordtv/token.new /opt/nordtv/config /opt/nordtv/log` and `rm -rf /opt/nordtv/profiles` | back to a fresh install; the binary and `.source` stay, so nothing is downloaded again |
 | every 60 s, only when "VPN on" and "Keep connected" are saved, the provider has what it needs (a token, or a valid chosen profile) and the tunnel is down and not connecting | `nordtv start` | reconnect after a restart or a drop; a failed start waits 2 minutes |
 | every 60 s, when it will not reconnect (VPN off, Keep connected off, or nothing to connect with) and the tunnel is down and not connecting | `iptables -n -L NORDTV`, `iptables -t nat -n -L NORDTV_DNS`, `ip6tables -n -L NORDTV`, `ip rule`; only if one of them shows nordtv's rules and no `nordtv up` is starting (`/proc/*/cmdline`): `nordtv down` | remove what a crashed `nordtv` left, so its kill switch cannot keep the TV offline |
-| the Shard is switched off | `nordtv down` | stop the VPN and remove everything it created, keeping "VPN on" saved so it comes back with the Shard |
+| the Shard is switched off | `nordtv down` | stop the VPN and remove everything it created, keeping "VPN on" saved so it comes back with the Shard; Vetro 0.7.1 and later wait for it before starting the Shard again |
+| the root agent connects (Vetro 0.7.1 and later tell the Shard) | the check of the 60 s row, 1 s later | reconnect soon after a restart of the TV, without waiting for the next minute |
 
 `NAME` is checked before use: letters, digits, `-` and `_`, up to 32. **The token and a profile's text are never on a
 command line.** Every command above reaches the root agent as `sh -c TEXT`, and any process on the TV can read
@@ -207,13 +219,16 @@ Nothing is sent anywhere else, and nothing about the TV, the user or the network
 `/opt/nordtv`, root only (folders `0700`, files `0600`, binary `0700`): `config` (provider, profile, country, kill
 switch, "VPN on", "Keep connected"), `token` (the NordVPN access token), `profiles/NAME.conf` (the WireGuard
 configs, keys included), `log`, `.source` (hash of the installed `.gz`), `nordtv`. `/dev/shm/nordtv.d`, root only,
-in memory: `nordtv` (the running copy), `lock`, `pid`, `server`, `mode`. The Shard does not use `ctx.config`. Removing the Shard leaves `/opt/nordtv`: use **Reset VPN** first to
+in memory: `nordtv` (the running copy), `lock`, `pid`, `server`, `mode`, and `refused` while the TV refuses to run it. The Shard does not use `ctx.config`. Removing the Shard leaves `/opt/nordtv`: use **Reset VPN** first to
 delete the token and the profiles, or `rm -rf /opt/nordtv` to remove everything.
 
 ## Tested
 
 Only on one TV: Samsung QE43Q60BAUXXN (Q60B, 2022, firmware T-NKLBDEUC-1720.7), **Tizen 6.5**, kernel 5.4, ARMv7,
 Vetro 0.5.0, the Shard installed from a file. **Other models and Tizen versions are untested.**
+
+**Does not run** on the QN85F, QN85D (Tizen 8) and S90H (Tizen 10) reported above: their firmware refuses unsigned
+programs (see the warning at the top).
 
 **NordVPN**, on that TV:
 
@@ -264,6 +279,15 @@ from its bundle), with a split copy of the `nas-lan` profile (`AllowedIPs = 10.8
   to the TV's own servers"), and 15 s after the replies came back the tunnel answered and the redirect returned;
 - after `nordtv down` the routes, rules, interfaces and firewall rules were identical to before (checksum);
 - a profile saved from the Shard: its text reached `nordtv` through the handoff file, which was gone afterwards.
+
+**VPN 1.1.2**, on the same TV, on Vetro 0.7.4 (the Shard installed from its bundle):
+
+- a TV that refuses the program, simulated with a `noexec` tmpfs over `/dev/shm/nordtv.d` (exit code 126, as the
+  signature check gives): the tab showed the refusal, **VPN on** and a setting change were refused with it, nothing
+  was started, and the marker was there; with the mount gone, and with a marker planted by hand, the next command ran
+  `nordtv` once, removed the marker and read the state as before;
+- after a restart of the TV, the Shard's first command ran 3 s after the root agent connected (`onAgent`);
+- a new copy of the program in `/dev/shm/nordtv.d`: checked once, then used as before.
 
 **Both:**
 

@@ -115,3 +115,71 @@ test('secrets go through a handoff file, never through the command', async () =>
     assert.deepEqual(fs.readdirSync(dir), []);
     await assert.rejects(new vpn.Vpn(a.execute).setToken(TOKEN), /No folder/);
 });
+
+// 1.1.2: some firmware refuses unsigned programs (vetro-plugins#49, vetro#364, piecifra/nordtv#1). The probe runs a fresh
+// copy once; exit 126 stops the script with __REFUSED__ and a marker, and the Shard says so instead of failing later.
+test('probe: exit 126 leaves a marker and stops the script; a program that runs clears it', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-probe-'));
+    const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir);
+    const bin = path.join(dir, 'nordtv');
+    const run = fresh => execFileSync('sh', ['-c', 'fresh=' + fresh + '\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
+    fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o700 });   // exec fails: the shell gives 126
+    assert.equal(run(1).trim(), '__REFUSED__');
+    assert.ok(fs.existsSync(path.join(dir, 'refused')));
+    assert.equal(run(0).trim(), '__REFUSED__', 'the marker makes every command try again');
+    fs.writeFileSync(bin, '#!/bin/sh\necho 1.1.3\n', { mode: 0o700 });
+    assert.equal(run(0).trim(), '__AFTER__');
+    assert.ok(!fs.existsSync(path.join(dir, 'refused')), 'cleared once it runs');
+    assert.equal(run(0).trim(), '__AFTER__', 'no probe without a fresh copy or a marker');
+    fs.rmSync(dir, { recursive: true });
+});
+
+test('a refused program: shown in the state, no start, no automatic start, no setting written', async () => {
+    const a = agent(s => s.includes('curl -fsSL') ? '__CURRENT__' : '__REFUSED__');
+    const v = new vpn.Vpn(a.execute);
+    const s = await v.read(true);
+    assert.equal(s.refused, true);
+    assert.equal(s.error, vpn.REFUSED);
+    assert.equal(s.installed, true, 'not offered as a download: downloading again would not help');
+    await assert.rejects(v.start({}), /refused to run/);
+    await assert.rejects(v.configure({ killswitch: false }), /refused to run/);
+    await assert.rejects(v.stop(), /refused to run/);
+    assert.deepEqual(await v.supervise(), { started: false });
+    assert.equal(v.autoFailedAt, 0, 'not counted as a failed automatic start');
+    assert.ok(!a.seen.some(s => / start\b| set /.test(s)));
+});
+
+test('an exec refused after the probe still reads as refused', async () => {
+    const a = agent(() => 'sh: line 13: /dev/shm/nordtv.d/nordtv: Operation not permitted');
+    await assert.rejects(new vpn.Vpn(a.execute).read(false), /refused to run/);
+});
+
+// Vetro 0.7.1+ waits for an asynchronous stop() and tells a Shard when the root agent comes back (onAgent).
+function shard(execute) { return vpn({ execute, dir: '' }); }
+test('stop() returns a promise that waits for `nordtv down` and never rejects', async () => {
+    let downDone = false;
+    const s = shard(cmd => { const t = decode(cmd); return t.includes(' down ') ? new Promise(r => setTimeout(() => { downDone = true; r({ exit_code: 0, stdout: '' }); }, 30)) : Promise.resolve({ exit_code: 0, stdout: '' }); });
+    s.start();
+    const p = s.stop();
+    assert.equal(typeof p.then, 'function');
+    await p;
+    assert.ok(downDone);
+    const failing = shard(() => Promise.reject(new Error('agent gone')));
+    failing.start();
+    await failing.stop();
+});
+
+test('onAgent(true) checks within a second; nothing while switched off or on a disconnect', async () => {
+    const seen = [];
+    const s = shard(cmd => { seen.push(decode(cmd)); return Promise.resolve({ exit_code: 0, stdout: '__SOURCE_' + SHA + '__\n' + state({ enabled: false }) }); });
+    s.onAgent(true);
+    s.start();
+    s.onAgent(false);
+    await new Promise(r => setTimeout(r, 1300));
+    assert.equal(seen.length, 0, 'no check before the Shard starts or on a disconnect');
+    s.onAgent(true);
+    await new Promise(r => setTimeout(r, 1300));
+    assert.ok(seen.some(isState), 'state read 1 s after the agent came back, well before the 15 s first tick');
+    await s.stop();
+});

@@ -19,7 +19,7 @@ var fs = require('fs'), path = require('path'), crypto = require('crypto');
 var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI
 var DIR = '/opt/nordtv', RUNDIR = '/dev/shm/nordtv.d', RUN = RUNDIR + '/nordtv';
 var COUNTRY = /^[A-Z]{2}$/, PROFILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/, PROVIDERS = ['nordvpn', 'wireguard'], MAX_CONF = 8192, TOKEN = /^[A-Za-z0-9_-]{16,256}$/, SHA = /^[0-9a-f]{64}$/, URL_RE = /^https:\/\/[A-Za-z0-9.\/_~%+-]+$/;
-var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, MAX_BODY = 16384;
+var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, AGENT_TICK_MS = 1000, MAX_BODY = 16384;
 
 // /opt/nordtv holds a binary that runs as root, the account token and the profiles: root only. Folders 0700, files
 // 0600, the binary 0700 (the TV's default umask had left the folder 0777). Vetro reaches it only through the root
@@ -27,14 +27,27 @@ var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, MAX_BODY = 16384;
 // the same time never sees it non-executable. The running copy goes to RUNDIR: /dev/shm is writable by everyone,
 // so RUNDIR is used only as a real folder owned by root (anything else there is removed first), and the copy is
 // made inside it.
-var STAGE = 'umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
+// Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro#364, piecifra/nordtv#1) runs only programs
+// Samsung signed: every exec of nordtv fails with "Operation not permitted" (exit 126) and the kernel logs "is not signed".
+// So a fresh copy is run once (`nordtv version`) before anything else; on 126 the script stops with __REFUSED__ and
+// leaves a marker in RUNDIR, and while the marker is there every command tries again (a TV whose check was switched
+// off for this boot runs it at once). RUNDIR is in memory, so a restart starts over.
+var REFUSED_FILE = RUNDIR + '/refused';
+var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
+    '  ' + RUN + ' version >/dev/null 2>&1; rc=$?\n' +
+    '  if [ $rc = 126 ]; then : > ' + REFUSED_FILE + '; echo __REFUSED__; exit 0; fi\n' +
+    '  rm -f ' + REFUSED_FILE + '\nfi\n';
+var REFUSED = 'This TV refused to run the VPN program: its firmware runs only programs signed by Samsung, as ' +
+    'some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';
+var STAGE ='umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
     'for f in ' + DIR + '/*; do case "$f" in ' + DIR + '/nordtv|' + DIR + '/nordtv.new*) ;; *) [ -f "$f" ] && chmod 600 "$f";; esac; done\n' +
     'chmod 700 ' + DIR + '/nordtv ' + DIR + '/profiles 2>/dev/null\n' +
     '[ -x ' + DIR + '/nordtv ] || { echo __NOBIN__; exit 0; }\n' +
     'if [ -L ' + RUNDIR + ' ] || [ ! -d ' + RUNDIR + ' ] || [ "$(stat -c %u ' + RUNDIR + ')" != 0 ]; then rm -rf ' + RUNDIR + '; mkdir -m 700 ' + RUNDIR + ' || { echo __NORUNDIR__; exit 1; }; fi\n' +
     'chmod 700 ' + RUNDIR + '\n' +
-    'a=$(md5sum < ' + DIR + '/nordtv); b=$(md5sum 2>/dev/null < ' + RUN + ')\n' +
-    'if [ "$a" != "$b" ]; then cp ' + DIR + '/nordtv ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fi\nchmod 700 ' + RUN + '\ncd /\n';
+    'a=$(md5sum < ' + DIR + '/nordtv); b=$(md5sum 2>/dev/null < ' + RUN + '); fresh=0\n' +
+    'if [ "$a" != "$b" ]; then cp ' + DIR + '/nordtv ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fresh=1; fi\nchmod 700 ' + RUN + '\n' +
+    PROBE + 'cd /\n';
 
 // Node 4.4 has a Buffer.from inherited from Uint8Array that does not take a string; Node 5.10+ has the real one.
 function bytes(s) { return Buffer.from && Buffer.from !== Uint8Array.from ? Buffer.from(s) : new Buffer(s); }
@@ -67,7 +80,17 @@ function lastJson(out) {
 }
 function failure(r, fallback) {
     var text = String(r && (r.stderr || r.stdout) || '').trim().split('\n').filter(function (l) { return l && l.indexOf('sendmmsg') < 0; }).slice(-3).join(' · ');
+    if (/nordtv: Operation not permitted/.test(text)) return new Error(REFUSED);   // refused after the check (see PROBE)
     return new Error(text || fallback);
+}
+// A staged script stops before running nordtv when it is missing (__NOBIN__) or the TV refuses to run it
+// (__REFUSED__); either way the command did nothing, so the caller must not read its output as a result.
+function ran(self, r) {
+    var out = r && r.stdout || '';
+    if (/__NOBIN__/.test(out)) throw new Error('The VPN program is not installed');
+    if (/__REFUSED__/.test(out)) { self.refused = true; throw new Error(REFUSED); }
+    self.refused = false;
+    return r;
 }
 function validate(o) {
     o = o || {}; var out = {};
@@ -97,7 +120,7 @@ function checkChoice(o, s) {
     if (p.error) throw new Error('Profile ' + profile + ': ' + p.error);
 }
 
-function Vpn(execute, bin, dir) { this.execute = execute; this.bin = bin || BINARY; this.dir = dir || ''; this.busy = false; this.countryList = null; this.autoFailedAt = 0; this.lastAuto = null; this.lastInstall = null; this.last = null; this.installing = null; this.needInstall = true; }
+function Vpn(execute, bin, dir) { this.execute = execute; this.bin = bin || BINARY; this.dir = dir || ''; this.busy = false; this.countryList = null; this.autoFailedAt = 0; this.lastAuto = null; this.lastInstall = null; this.last = null; this.installing = null; this.needInstall = true; this.refused = false; }
 function lock(self, work) {
     if (self.busy) return Promise.reject(new Error('VPN change already in progress'));
     self.busy = true;
@@ -134,6 +157,8 @@ Vpn.prototype.read = function (withIp) {
     return this.execute(wrap(script), withIp ? 20000 : 10000).then(function (r) {
         var canDownload = !!installScript(self.bin);
         if (/__NOBIN__/.test(r.stdout || '')) { self.needInstall = true; return (self.last = { installed: false, canDownload: canDownload, lastInstall: self.lastInstall }); }
+        if (/__REFUSED__/.test(r.stdout || '')) { self.refused = true; return (self.last = { installed: true, refused: true, error: REFUSED, canDownload: canDownload, lastInstall: self.lastInstall }); }
+        self.refused = false;
         var s = lastJson(r.stdout); if (!s) throw failure(r, 'VPN state unreadable');
         var src = /__SOURCE_([0-9a-f]*)__/.exec(r.stdout || '');
         self.needInstall = canDownload && !!src && src[1] !== self.bin.sha256;
@@ -145,7 +170,7 @@ Vpn.prototype.countries = function () {
     var self = this;
     if (this.countryList) return Promise.resolve(this.countryList);
     return this.execute(wrap(STAGE + RUN + ' countries'), 25000).then(function (r) {
-        if (/__NOBIN__/.test(r.stdout || '')) throw new Error('The VPN program is not installed');
+        ran(self, r);
         var list = String(r.stdout || '').split('\n').map(function (l) { var p = l.split('\t'); return p.length === 2 && COUNTRY.test(p[0]) ? { code: p[0], name: p[1].trim() } : null; }).filter(Boolean);
         if (!list.length) throw failure(r, 'Country list unavailable');
         return (self.countryList = list);
@@ -157,10 +182,11 @@ Vpn.prototype.start = function (opts) {
     return lock(this, function () {
         return self.read(false).then(function (before) {
             if (!before.installed) throw new Error('The VPN program is not installed');
+            if (before.refused) throw new Error(REFUSED);
             checkChoice(o, before);
             return self.execute(wrap(STAGE + settingsScript(o) + RUN + ' start 2>&1'), 90000);
         }).then(function (r) {
-            if (/__NOBIN__/.test(r.stdout || '')) throw new Error('The VPN program is not installed');
+            ran(self, r);
             return self.read(true).then(function (s) {
                 if (!s.running) throw failure(r, 'VPN did not start');
                 if (o.provider !== undefined && s.provider !== o.provider) throw new Error('Provider not confirmed');
@@ -175,7 +201,7 @@ Vpn.prototype.start = function (opts) {
 Vpn.prototype.stop = function () {
     var self = this;
     return lock(this, function () {
-        return self.execute(wrap(STAGE + RUN + ' stop 2>&1'), 30000).then(function () { return self.read(false); }).then(function (s) {
+        return self.execute(wrap(STAGE + RUN + ' stop 2>&1'), 30000).then(function (r) { ran(self, r); return self.read(false); }).then(function (s) {
             if (s.running) throw new Error('VPN still running');
             return s;
         });
@@ -186,11 +212,13 @@ Vpn.prototype.configure = function (opts) {
     try { o = validate(opts); } catch (e) { return Promise.reject(e); }
     return this.read(false).then(function (s) {
         if (!s.installed) throw new Error('The VPN program is not installed');
+        if (s.refused) throw new Error(REFUSED);
         if (s.running) checkChoice(o, s);   // while off, WireGuard may be picked before a profile is added
         var restart = s.running && ['provider', 'profile', 'country', 'killswitch'].some(function (k) { return o[k] !== undefined && o[k] !== s[k]; });
         if (restart) return self.start(o);
         return lock(self, function () {
             return self.execute(wrap(STAGE + settingsScript(o)), 15000).then(function (r) {
+                ran(self, r);
                 if (r.exit_code !== 0) throw failure(r, 'Settings not saved');
                 return self.read(false);
             });
@@ -225,7 +253,7 @@ Vpn.prototype.addProfile = function (name, conf) {
     if (bytes(conf).length > MAX_CONF) return Promise.reject(new Error('The .conf is too large'));
     return lock(this, function () {
         return handoff(self, conf, function (f) { return self.execute(wrap(STAGE + RUN + ' profile add ' + name + ' < ' + f + ' 2>&1; rm -f ' + f), 15000); }).then(function (r) {
-            if (/__NOBIN__/.test(r.stdout || '')) throw new Error('The VPN program is not installed');
+            ran(self, r);
             if (r.exit_code !== 0 || !/saved profile/.test(r.stdout || '')) throw failure(r, 'Profile not saved');
             return self.read(false);
         });
@@ -238,6 +266,7 @@ Vpn.prototype.removeProfile = function (name) {
         if (s.running && s.provider === 'wireguard' && s.profile === name) throw new Error('This profile is in use: turn the VPN off or pick another profile first');
         return lock(self, function () {
             return self.execute(wrap(STAGE + RUN + ' profile remove ' + name + ' 2>&1'), 15000).then(function (r) {
+                ran(self, r);
                 if (r.exit_code !== 0) throw failure(r, 'Profile not removed');
                 return self.read(false);
             });
@@ -251,7 +280,7 @@ Vpn.prototype.setToken = function (token) {
         return handoff(self, token.trim() + '\n', function (f) {
             return self.execute(wrap(STAGE + 'umask 077\nmkdir -p ' + DIR + '\ncat ' + f + ' > ' + DIR + '/token.new && mv -f ' + DIR + '/token.new ' + DIR + '/token\nrm -f ' + f + '\n' + RUN + ' verify'), 30000);
         }).then(function (r) {
-            if (/__NOBIN__/.test(r.stdout || '')) throw new Error('The VPN program is not installed');
+            ran(self, r);
             var v = lastJson(r.stdout); if (!v) throw failure(r, 'Token check unavailable');
             return self.read(false).then(function (s) { s.tokenCheck = v; return s; });
         });
@@ -265,12 +294,19 @@ Vpn.prototype.reset = function () {
     var self = this;
     return lock(this, function () {
         return self.execute(wrap(STAGE + RESET), 30000).then(function (r) {
-            if (/__NOBIN__/.test(r.stdout || '')) throw new Error('The VPN program is not installed');
+            ran(self, r);
             if (!/__RESET__/.test(r.stdout || '')) throw failure(r, 'Reset not confirmed');
             self.lastAuto = null; self.autoFailedAt = 0;
             return self.read(false);
         });
     });
+};
+
+// The root agent came back (Vetro restarted, or the agent was restarted): waits that only stood for its absence end,
+// so the next tick installs and reconnects at once instead of up to 2 minutes later.
+Vpn.prototype.agentBack = function () {
+    this.autoFailedAt = 0;
+    if (this.lastInstall && this.lastInstall.result === 'failed') this.lastInstall.at = 0;
 };
 
 // Removes what a crashed nordtv left behind (see LEFTOVER). Resolves true when it did.
@@ -291,7 +327,7 @@ Vpn.prototype.supervise = function () {
     if (this.busy || Date.now() - this.autoFailedAt < RETRY_MS) return Promise.resolve({ started: false });
     return this.read(false).then(function (s) {
         var ready = s.ready !== undefined ? s.ready : s.hasToken;   // binaries before 1.1 report only hasToken
-        if (!s.installed || s.running || s.connecting) return { started: false };
+        if (!s.installed || s.refused || s.running || s.connecting) return { started: false };
         if (!s.enabled || !s.autostart || !ready) return self.clearLeftovers().then(function (cleaned) { return { started: false, cleaned: cleaned }; });
         return self.start({}).then(function (after) { self.lastAuto = { at: Date.now(), ok: true }; return { started: true, state: after }; },
             function (e) { self.autoFailedAt = Date.now(); self.lastAuto = { at: Date.now(), ok: false, error: e.message }; throw e; });
@@ -317,9 +353,16 @@ function loadPage(ctx) {
     return '<!doctype html><meta charset="utf-8"><p>Page file missing: reinstall this Shard.</p>';
 }
 module.exports = function (ctx) {
-    var vpn = new Vpn(ctx.execute, null, ctx.dir), page = null, timer = null, first = null, stopped = true;
+    var vpn = new Vpn(ctx.execute, null, ctx.dir), page = null, timer = null, first = null, soon = null, stopped = true;
     function noop() { /* recorded in lastInstall / lastAuto; the root agent may not be up yet */ }
-    function tick() { if (stopped) return; vpn.maybeInstall().catch(noop).then(function () { if (!stopped) return vpn.supervise(); }).catch(noop); }
+    // One tick at a time: two supervise() calls could both see the tunnel down, and the second start would fail on
+    // the lock and count as a failed automatic start (onAgent adds a tick beside the timer's).
+    var ticking = false;
+    function tick() {
+        if (stopped || ticking) return;
+        ticking = true;
+        vpn.maybeInstall().catch(noop).then(function () { if (!stopped) return vpn.supervise(); }).catch(noop).then(function () { ticking = false; });
+    }
     function reply(res, p) { p.then(function (d) { json(res, d); }, function (e) { json(res, { ok: false, error: String(e && e.message || e) }, 409); }); }
     return {
         start: function () {
@@ -335,12 +378,20 @@ module.exports = function (ctx) {
         // Switching the Shard off takes the VPN down with it: `nordtv down` stops the tunnel and removes every route,
         // rule, firewall chain and the nordtun interface it made, but keeps "VPN on" saved. Switching the Shard on
         // again, or Vetro restarting, brings it back when "Keep connected" is on. Only the page's VPN switch
-        // (`nordtv stop`) turns it off for good.
+        // (`nordtv stop`) turns it off for good. The promise lets Vetro 0.7.1 and later wait for the `down` before it
+        // starts the Shard again (switched off and on at once) or exits (up to 4 s); it never rejects.
         stop: function () {
-            stopped = true; clearTimeout(first); clearInterval(timer); page = null;
-            try { ctx.execute(wrap(STAGE + RUN + ' down >/dev/null 2>&1; true'), 30000).catch(function () { /* nothing to undo */ }); } catch (e) { /* no exec: nothing ran */ }
+            stopped = true; clearTimeout(first); clearTimeout(soon); clearInterval(timer); page = null;
+            try { return ctx.execute(wrap(STAGE + RUN + ' down >/dev/null 2>&1; true'), 30000).then(noop, noop); } catch (e) { return null; /* no exec: nothing ran */ }
         },
-        status: function () { var s = vpn.last || {}; return { running: !!s.running, connecting: !!s.connecting, provider: s.provider || null, server: s.server || null, installed: s.installed !== false, updatePending: !!s.updatePending }; },
+        // Vetro 0.7.1 and later: the root agent came (true) or went (false). When it comes, check within a second
+        // instead of at the next tick: after a restart of the TV the agent connects well after the Shard starts.
+        onAgent: function (connected) {
+            if (!connected || stopped) return;
+            vpn.agentBack();
+            clearTimeout(soon); soon = setTimeout(tick, AGENT_TICK_MS);
+        },
+        status: function () { var s = vpn.last || {}; return { running: !!s.running, connecting: !!s.connecting, provider: s.provider || null, server: s.server || null, installed: s.installed !== false, refused: !!s.refused, updatePending: !!s.updatePending }; },
         route: function (req, res, sub) {
             if (sub === 'ui' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(page || ''); return true; }
             if (sub === 'state' && req.method === 'GET') { reply(res, vpn.read(true)); return true; }
@@ -369,3 +420,5 @@ module.exports.RESET = RESET;
 module.exports.BINARY = BINARY;
 module.exports.LEFTOVER = LEFTOVER;
 module.exports.RUN = RUN;
+module.exports.REFUSED = REFUSED;
+module.exports.PROBE = PROBE;
