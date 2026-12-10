@@ -8,16 +8,21 @@
 //    unless its SHA-256 is BINARY.sha256, unpacks it and records the checksum in /opt/nordtv/.source. This runs at
 //    start, from the page, and again every 2 minutes while it has not succeeded (an update waiting for the Wi-Fi),
 //    never on every call, so a slow download cannot hold Vetro's command queue.
-//  - Before each command it is copied to /dev/shm/nordtv.d, a root-only folder in memory where the TV lets it run
-//    (also after every boot); the binary keeps its lock and pid files there too.
+//  - Before each command it is copied to /dev/shm/nordtv.d, a root-only folder in memory where older TVs let it run
+//    (also after every boot); the binary keeps its lock and pid files there too. If executing that copy is refused
+//    with exit 126, the Shard installs the small in-memory loader (loader-data.js, source in helpers/uep-loader) and
+//    runs the same pinned program through the signed /usr/bin/dotnet: the loader maps anonymous executable memory,
+//    so UEP has no unsigned file to execute.
 // State lives in the binary's own files (/opt/nordtv/config, token, log); the same commands work from a shell.
 // The token and the profiles' .conf text never go on a command line, where every process on the TV could read them
 // in /proc (the root agent runs each command as `sh -c TEXT`): they are written to a file of their own in this
 // Shard's folder (handoff), which the command reads and deletes. They are never read back: the binary's state lists
 // a profile's endpoint, address, AllowedIPs and DNS, never its keys. Plain ES5: older TVs run Node 4.4.
 var fs = require('fs'), path = require('path'), crypto = require('crypto');
-var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI
+var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6', elfSha256: 'd76b31d08b6cc4796f7fb94d462aef374708b6318c91d6b5f9ad717a5bd167f9' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI; elfSha256 is the program inside it
+var LOADER = require('./loader-data.js');   // the in-memory fallback for firmware that refuses unsigned programs
 var DIR = '/opt/nordtv', RUNDIR = '/dev/shm/nordtv.d', RUN = RUNDIR + '/nordtv';
+var DOTNET = '/usr/bin/dotnet', LOADER_DIR = DIR + '/uep-loader', LOADER_DLL = LOADER_DIR + '/uep-loader.dll', LOADER_CFG = LOADER_DIR + '/uep-loader.runtimeconfig.json', LOADER_MARK = RUNDIR + '/loader';
 var COUNTRY = /^[A-Z]{2}$/, PROFILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/, PROVIDERS = ['nordvpn', 'wireguard'], MAX_CONF = 8192, TOKEN = /^[A-Za-z0-9_-]{16,256}$/, SHA = /^[0-9a-f]{64}$/, URL_RE = /^https:\/\/[A-Za-z0-9.\/_~%+-]+$/;
 var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, AGENT_TICK_MS = 1000, MAX_BODY = 16384;
 
@@ -29,34 +34,64 @@ var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, AGENT_TICK_MS = 1
 // made inside it.
 // Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro#364, piecifra/nordtv#1) runs only programs
 // Samsung signed: every exec of nordtv fails with "Operation not permitted" (exit 126) and the kernel logs "is not signed".
-// So a fresh copy is run once (`nordtv version`) before anything else; on 126 the script stops with __REFUSED__ and
-// leaves a marker in RUNDIR, and while the marker is there every command tries again (a TV whose check was switched
-// off for this boot runs it at once). RUNDIR is in memory, so a restart starts over.
+// A fresh copy is run once (`nordtv version`) before anything else. If that is refused, the Shard falls back to the
+// loader installed from loader-data.js: the signed /usr/bin/dotnet reads nordtv as data, maps anonymous executable
+// memory and jumps to it, so there is no unsigned file for UEP to check. The first success leaves LOADER_MARK; every
+// command then goes through the loader. If both fail, REFUSED_FILE stops the retry loop and the tab explains it.
+// RUNDIR is in memory, so a restart starts over.
 var REFUSED_FILE = RUNDIR + '/refused';
 var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
+    '  rm -f ' + LOADER_MARK + '\n' +
     '  ' + RUN + ' version >/dev/null 2>&1; rc=$?\n' +
-    '  if [ $rc = 126 ]; then : > ' + REFUSED_FILE + '; echo __REFUSED__; exit 0; fi\n' +
-    '  rm -f ' + REFUSED_FILE + '\nfi\n';
-var REFUSED = 'This TV refused to run the VPN program: its firmware runs only programs signed by Samsung, as ' +
-    'some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';
+    '  if [ $rc = 126 ]; then\n' +
+    '    if [ ! -s ' + LOADER_DLL + ' ] || [ ! -s ' + LOADER_CFG + ' ]; then echo __PREPARING__; exit 0; fi\n' +
+    '    if ' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv version >/dev/null 2>&1; then\n' +
+    '      : > ' + LOADER_MARK + '; rm -f ' + REFUSED_FILE + '\n' +
+    '    else\n' +
+    '      : > ' + REFUSED_FILE + '; echo __REFUSED__; exit 0\n' +
+    '    fi\n' +
+    '  else\n    rm -f ' + REFUSED_FILE + '\n  fi\n' +
+    'fi\n';
+var REFUSED = 'This TV refused to run the VPN program, directly and from memory: its firmware runs only programs ' +
+    'signed by Samsung, as some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';
 var STAGE ='umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
     'for f in ' + DIR + '/*; do case "$f" in ' + DIR + '/nordtv|' + DIR + '/nordtv.new*) ;; *) [ -f "$f" ] && chmod 600 "$f";; esac; done\n' +
     'chmod 700 ' + DIR + '/nordtv ' + DIR + '/profiles 2>/dev/null\n' +
     '[ -x ' + DIR + '/nordtv ] || { echo __NOBIN__; exit 0; }\n' +
     'if [ -L ' + RUNDIR + ' ] || [ ! -d ' + RUNDIR + ' ] || [ "$(stat -c %u ' + RUNDIR + ')" != 0 ]; then rm -rf ' + RUNDIR + '; mkdir -m 700 ' + RUNDIR + ' || { echo __NORUNDIR__; exit 1; }; fi\n' +
-    'chmod 700 ' + RUNDIR + '\n' +
+    'chmod 700 ' + RUNDIR + '\nchmod 600 ' + LOADER_DLL + ' ' + LOADER_CFG + ' 2>/dev/null\n' +
+    'if [ -e ' + LOADER_MARK + ' ] && { [ ! -s ' + LOADER_DLL + ' ] || [ ! -s ' + LOADER_CFG + ' ]; }; then rm -f ' + LOADER_MARK + '; fi\n' +
     'a=$(md5sum < ' + DIR + '/nordtv); b=$(md5sum 2>/dev/null < ' + RUN + '); fresh=0\n' +
-    'if [ "$a" != "$b" ]; then cp ' + DIR + '/nordtv ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fresh=1; fi\nchmod 700 ' + RUN + '\n' +
+    'if [ "$a" != "$b" ]; then cp ' + DIR + '/nordtv ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fresh=1; rm -f ' + LOADER_MARK + '; fi\nchmod 700 ' + RUN + '\n' +
+    'vpnrun() { if [ -e ' + LOADER_MARK + ' ]; then ' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv "$@"; else ' + RUN + ' "$@"; fi; }\n' +
     PROBE + 'cd /\n';
 
 // Node 4.4 has a Buffer.from inherited from Uint8Array that does not take a string; Node 5.10+ has the real one.
 function bytes(s) { return Buffer.from && Buffer.from !== Uint8Array.from ? Buffer.from(s) : new Buffer(s); }
+// The loader is two small files under /opt/nordtv/uep-loader, installed before the binary so a TV that refuses
+// unsigned programs has the fallback ready. Both are checked against the SHA-256 pinned in loader-data.js; a failed
+// write leaves the old pair in place and is reported as __LOADER_FAILED__, and the timer tries again.
+function loaderInstallScript() {
+    return 'mkdir -p ' + LOADER_DIR + ' && chmod 700 ' + LOADER_DIR + '\n' +
+        'if [ "$(sha256sum < ' + LOADER_DLL + ' 2>/dev/null | cut -d" " -f1)" = ' + LOADER.dllSha256 + ' ] && [ "$(sha256sum < ' + LOADER_CFG + ' 2>/dev/null | cut -d" " -f1)" = ' + LOADER.cfgSha256 + ' ]; then chmod 600 ' + LOADER_DLL + ' ' + LOADER_CFG + ' 2>/dev/null; echo __LOADER_CURRENT__\n' +
+        'else\n' +
+        '  ok=1\n' +
+        '  rm -f ' + LOADER_DLL + '.new ' + LOADER_CFG + '.new\n' +
+        '  echo ' + LOADER.dllGzB64 + ' | base64 -d | gunzip > ' + LOADER_DLL + '.new || ok=0\n' +
+        '  if [ $ok = 1 ] && [ "$(sha256sum < ' + LOADER_DLL + '.new 2>/dev/null | cut -d" " -f1)" = ' + LOADER.dllSha256 + ' ]; then chmod 600 ' + LOADER_DLL + '.new && mv -f ' + LOADER_DLL + '.new ' + LOADER_DLL + '; else rm -f ' + LOADER_DLL + '.new; ok=0; fi\n' +
+        '  echo ' + LOADER.cfgB64 + ' | base64 -d > ' + LOADER_CFG + '.new || ok=0\n' +
+        '  if [ $ok = 1 ] && [ "$(sha256sum < ' + LOADER_CFG + '.new 2>/dev/null | cut -d" " -f1)" = ' + LOADER.cfgSha256 + ' ]; then chmod 600 ' + LOADER_CFG + '.new && mv -f ' + LOADER_CFG + '.new ' + LOADER_CFG + '; else rm -f ' + LOADER_CFG + '.new; ok=0; fi\n' +
+        '  rm -f ' + LOADER_MARK + ' ' + REFUSED_FILE + '\n' +
+        '  if [ $ok = 1 ]; then echo __LOADER_INSTALLED__; else echo __LOADER_FAILED__; fi\n' +
+        'fi\n';
+}
 // Downloads into a file of its own (mktemp), checks that file's SHA-256 and unpacks that same file into another
 // one of its own, so nothing else can swap the download between the check and gunzip. Runs under lock(), like
 // every change. Leftovers of an install that was cut off (older than 5 minutes) are removed first.
 function installScript(bin) {
     if (!bin || !URL_RE.test(bin.url || '') || !SHA.test(bin.sha256 || '')) return null;
     return 'umask 077\nmkdir -p ' + DIR + ' && chmod 700 ' + DIR + '\n' +
+        loaderInstallScript() +
         'if [ -x ' + DIR + '/nordtv ] && [ "$(cat ' + DIR + '/.source 2>/dev/null)" = ' + bin.sha256 + ' ]; then echo __CURRENT__; exit 0; fi\n' +
         'find ' + DIR + ' -maxdepth 1 -type f \\( -name "nordtv.gz.*" -o -name "nordtv.new.*" \\) -mmin +5 -exec rm -f {} + 2>/dev/null\n' +
         'gz=$(mktemp ' + DIR + '/nordtv.gz.XXXXXX) && new=$(mktemp ' + DIR + '/nordtv.new.XXXXXX) || { echo __NO_TEMP__; exit 0; }\n' +
@@ -70,8 +105,8 @@ function installScript(bin) {
 // connected" is off, and a kill switch left behind would keep the TV off the internet. When such rules exist and no
 // `nordtv up` is starting, `nordtv down` removes them. Only the rules nordtv makes: its chains and table 51820.
 var LEFTOVER = 'if iptables -n -L NORDTV >/dev/null 2>&1 || iptables -t nat -n -L NORDTV_DNS >/dev/null 2>&1 || ip6tables -n -L NORDTV >/dev/null 2>&1 || ip rule | grep -q -e "lookup 51820" -e "lookup 0xca6c"; then\n' +
-    '  for p in /proc/[0-9]*; do tr "\\000" " " < $p/cmdline 2>/dev/null | grep -q -e "^' + RUN + ' up" -e "^/dev/shm/nordtv up" && { echo __STARTING__; exit 0; }; done\n' +
-    '  ' + RUN + ' down >/dev/null 2>&1; echo __CLEANED__\nfi\n';
+    '  for p in /proc/[0-9]*; do tr "\\000" " " < $p/cmdline 2>/dev/null | grep -q -e "^' + RUN + ' up" -e "^/dev/shm/nordtv up" -e "^' + DOTNET + ' .*uep-loader[.]dll .*nordtv up" && { echo __STARTING__; exit 0; }; done\n' +
+    '  vpnrun down >/dev/null 2>&1; echo __CLEANED__\nfi\n';
 function wrap(s) { return 'echo ' + bytes(s).toString('base64') + ' | base64 -d | sh'; }
 function lastJson(out) {
     var lines = String(out || '').trim().split('\n');
@@ -102,12 +137,41 @@ function validate(o) {
 }
 function settingsScript(o) {
     var s = '';
-    if (o.provider !== undefined) s += RUN + ' set provider ' + o.provider + ' >/dev/null\n';
-    if (o.profile !== undefined) s += RUN + ' set profile ' + o.profile + ' >/dev/null || exit 1\n';
-    if (o.country !== undefined) s += RUN + ' set country "' + o.country + '" >/dev/null\n';
-    if (o.killswitch !== undefined) s += RUN + ' set killswitch ' + (o.killswitch ? 'on' : 'off') + ' >/dev/null\n';
-    if (o.autostart !== undefined) s += RUN + ' set autostart ' + (o.autostart ? 'on' : 'off') + ' >/dev/null\n';
+    if (o.provider !== undefined) s += 'vpnrun set provider ' + o.provider + ' >/dev/null\n';
+    if (o.profile !== undefined) s += 'vpnrun set profile ' + o.profile + ' >/dev/null || exit 1\n';
+    if (o.country !== undefined) s += 'vpnrun set country "' + o.country + '" >/dev/null\n';
+    if (o.killswitch !== undefined) s += 'vpnrun set killswitch ' + (o.killswitch ? 'on' : 'off') + ' >/dev/null\n';
+    if (o.autostart !== undefined) s += 'vpnrun set autostart ' + (o.autostart ? 'on' : 'off') + ' >/dev/null\n';
     return s;
+}
+
+// `nordtv start` re-execs os.Executable(), which under the loader is /usr/bin/dotnet, so on the loader path the
+// Shard starts `up` itself: same saved/requested settings, same log file, setsid, and the same ENABLED=1 the binary
+// writes. It waits for the pid file, which nordtv writes only once the tunnel is up; on failure it removes what the
+// up set up and shows the last log lines.
+function loaderStartScript(o, s) {
+    var provider = o.provider !== undefined ? o.provider : s.provider;
+    var profile = o.profile !== undefined ? o.profile : s.profile;
+    var country = o.country !== undefined ? o.country : s.country;
+    var killswitch = o.killswitch !== undefined ? o.killswitch : s.killswitch;
+    var args = 'up -deadline 40s';
+    if (provider === 'wireguard') args += ' -conf ' + DIR + '/profiles/' + profile + '.conf';
+    else if (country) args += ' -country ' + country;
+    if (killswitch) args += ' -killswitch';
+    var cmd = DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv ' + args;
+    return 'umask 077\n' +
+        'touch ' + DIR + '/config\n' +
+        'sed -i "/^ENABLED=/d" ' + DIR + '/config\n' +
+        'echo ENABLED=1 >> ' + DIR + '/config\n' +
+        'vpnrun down >/dev/null 2>&1\n' +
+        'setsid ' + cmd + ' > ' + DIR + '/log 2>&1 < /dev/null &\n' +
+        'i=0\n' +
+        'while [ $i -lt 45 ]; do\n' +
+        '  sleep 1\n' +
+        '  [ -s ' + RUNDIR + '/pid ] && break\n' +
+        '  i=$((i+1))\n' +
+        'done\n' +
+        '[ -s ' + RUNDIR + '/pid ] && echo __STARTED__ || { vpnrun down >/dev/null 2>&1; echo __START_FAILED__; tail -n 10 ' + DIR + '/log; }\n';
 }
 
 // A start must have what the provider needs (a saved token, or a saved profile the binary can read), so it never
@@ -120,7 +184,7 @@ function checkChoice(o, s) {
     if (p.error) throw new Error('Profile ' + profile + ': ' + p.error);
 }
 
-function Vpn(execute, bin, dir) { this.execute = execute; this.bin = bin || BINARY; this.dir = dir || ''; this.busy = false; this.countryList = null; this.autoFailedAt = 0; this.lastAuto = null; this.lastInstall = null; this.last = null; this.installing = null; this.needInstall = true; this.refused = false; }
+function Vpn(execute, bin, dir) { this.execute = execute; this.bin = bin || BINARY; this.dir = dir || ''; this.busy = false; this.countryList = null; this.autoFailedAt = 0; this.lastAuto = null; this.lastInstall = null; this.last = null; this.installing = null; this.needInstall = true; this.needLoader = true; this.loaderReady = false; this.refused = false; }
 function lock(self, work) {
     if (self.busy) return Promise.reject(new Error('VPN change already in progress'));
     self.busy = true;
@@ -135,7 +199,10 @@ Vpn.prototype.install = function () {
     var p = lock(this, function () {
         return self.execute(wrap(script), 120000).then(function (r) {
             var m = /__(CURRENT|INSTALLED|DOWNLOAD_FAILED|CHECKSUM_MISMATCH|NO_TEMP)__/.exec(r.stdout || '');
+            var lm = /__(LOADER_CURRENT|LOADER_INSTALLED|LOADER_FAILED)__/.exec(r.stdout || '');
+            if (lm) { self.loaderReady = lm[1] !== 'LOADER_FAILED'; self.needLoader = !self.loaderReady; }
             self.lastInstall = { at: Date.now(), result: m ? m[1].toLowerCase().replace(/_/g, '-') : 'failed' };
+            if (lm) self.lastInstall.loader = lm[1].toLowerCase().replace(/_/g, '-');
             if (!m) self.lastInstall.error = failure(r, 'Install failed').message;
             if (m && (m[1] === 'CURRENT' || m[1] === 'INSTALLED')) self.needInstall = false;
             return self.lastInstall;
@@ -148,28 +215,32 @@ Vpn.prototype.install = function () {
 // first download failed, Wi-Fi not up yet), at most every 2 minutes, never while another change runs.
 Vpn.prototype.maybeInstall = function () {
     var li = this.lastInstall;
-    if (!this.needInstall || this.busy || !installScript(this.bin) || (li && Date.now() - li.at < RETRY_MS)) return Promise.resolve(null);
+    if ((!this.needInstall && !this.needLoader) || this.busy || !installScript(this.bin) || (li && Date.now() - li.at < RETRY_MS)) return Promise.resolve(null);
     return this.install();
 };
 Vpn.prototype.read = function (withIp) {
     var self = this;
-    var script = STAGE + 'echo "__SOURCE_$(cat ' + DIR + '/.source 2>/dev/null)__"\n' + RUN + ' ' + (withIp ? 'status -json' : 'state');
+    var script = STAGE + 'echo "__MODE_$( [ -e ' + LOADER_MARK + ' ] && echo loader || echo direct )__"\n' +
+        'echo "__SOURCE_$(cat ' + DIR + '/.source 2>/dev/null)__"\n' + 'vpnrun ' + (withIp ? 'status -json' : 'state');
     return this.execute(wrap(script), withIp ? 20000 : 10000).then(function (r) {
         var canDownload = !!installScript(self.bin);
         if (/__NOBIN__/.test(r.stdout || '')) { self.needInstall = true; return (self.last = { installed: false, canDownload: canDownload, lastInstall: self.lastInstall }); }
         if (/__REFUSED__/.test(r.stdout || '')) { self.refused = true; return (self.last = { installed: true, refused: true, error: REFUSED, canDownload: canDownload, lastInstall: self.lastInstall }); }
+        if (/__PREPARING__/.test(r.stdout || '')) { self.refused = false; return (self.last = { installed: true, preparing: true, error: 'Preparing the VPN program; this can take a few seconds.', canDownload: canDownload, lastInstall: self.lastInstall }); }
         self.refused = false;
         var s = lastJson(r.stdout); if (!s) throw failure(r, 'VPN state unreadable');
         var src = /__SOURCE_([0-9a-f]*)__/.exec(r.stdout || '');
         self.needInstall = canDownload && !!src && src[1] !== self.bin.sha256;
-        s.installed = true; s.lastAuto = self.lastAuto; s.lastInstall = self.lastInstall; s.canDownload = canDownload; s.updatePending = self.needInstall;
+        s.loader = /__MODE_loader__/.test(r.stdout || '');
+        if (s.loader) self.loaderReady = true;
+        s.installed = true; s.loaderReady = self.loaderReady; s.lastAuto = self.lastAuto; s.lastInstall = self.lastInstall; s.canDownload = canDownload; s.updatePending = self.needInstall;
         return (self.last = s);
     });
 };
 Vpn.prototype.countries = function () {
     var self = this;
     if (this.countryList) return Promise.resolve(this.countryList);
-    return this.execute(wrap(STAGE + RUN + ' countries'), 25000).then(function (r) {
+    return this.execute(wrap(STAGE + 'vpnrun countries'), 25000).then(function (r) {
         ran(self, r);
         var list = String(r.stdout || '').split('\n').map(function (l) { var p = l.split('\t'); return p.length === 2 && COUNTRY.test(p[0]) ? { code: p[0], name: p[1].trim() } : null; }).filter(Boolean);
         if (!list.length) throw failure(r, 'Country list unavailable');
@@ -183,10 +254,13 @@ Vpn.prototype.start = function (opts) {
         return self.read(false).then(function (before) {
             if (!before.installed) throw new Error('The VPN program is not installed');
             if (before.refused) throw new Error(REFUSED);
+            if (before.preparing) throw new Error('The VPN program is still being prepared; try again in a moment');
             checkChoice(o, before);
-            return self.execute(wrap(STAGE + settingsScript(o) + RUN + ' start 2>&1'), 90000);
+            var script = STAGE + settingsScript(o) + (before.loader ? loaderStartScript(o, before) : RUN + ' start 2>&1');
+            return self.execute(wrap(script), 90000);
         }).then(function (r) {
             ran(self, r);
+            if (/__START_FAILED__/.test(r.stdout || '')) throw failure(r, 'VPN did not start');
             return self.read(true).then(function (s) {
                 if (!s.running) throw failure(r, 'VPN did not start');
                 if (o.provider !== undefined && s.provider !== o.provider) throw new Error('Provider not confirmed');
@@ -201,7 +275,7 @@ Vpn.prototype.start = function (opts) {
 Vpn.prototype.stop = function () {
     var self = this;
     return lock(this, function () {
-        return self.execute(wrap(STAGE + RUN + ' stop 2>&1'), 30000).then(function (r) { ran(self, r); return self.read(false); }).then(function (s) {
+        return self.execute(wrap(STAGE + 'vpnrun stop 2>&1'), 30000).then(function (r) { ran(self, r); return self.read(false); }).then(function (s) {
             if (s.running) throw new Error('VPN still running');
             return s;
         });
@@ -213,6 +287,7 @@ Vpn.prototype.configure = function (opts) {
     return this.read(false).then(function (s) {
         if (!s.installed) throw new Error('The VPN program is not installed');
         if (s.refused) throw new Error(REFUSED);
+        if (s.preparing) throw new Error('The VPN program is still being prepared; try again in a moment');
         if (s.running) checkChoice(o, s);   // while off, WireGuard may be picked before a profile is added
         var restart = s.running && ['provider', 'profile', 'country', 'killswitch'].some(function (k) { return o[k] !== undefined && o[k] !== s[k]; });
         if (restart) return self.start(o);
@@ -252,7 +327,7 @@ Vpn.prototype.addProfile = function (name, conf) {
     if (typeof conf !== 'string' || !/privatekey\s*=/i.test(conf) || !/\[peer\]/i.test(conf)) return Promise.reject(new Error('Paste a WireGuard .conf with [Interface] and [Peer]'));
     if (bytes(conf).length > MAX_CONF) return Promise.reject(new Error('The .conf is too large'));
     return lock(this, function () {
-        return handoff(self, conf, function (f) { return self.execute(wrap(STAGE + RUN + ' profile add ' + name + ' < ' + f + ' 2>&1; rm -f ' + f), 15000); }).then(function (r) {
+        return handoff(self, conf, function (f) { return self.execute(wrap(STAGE + 'vpnrun profile add ' + name + ' < ' + f + ' 2>&1; rm -f ' + f), 15000); }).then(function (r) {
             ran(self, r);
             if (r.exit_code !== 0 || !/saved profile/.test(r.stdout || '')) throw failure(r, 'Profile not saved');
             return self.read(false);
@@ -265,7 +340,7 @@ Vpn.prototype.removeProfile = function (name) {
     return this.read(false).then(function (s) {
         if (s.running && s.provider === 'wireguard' && s.profile === name) throw new Error('This profile is in use: turn the VPN off or pick another profile first');
         return lock(self, function () {
-            return self.execute(wrap(STAGE + RUN + ' profile remove ' + name + ' 2>&1'), 15000).then(function (r) {
+            return self.execute(wrap(STAGE + 'vpnrun profile remove ' + name + ' 2>&1'), 15000).then(function (r) {
                 ran(self, r);
                 if (r.exit_code !== 0) throw failure(r, 'Profile not removed');
                 return self.read(false);
@@ -278,7 +353,7 @@ Vpn.prototype.setToken = function (token) {
     if (typeof token !== 'string' || !TOKEN.test(token.trim())) return Promise.reject(new Error('Invalid token format'));
     return lock(this, function () {
         return handoff(self, token.trim() + '\n', function (f) {
-            return self.execute(wrap(STAGE + 'umask 077\nmkdir -p ' + DIR + '\ncat ' + f + ' > ' + DIR + '/token.new && mv -f ' + DIR + '/token.new ' + DIR + '/token\nrm -f ' + f + '\n' + RUN + ' verify'), 30000);
+            return self.execute(wrap(STAGE + 'umask 077\nmkdir -p ' + DIR + '\ncat ' + f + ' > ' + DIR + '/token.new && mv -f ' + DIR + '/token.new ' + DIR + '/token\nrm -f ' + f + '\n' + 'vpnrun verify'), 30000);
         }).then(function (r) {
             ran(self, r);
             var v = lastJson(r.stdout); if (!v) throw failure(r, 'Token check unavailable');
@@ -288,7 +363,7 @@ Vpn.prototype.setToken = function (token) {
 };
 // Back to a fresh install: the VPN off (routes and firewall restored), then the token, the profiles, the settings
 // and the log deleted. The binary and its .source stay, so nothing is downloaded again.
-var RESET = RUN + ' stop >/dev/null 2>&1\nrm -f ' + DIR + '/token ' + DIR + '/token.new ' + DIR + '/config ' + DIR + '/log\nrm -rf ' + DIR + '/profiles\n' +
+var RESET = 'vpnrun stop >/dev/null 2>&1\nrm -f ' + DIR + '/token ' + DIR + '/token.new ' + DIR + '/config ' + DIR + '/log\nrm -rf ' + DIR + '/profiles\n' +
     '[ -e ' + DIR + '/token ] || [ -e ' + DIR + '/config ] || [ -e ' + DIR + '/profiles ] && { echo __RESET_FAILED__; exit 0; }\necho __RESET__\n';
 Vpn.prototype.reset = function () {
     var self = this;
@@ -327,7 +402,7 @@ Vpn.prototype.supervise = function () {
     if (this.busy || Date.now() - this.autoFailedAt < RETRY_MS) return Promise.resolve({ started: false });
     return this.read(false).then(function (s) {
         var ready = s.ready !== undefined ? s.ready : s.hasToken;   // binaries before 1.1 report only hasToken
-        if (!s.installed || s.refused || s.running || s.connecting) return { started: false };
+        if (!s.installed || s.refused || s.preparing || s.running || s.connecting) return { started: false };
         if (!s.enabled || !s.autostart || !ready) return self.clearLeftovers().then(function (cleaned) { return { started: false, cleaned: cleaned }; });
         return self.start({}).then(function (after) { self.lastAuto = { at: Date.now(), ok: true }; return { started: true, state: after }; },
             function (e) { self.autoFailedAt = Date.now(); self.lastAuto = { at: Date.now(), ok: false, error: e.message }; throw e; });
@@ -382,7 +457,7 @@ module.exports = function (ctx) {
         // starts the Shard again (switched off and on at once) or exits (up to 4 s); it never rejects.
         stop: function () {
             stopped = true; clearTimeout(first); clearTimeout(soon); clearInterval(timer); page = null;
-            try { return ctx.execute(wrap(STAGE + RUN + ' down >/dev/null 2>&1; true'), 30000).then(noop, noop); } catch (e) { return null; /* no exec: nothing ran */ }
+            try { return ctx.execute(wrap(STAGE + 'vpnrun down >/dev/null 2>&1; true'), 30000).then(noop, noop); } catch (e) { return null; /* no exec: nothing ran */ }
         },
         // Vetro 0.7.1 and later: the root agent came (true) or went (false). When it comes, check within a second
         // instead of at the next tick: after a restart of the TV the agent connects well after the Shard starts.
@@ -391,7 +466,7 @@ module.exports = function (ctx) {
             vpn.agentBack();
             clearTimeout(soon); soon = setTimeout(tick, AGENT_TICK_MS);
         },
-        status: function () { var s = vpn.last || {}; return { running: !!s.running, connecting: !!s.connecting, provider: s.provider || null, server: s.server || null, installed: s.installed !== false, refused: !!s.refused, updatePending: !!s.updatePending }; },
+        status: function () { var s = vpn.last || {}; return { running: !!s.running, connecting: !!s.connecting, provider: s.provider || null, server: s.server || null, installed: s.installed !== false, refused: !!s.refused, preparing: !!s.preparing, loader: !!s.loader, loaderReady: !!vpn.loaderReady, updatePending: !!s.updatePending }; },
         route: function (req, res, sub) {
             if (sub === 'ui' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(page || ''); return true; }
             if (sub === 'state' && req.method === 'GET') { reply(res, vpn.read(true)); return true; }
@@ -420,5 +495,11 @@ module.exports.RESET = RESET;
 module.exports.BINARY = BINARY;
 module.exports.LEFTOVER = LEFTOVER;
 module.exports.RUN = RUN;
+module.exports.DIR = DIR;
 module.exports.REFUSED = REFUSED;
 module.exports.PROBE = PROBE;
+module.exports.LOADER = LOADER;
+module.exports.LOADER_DLL = LOADER_DLL;
+module.exports.LOADER_MARK = LOADER_MARK;
+module.exports.loaderInstallScript = loaderInstallScript;
+module.exports.loaderStartScript = loaderStartScript;

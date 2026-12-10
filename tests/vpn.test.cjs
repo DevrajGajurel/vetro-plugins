@@ -28,6 +28,9 @@ test('install: a download of its own (mktemp), checked and unpacked from that sa
     assert.match(s, /sha256sum < "\$gz"/);
     assert.match(s, /gunzip -c < "\$gz" > "\$new" && chmod 700 "\$new" && mv -f "\$new" \/opt\/nordtv\/nordtv/);
     assert.match(s, /trap 'rm -f "\$gz" "\$new"' EXIT/);
+    assert.match(s, /uep-loader\.dll\.new/);
+    assert.match(s, /__LOADER_CURRENT__/);
+    assert.match(s, /__LOADER_INSTALLED__/);
 });
 
 test('staging: the binary is never made 0600, and the run folder must be root\'s own', () => {
@@ -35,12 +38,14 @@ test('staging: the binary is never made 0600, and the run folder must be root\'s
     assert.match(vpn.STAGE, /\[ -L \/dev\/shm\/nordtv\.d \] \|\| \[ ! -d \/dev\/shm\/nordtv\.d \] \|\| \[ "\$\(stat -c %u \/dev\/shm\/nordtv\.d\)" != 0 \]; then rm -rf \/dev\/shm\/nordtv\.d; mkdir -m 700 /);
     assert.ok(!/\/dev\/shm\/nordtv\.new/.test(vpn.STAGE), 'no fixed file in /dev/shm itself');
     assert.equal(vpn.RUN, '/dev/shm/nordtv.d/nordtv');
+    assert.match(vpn.STAGE, /vpnrun\(\) \{/);
+    assert.match(vpn.STAGE, /uep-loader\.dll --sha256/);
 });
 
 test('install: a second call while one runs waits for it; other changes are refused meanwhile', async () => {
     let release;
     const hold = new Promise(r => { release = r; });
-    const a = agent(s => isInstall(s) ? hold.then(() => '__INSTALLED__') : isState(s) ? '__SOURCE_' + SHA + '__\n' + state() : '');
+    const a = agent(s => isInstall(s) ? hold.then(() => '__LOADER_CURRENT__\n__INSTALLED__') : isState(s) ? '__SOURCE_' + SHA + '__\n' + state() : '');
     const v = new vpn.Vpn(a.execute);
     const first = v.install(), second = v.install();
     assert.equal(first, second);
@@ -54,7 +59,7 @@ test('install: a second call while one runs waits for it; other changes are refu
 
 test('install retried from the timer while it fails, at most every 2 minutes; update pending is shown', async () => {
     let src = 'a7f033196957c03ae867ce5d4791b8590ac9cf024b15fcf4392abe9e30622af3'; // nordtv 1.0.0, from the nordvpn Shard
-    const a = agent(s => isInstall(s) ? '__DOWNLOAD_FAILED__' : isState(s) ? '__SOURCE_' + src + '__\n' + state() : '');
+    const a = agent(s => isInstall(s) ? '__LOADER_CURRENT__\n__DOWNLOAD_FAILED__' : isState(s) ? '__SOURCE_' + src + '__\n' + state() : '');
     const v = new vpn.Vpn(a.execute);
     assert.equal((await v.maybeInstall()).result, 'download-failed');
     assert.equal(await v.maybeInstall(), null, 'not again within 2 minutes');
@@ -84,8 +89,9 @@ test('supervise leaves an `up` that is still connecting alone', async () => {
     assert.ok(!a.seen.some(s => / start\b| down\b/.test(s) || s.includes('NORDTV_DNS')), 'no start and no leftover cleanup');
 });
 
-test('the leftover check recognises a starting `up` of this and of older versions', () => {
+test('the leftover check recognises a starting `up` of this and of older versions, direct or loaded', () => {
     assert.match(vpn.LEFTOVER, /grep -q -e "\^\/dev\/shm\/nordtv\.d\/nordtv up" -e "\^\/dev\/shm\/nordtv up"/);
+    assert.match(vpn.LEFTOVER, /uep-loader\[\.\]dll \.\*nordtv up/);
 });
 
 // Follow-up of the review: the token and a .conf never go on a command line (the root agent runs `sh -c TEXT`,
@@ -116,23 +122,32 @@ test('secrets go through a handoff file, never through the command', async () =>
     await assert.rejects(new vpn.Vpn(a.execute).setToken(TOKEN), /No folder/);
 });
 
-// 1.1.2: some firmware refuses unsigned programs (vetro-plugins#49, vetro#364, piecifra/nordtv#1). The probe runs a fresh
-// copy once; exit 126 stops the script with __REFUSED__ and a marker, and the Shard says so instead of failing later.
-test('probe: exit 126 leaves a marker and stops the script; a program that runs clears it', () => {
+// 1.1.2/1.1.3: some firmware refuses unsigned programs (vetro-plugins#49, vetro#364, piecifra/nordtv#1). The probe
+// runs a fresh copy once; exit 126 without an installed loader says preparing, with a failing loader says refused.
+test('probe: exit 126 without the loader says preparing; a program that runs clears the markers', () => {
     const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-probe-'));
     const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir);
     const bin = path.join(dir, 'nordtv');
     const run = fresh => execFileSync('sh', ['-c', 'fresh=' + fresh + '\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
     fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o700 });   // exec fails: the shell gives 126
-    assert.equal(run(1).trim(), '__REFUSED__');
-    assert.ok(fs.existsSync(path.join(dir, 'refused')));
-    assert.equal(run(0).trim(), '__REFUSED__', 'the marker makes every command try again');
+    assert.equal(run(1).trim(), '__PREPARING__');
+    assert.ok(!fs.existsSync(path.join(dir, 'refused')));
     fs.writeFileSync(bin, '#!/bin/sh\necho 1.1.3\n', { mode: 0o700 });
-    assert.equal(run(0).trim(), '__AFTER__');
+    assert.equal(run(1).trim(), '__AFTER__');
     assert.ok(!fs.existsSync(path.join(dir, 'refused')), 'cleared once it runs');
     assert.equal(run(0).trim(), '__AFTER__', 'no probe without a fresh copy or a marker');
     fs.rmSync(dir, { recursive: true });
+});
+
+test('preparing: shown before the loader is installed; no start', async () => {
+    const a = agent(() => '__PREPARING__');
+    const v = new vpn.Vpn(a.execute);
+    const s = await v.read(false);
+    assert.equal(s.preparing, true);
+    assert.match(s.error, /Preparing/);
+    await assert.rejects(v.start({}), /prepared/);
+    assert.deepEqual(await v.supervise(), { started: false });
 });
 
 test('a refused program: shown in the state, no start, no automatic start, no setting written', async () => {
@@ -148,6 +163,57 @@ test('a refused program: shown in the state, no start, no automatic start, no se
     assert.deepEqual(await v.supervise(), { started: false });
     assert.equal(v.autoFailedAt, 0, 'not counted as a failed automatic start');
     assert.ok(!a.seen.some(s => / start\b| set /.test(s)));
+});
+
+test('probe: a direct 126 falls back to the loader and leaves the loader marker', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-loader-probe-'));
+    const bin = path.join(dir, 'nordtv'), loader = path.join(dir, 'uep-loader.dll'), cfg = path.join(dir, 'uep-loader.runtimeconfig.json'), dotnet = path.join(dir, 'dotnet');
+    fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o700 });
+    fs.writeFileSync(loader, 'x', { mode: 0o600 });
+    fs.writeFileSync(cfg, 'x', { mode: 0o600 });
+    fs.writeFileSync(dotnet, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir)
+        .split('/opt/nordtv/uep-loader/uep-loader.dll').join(loader)
+        .split('/opt/nordtv/uep-loader/uep-loader.runtimeconfig.json').join(cfg)
+        .split('/usr/bin/dotnet').join(dotnet)
+        .split('/opt/nordtv/nordtv').join(bin);
+    const out = execFileSync('sh', ['-c', 'fresh=1\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
+    assert.equal(out.trim(), '__AFTER__');
+    assert.ok(fs.existsSync(path.join(dir, 'loader')));
+    assert.ok(!fs.existsSync(path.join(dir, 'refused')));
+    fs.rmSync(dir, { recursive: true });
+});
+
+test('probe: a loader that also fails leaves refused', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-loader-refused-'));
+    const bin = path.join(dir, 'nordtv'), loader = path.join(dir, 'uep-loader.dll'), cfg = path.join(dir, 'uep-loader.runtimeconfig.json'), dotnet = path.join(dir, 'dotnet');
+    fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o700 });
+    fs.writeFileSync(loader, 'x', { mode: 0o600 });
+    fs.writeFileSync(cfg, 'x', { mode: 0o600 });
+    fs.writeFileSync(dotnet, '#!/bin/sh\nexit 126\n', { mode: 0o700 });
+    const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir)
+        .split('/opt/nordtv/uep-loader/uep-loader.dll').join(loader)
+        .split('/opt/nordtv/uep-loader/uep-loader.runtimeconfig.json').join(cfg)
+        .split('/usr/bin/dotnet').join(dotnet)
+        .split('/opt/nordtv/nordtv').join(bin);
+    const out = execFileSync('sh', ['-c', 'fresh=1\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
+    assert.equal(out.trim(), '__REFUSED__');
+    assert.ok(fs.existsSync(path.join(dir, 'refused')));
+    fs.rmSync(dir, { recursive: true });
+});
+
+test('loader start: same up args, ENABLED, and a wait for the pid file', () => {
+    const s = vpn.loaderStartScript({ provider: 'wireguard', profile: 'home', killswitch: false }, { provider: 'nordvpn', profile: '', country: 'IT', killswitch: true });
+    assert.match(s, /up -deadline 40s -conf \/opt\/nordtv\/profiles\/home\.conf/);
+    assert.ok(!/-killswitch/.test(s));
+    assert.match(s, /setsid \/usr\/bin\/dotnet/);
+    assert.match(s, /ENABLED=1/);
+    assert.match(s, /\[ -s \/dev\/shm\/nordtv\.d\/pid \]/);
+    assert.match(s, /__START_FAILED__/);
+    const c = vpn.loaderStartScript({ country: 'DE' }, { provider: 'nordvpn', country: 'IT', killswitch: true });
+    assert.match(c, /-country DE -killswitch/);
 });
 
 test('an exec refused after the probe still reads as refused', async () => {
