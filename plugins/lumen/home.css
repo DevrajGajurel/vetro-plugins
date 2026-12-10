@@ -1,0 +1,246 @@
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#ece7df;font-family:'Manrope',sans-serif;cursor:none;-webkit-font-smoothing:antialiased}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden}
+.bg{position:absolute;left:-16px;top:0;width:1952px;height:1080px;background-size:cover;background-position:center;opacity:0;transition:opacity 2.4s ease}
+.bg.on{opacity:1}
+.bg.nofade{transition:none}
+#plain{position:absolute;top:0;left:0;right:0;bottom:0;background:radial-gradient(ellipse at 70% 20%,#2a2622 0%,#151311 45%,#0b0a09 100%)}
+/* the darkening setting: a plain veil over the picture */
+#shade{position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.3);transition:opacity 1.2s ease}
+/* the scrim keeps the text side, the weather corner and the rows dark */
+#scrim{position:absolute;left:0;top:0;right:0;bottom:0;
+  background:radial-gradient(ellipse 34% 30% at 92% 14%,rgba(0,0,0,.55),rgba(0,0,0,0)),
+    linear-gradient(90deg,rgba(0,0,0,.72) 0%,rgba(0,0,0,.35) 38%,rgba(0,0,0,0) 70%),
+    linear-gradient(180deg,rgba(0,0,0,.5) 0%,rgba(0,0,0,0) 18%,rgba(0,0,0,.45) 36%,rgba(0,0,0,.82) 62%,rgba(0,0,0,.92) 100%)}
+#ui{position:absolute;top:0;left:0;right:0;bottom:0;transition:opacity .8s ease}
+body.idle #rows,body.idle #info{opacity:0}
+body.idle #shade{opacity:1!important}
+#rows,#info{transition:opacity .9s ease}
+#now,.row h2,.tile{text-shadow:0 1px 12px rgba(0,0,0,.55)}
+
+/* the top: clock left; weather and values right, sharing the clock's baseline */
+#now{position:absolute;left:0;right:0;top:0;display:flex;align-items:flex-end;padding:0 112px;height:262px}
+#when{width:520px;flex:none}
+#clock{font-family:'Outfit',sans-serif;font-size:176px;line-height:.8;font-weight:300;letter-spacing:-4px;font-variant-numeric:tabular-nums}
+#date{margin-top:22px;font-size:28px;color:#a39d93;white-space:nowrap}
+#gap{flex:1 1 auto}
+#weather{flex:none;margin-left:56px;white-space:nowrap;display:none}
+#weather.on{display:block}
+#wxMain{display:flex;align-items:center}
+#wxIcon{width:112px;height:112px;margin-right:20px}
+#wxIcon svg{width:112px;height:112px;display:block;stroke:#ece7df}
+#wxTemp{font-family:'Outfit',sans-serif;font-size:176px;line-height:.8;font-weight:300;letter-spacing:-4px}
+#wxLine{margin-top:22px;font-size:28px;color:#a39d93}
+#wxLine i{font-style:normal;margin:0 .4em}
+#info{flex:none;max-width:520px;margin-left:56px;padding-bottom:2px;white-space:nowrap;display:none}
+#info.on{display:block}
+.il{display:flex;align-items:center;font-size:26px;line-height:1.35}
+.il svg{flex:none;width:28px;height:28px;margin-right:12px;stroke:#ece7df}
+.il .l{color:#a39d93;margin-right:12px;overflow:hidden;text-overflow:ellipsis}
+.il .v{flex:none}
+
+/* the rows, centred in the space under the top */
+#rows{position:absolute;left:0;right:0;top:296px;bottom:40px;display:flex;flex-direction:column}
+#rows:before,#rows:after{content:"";flex:1 1 0}
+.row{flex:none;margin-bottom:44px}
+.row h2{padding:0 112px;font-size:25px;font-weight:400;color:#a39d93;margin-bottom:18px;white-space:nowrap}
+.row.active h2{color:#ece7df}
+.row h2 span{color:#6b665e;margin-left:14px}
+.row.active h2 span{color:#a39d93}
+.strip{position:relative;overflow:visible;padding:6px 0}
+.track{position:relative;display:flex;padding-left:112px;transition:transform .35s cubic-bezier(.2,.7,.2,1);will-change:transform}
+
+.tile{position:relative;flex:none;margin-right:8px;border-radius:6px;outline:2px solid transparent;opacity:.8;transition:background-color .12s,outline-color .12s,opacity .12s}
+.row:not(.active) .tile{opacity:.58}
+.tile.focus{background:rgba(20,19,16,.86);outline-color:#ece7df;opacity:1!important}
+
+.app{width:168px;padding:14px;text-align:center}
+.app .ic{width:112px;height:112px;margin:0 auto;border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.app .ic img{width:112px;height:112px;object-fit:cover;display:block}
+.app .ic svg{width:56px;height:56px;stroke:#ece7df}
+.app .ic.all{background:rgba(255,255,255,.07)}
+.app .nm{font-size:21px;font-weight:600;margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.nolabels .app{width:140px}
+body.nolabels .app .nm{display:none}
+
+.dev{width:470px;min-height:142px;padding:16px 20px 18px;display:flex;flex-direction:column;justify-content:space-between}
+.dev .dh{display:flex;align-items:center;min-width:0}
+.dev .di{flex:none;width:56px;height:56px;margin-right:18px}
+.dev .di svg{display:block;width:100%;height:100%;stroke:#ece7df}
+.dev .dt{flex:1 1 auto;min-width:0}
+.dev .nm{font-family:'Outfit',sans-serif;font-size:30px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .path{font-size:20px;color:#a39d93;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .st{margin-top:12px;font-size:19px;color:#6b665e;display:flex;justify-content:space-between}
+.dev.cur .st em{color:#e9ad55;font-style:normal}
+.dev.cur .st em:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#e9ad55;margin-right:10px;vertical-align:2px}
+.dev .st em{font-style:normal}
+.dev.off .nm,.dev.off .di{opacity:.55}
+
+.card{width:272px;height:168px;margin-right:12px;border-radius:12px;background:rgba(12,11,10,.45);padding:16px 20px}
+.card .ci{width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.card .ci svg{width:28px;height:28px;stroke:#ece7df}
+.card.on .ci svg{stroke:#e9ad55}
+.card .cn{margin-top:12px;font-weight:600;font-size:23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cv{margin-top:4px;font-size:21px;color:#a39d93}
+.card.on .cv{color:#ece7df}
+.card .cs{font-size:17px;color:#6b665e;margin-top:2px}
+.card .bar{position:absolute;left:20px;right:20px;bottom:18px;height:3px;border-radius:2px;background:rgba(255,255,255,.12)}
+.card .bar i{display:block;height:3px;border-radius:2px;background:#ece7df}
+.card:not(.on) .bar i{opacity:.35}
+.card .pm{position:absolute;right:16px;top:16px;display:none;gap:8px}
+.card.adj .pm{display:flex}
+.card .pm b{width:32px;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-weight:400;font-size:20px}
+.card.adjusting{outline-color:#e9ad55}
+.card.adjusting .pm b{background:#ece7df;color:#111}
+.card.na{opacity:.4!important}
+
+#hint{position:absolute;left:112px;bottom:34px;font-size:22px;color:#a39d93;opacity:0;transition:opacity .4s}
+#hint.on{opacity:1}
+#toast{position:absolute;left:112px;bottom:56px;background:rgba(20,19,16,.92);border-radius:6px;padding:14px 24px;font-size:23px;opacity:0;transition:opacity .3s}
+#toast.on{opacity:1}
+#veil{position:absolute;top:0;left:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none;transition:opacity .35s}
+#veil.on{opacity:1}
+
+#all{position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.88);display:none;padding:70px 112px}
+#all.on{display:block}
+body.allon #ui{visibility:hidden}
+#all h1{font-family:'Outfit',sans-serif;font-size:56px;font-weight:300;letter-spacing:-.6px;margin-bottom:30px}
+#all h1 span{color:#a39d93;font-family:'Manrope',sans-serif;font-size:25px;margin-left:16px;letter-spacing:0}
+#grid{height:800px;overflow:hidden;margin:0 -12px;padding:0 12px}
+#grid .app{width:196px;opacity:.8}
+#grid .app.focus{opacity:1}
+#gt{display:flex;flex-wrap:wrap;gap:6px 10px;padding:10px 0;transition:transform .3s}
+#all h1 b{font-weight:300}
+#credit{position:absolute;right:112px;bottom:12px;font-size:16px;font-weight:300;opacity:.45}
+body.idle #credit{opacity:0}
+#grid .app{margin-right:0}
+
+/* All apps: the line that says what holding OK does; a small dot marks the apps already on Home */
+#allhelp{position:absolute;left:112px;right:112px;bottom:46px;font-size:23px;color:#a39d93}
+#allhelp b{color:#ece7df;font-weight:600}
+#grid .app.home .ic{position:relative}
+#grid .app.home .nm:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#e9ad55;margin-right:8px;vertical-align:3px}
+/* the hold-OK menu */
+#menu{position:absolute;display:none;min-width:320px;max-width:560px;background:rgba(20,19,16,.96);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:12px;box-shadow:0 18px 50px rgba(0,0,0,.6);z-index:5}
+#menu.on{display:block}
+#menu h3{font-family:'Outfit',sans-serif;font-weight:400;font-size:26px;color:#a39d93;padding:6px 14px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#menu .mi{font-size:25px;font-weight:600;padding:12px 14px;border-radius:8px;outline:2px solid transparent}
+#menu .mi.focus{background:rgba(255,255,255,.1);outline-color:#ece7df}
+#menu .mi.warn{color:#f08a6b}
+/* moving an app: amber outline and arrows either side */
+.tile.moving{outline-color:#e9ad55!important}
+.tile.moving:before,.tile.moving:after{position:absolute;top:50%;margin-top:-20px;font-size:30px;line-height:40px;color:#e9ad55}
+.tile.moving:before{content:"‹";left:-18px}
+.tile.moving:after{content:"›";right:-18px}
+#toast{z-index:6}
+body.allon #toast{bottom:110px}
+#allhelp i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#e9ad55;margin:0 6px 0 4px;vertical-align:3px}
+
+/* ---------- glass: frosted panes over the wallpaper ---------- */
+.glass,.tile.focus,.card,.dev,#menu,#toast,#all{-webkit-backdrop-filter:blur(26px) saturate(150%);backdrop-filter:blur(26px) saturate(150%)}
+.card,.dev{background:linear-gradient(160deg,rgba(40,38,35,.62),rgba(12,11,10,.7) 60%);border-radius:14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.07)}
+.dev{margin-right:12px}
+.tile.focus{background:linear-gradient(160deg,rgba(70,67,62,.78),rgba(24,23,20,.82) 65%);outline-color:rgba(255,255,255,.85);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 34px rgba(0,0,0,.35);border-radius:14px}
+.card.focus{background:linear-gradient(160deg,rgba(78,75,69,.8),rgba(28,27,24,.85) 65%)}
+#menu{background:linear-gradient(160deg,rgba(52,50,46,.85),rgba(16,15,13,.92));border-color:rgba(255,255,255,.18);border-radius:16px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 24px 60px rgba(0,0,0,.55)}
+#menu .mi.focus{background:rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+#toast{background:linear-gradient(160deg,rgba(52,50,46,.85),rgba(16,15,13,.92));border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 12px 30px rgba(0,0,0,.4)}
+#all{background:rgba(8,8,8,.72);-webkit-backdrop-filter:blur(48px) saturate(140%);backdrop-filter:blur(40px) saturate(140%)}
+
+/* ---------- quick settings: a glass pane on the right ---------- */
+#sets{position:absolute;top:40px;right:40px;bottom:40px;width:720px;display:none;padding:44px 48px;border-radius:24px;z-index:4;
+  background:linear-gradient(160deg,rgba(52,50,46,.82),rgba(14,13,11,.9));border:1px solid rgba(255,255,255,.16);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 30px 80px rgba(0,0,0,.5);
+  -webkit-backdrop-filter:blur(48px) saturate(140%);backdrop-filter:blur(48px) saturate(140%)}
+#sets.on{display:block}
+#sets h1{font-family:'Outfit',sans-serif;font-weight:300;font-size:52px;letter-spacing:-.5px;margin-bottom:20px}
+#sets .si{display:flex;align-items:center;justify-content:space-between;padding:0 20px;height:62px;border-radius:12px;font-size:25px;outline:2px solid transparent}
+#sets .si .sk{color:#a39d93}
+#sets .si.focus{background:rgba(255,255,255,.14);outline-color:rgba(255,255,255,.8);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+#sets .si.focus .sk{color:#ece7df}
+#sets .sv{display:flex;align-items:center;font-weight:600}
+#sets .sv em{font-style:normal;min-width:190px;text-align:center}
+#sets .sv b{font-weight:400;font-size:30px;color:#a39d93;opacity:0;width:22px;text-align:center}
+#sets .si.focus .sv b{opacity:1}
+#sets .si.focus .sv b.no{opacity:.2}
+#sets .si.au .sk{display:flex;align-items:center;gap:18px}
+#sets .si.au .sk svg{width:34px;height:34px;stroke:currentColor;flex:none}
+#sets .si.au .sk small{display:block;font-size:17px;color:#6b665e;margin-top:2px}
+#sets .si.au.on .sk{color:#ece7df;font-weight:600}
+#sets .si.au .ck svg{width:30px;height:30px;stroke:#e9ad55}
+#sets .sh{position:absolute;left:48px;right:48px;bottom:84px;font-size:20px;color:#a39d93}
+#sets .sm{position:absolute;left:48px;right:48px;bottom:40px;font-size:18px;color:#6b665e}
+
+/* ---------- app icons, on the Home's row and in All apps: smaller, and they swell like a Dock ---------- */
+.row[data-r=apps] .app{width:136px;padding:12px 6px 10px;margin-right:4px}
+.row[data-r=apps] h2{margin-bottom:46px}
+#grid .app{width:156px;padding:14px 6px 10px;opacity:.85}
+#gt{gap:44px 10px;padding:52px 0 12px}
+.row[data-r=apps] .app .ic,#grid .app .ic{width:84px;height:84px;border-radius:20px;transform-origin:50% 100%;transition:transform .24s cubic-bezier(.2,.8,.25,1),box-shadow .24s}
+.row[data-r=apps] .app .ic img,#grid .app .ic img{width:84px;height:84px}
+.row[data-r=apps] .app .ic svg,#grid .app .ic svg{width:42px;height:42px}
+.row[data-r=apps] .app .nm,#grid .app .nm{font-size:18px;margin-top:10px}
+.row[data-r=apps] .app.focus,#grid .app.focus{background:none;outline-color:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.row[data-r=apps] .app.focus .ic,#grid .app.focus .ic{transform:scale(1.5);box-shadow:0 12px 26px rgba(0,0,0,.5),0 0 0 2px rgba(255,255,255,.55)}
+.row[data-r=apps] .app.near .ic,#grid .app.near .ic{transform:scale(1.16)}
+.row[data-r=apps] .app.moving .ic{box-shadow:0 12px 26px rgba(0,0,0,.5),0 0 0 3px #e9ad55}
+.row[data-r=apps] .app.moving{outline-color:transparent!important}
+body.nolabels .row[data-r=apps] .app{width:108px}
+
+/* ---------- minimal: a small clock and one row of square tiles along the bottom (after Hearth's calm home) ---------- */
+#wxMini{display:none}
+body.minimal #scrim{background:linear-gradient(180deg,rgba(0,0,0,.3) 0%,rgba(0,0,0,.1) 30%,rgba(0,0,0,0) 52%,rgba(0,0,0,.2) 70%,rgba(0,0,0,.62) 100%)}
+body.minimal #weather,body.minimal #gap{display:none!important}
+body.minimal #now{display:block;height:auto;padding:0}
+body.minimal #when{position:absolute;left:96px;top:78px;width:auto;transform:translateX(0);transition:left .9s ease,top .9s ease,transform .9s ease}
+body.minimal #clock{font-size:140px;line-height:.86;letter-spacing:-2px}
+body.minimal #date{margin-top:18px;font-size:27px;color:rgba(236,231,223,.82)}
+body.minimal #wxMini{display:flex;align-items:center;margin-top:12px;font-size:24px;color:rgba(236,231,223,.72);white-space:nowrap}
+body.minimal #wxMini svg{width:28px;height:28px;margin-right:12px;stroke:currentColor;flex:none}
+body.minimal #wxMini:empty{display:none}
+/* at rest the apps go and the clock moves to the middle */
+body.minimal.idle #when{left:960px;top:340px;transform:translateX(-50%);text-align:center}
+body.minimal.idle #wxMini{justify-content:center}
+body.minimal #rows{top:auto;bottom:34px;display:block}
+body.minimal #rows:before,body.minimal #rows:after{display:none}
+body.minimal .row{margin:0}
+body.minimal .row h2{display:none}
+body.minimal .strip{padding:22px 0 0}
+body.minimal .track{padding-left:72px}
+body.minimal .row[data-r=apps] .app{width:144px;margin-right:28px;padding:0;opacity:1;border-radius:0;outline:none;background:none}
+body.minimal .row[data-r=apps] .app .ic{width:144px;height:144px;border-radius:24px;transform-origin:50% 50%;
+  box-shadow:0 0 0 2px rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.28);transition:transform .16s ease-out,box-shadow .16s ease-out}
+body.minimal .row[data-r=apps] .app .ic img{width:144px;height:144px}
+body.minimal .row[data-r=apps] .app .ic svg{width:60px;height:60px}
+body.minimal .row[data-r=apps] .app .ic.all{background:rgba(16,16,16,.66)}
+body.minimal .row[data-r=apps] .app .nm{font-size:19px;font-weight:400;margin-top:16px;color:rgba(236,231,223,.74)}
+body.minimal .row[data-r=apps] .app.focus{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+body.minimal .row[data-r=apps] .app.focus .ic{transform:scale(1.12);box-shadow:0 0 0 3px #f2f2f2,0 14px 32px rgba(0,0,0,.5)}
+body.minimal .row[data-r=apps] .app.focus .ic.all{background:rgba(29,29,29,.8)}
+body.minimal .row[data-r=apps] .app.focus .nm{color:#f2f2f2}
+body.minimal .row[data-r=apps] .app.moving .ic{box-shadow:0 0 0 3px #e9ad55,0 14px 32px rgba(0,0,0,.5)}
+body.minimal .row[data-r=apps] .app.src.off{opacity:.5}
+body.minimal .row[data-r=apps] .app.src.cur .nm:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#e9ad55;margin-right:8px;vertical-align:2px}
+body.minimal.nolabels .row[data-r=apps] .app{width:144px}
+body.minimal #hint{bottom:248px;left:96px}
+/* the Home Assistant values, small, top right; the Home cards, smaller, just above the tiles */
+body.minimal #info.on{display:block!important;position:absolute;right:96px;top:84px;max-width:560px}
+body.minimal .il{font-size:22px;line-height:1.4;justify-content:flex-end}
+body.minimal .il svg{width:24px;height:24px}
+body.minimal .il,body.minimal .il *{text-shadow:0 1px 3px rgba(0,0,0,.55),0 0 14px rgba(0,0,0,.35)}
+body.minimal .il .l{color:rgba(236,231,223,.8)}
+body.minimal .il svg{filter:drop-shadow(0 1px 3px rgba(0,0,0,.55))}
+body.minimal .row[data-r=ha]{margin-bottom:6px}
+body.minimal .row[data-r=ha] .strip{padding:6px 0}
+body.minimal .row[data-r=ha] .card{width:244px;height:138px;padding:14px 18px}
+body.minimal .row[data-r=ha] .card .cn{font-size:21px;margin-top:8px}
+body.minimal .row[data-r=ha] .card .cv{font-size:19px}
+body.minimal .row[data-r=ha]:not(.active) .tile{opacity:.7}
+body.minimal #rows{bottom:50px}
+body.minimal #credit{bottom:12px;font-size:15px}
+/* the quick settings and the sound outputs: the list scrolls inside the pane, above the help lines */
+#sets .sl{position:absolute;left:48px;right:48px;top:150px;bottom:128px;overflow:hidden;padding:3px}
+body.minimal #hint{bottom:auto;top:330px;left:96px}

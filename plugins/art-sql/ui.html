@@ -75,7 +75,7 @@ function base() { var a = (S.addresses && S.addresses[0]) || 'TV-IP'; return 'ht
 // Until the Shard has found sqlite3 and the database, the page shows only the gate: "checking", or why it is off.
 function gate(s) {
   $('app').hidden = true; $('gate').hidden = false;
-  if (s.phase === 'checking') { $('gate').className = 'card'; $('gate').textContent = 'Checking for the database…'; setTimeout(boot, 700); return; }
+  if (s.phase === 'checking') { $('gate').className = 'card'; $('gate').textContent = s.problem ? 'Waiting for Vetro: ' + s.problem : 'Checking for the database…'; setTimeout(boot, 700); return; }
   if (timer) { clearInterval(timer); timer = null; }
   $('gate').className = 'card bad'; $('gate').textContent = s.problem || 'The API is off.';
 }

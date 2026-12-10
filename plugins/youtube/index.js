@@ -17,6 +17,8 @@ var scriptLib = require('./userscript.js');
 var os = require('os');
 var address = require('./address.js');
 var watchLib = require('./watch.js');
+var dotnetLib = require('./dotnet-proxy.js');
+var engineLib = require('./engine.js');
 
 var PROXY_HOST = '127.0.0.2', DEFAULT_PORT = 8101;
 var TICK_MS = 60 * 1000, SETUP_EVERY_MS = 24 * 3600 * 1000, SCRIPT_RETRY_MS = 5 * 60 * 1000;
@@ -26,13 +28,19 @@ var PAGE = '<!doctype html><meta charset="utf-8"><meta name="color-scheme" conte
     '<style>body{font:15px system-ui;margin:16px;max-width:42rem}h2{margin:0 0 4px}.row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}' +
     'button{font:inherit;padding:8px 14px}table{border-collapse:collapse;margin:8px 0;width:100%}td{padding:4px 8px 4px 0;vertical-align:top}' +
     'td:first-child{opacity:.7;white-space:nowrap}#msg{min-height:1.4em;margin:8px 0}.err{color:#c0392b}small{opacity:.75;display:block;margin-top:14px;line-height:1.45}' +
-    'label.sw{display:flex;gap:10px;align-items:flex-start;margin:14px 0 4px}label.sw input{margin-top:3px;width:18px;height:18px}#tilenote{opacity:.75;margin:0 0 8px 28px;min-height:1.2em}</style>' +
+    'label.sw{display:flex;gap:10px;align-items:flex-start;margin:14px 0 4px}label.sw input{margin-top:3px;width:18px;height:18px}#tilenote{opacity:.75;margin:0 0 8px 28px;min-height:1.2em}' +
+    'h3{margin:22px 0 0;font-size:1em}</style>' +
     '<body><h2>Ad-free YouTube</h2><div>Samsung’s own YouTube app, with ads, Shorts and sponsor segments handled.</div>' +
     '<div class="row"><button id="open">Open YouTube</button><button id="close">Close YouTube</button></div><div id="msg"></div>' +
     '<label class="sw"><input type="checkbox" id="tile"><span><b>Samsung’s YouTube button opens this</b><br>The Home tile, the remote’s YouTube key and voice start the patched app. ' +
     'If Vetro is not running, YouTube still opens, just without the patches.</span></label><div id="tilenote"></div>' +
     '<table><tr><td>Certificate</td><td id="s_setup">…</td></tr><tr><td>Script</td><td id="s_script">…</td></tr>' +
     '<tr><td>Proxy</td><td id="s_proxy">…</td></tr><tr><td>Pages patched</td><td id="s_pages">…</td></tr></table>' +
+    '<h3>Proxy engine</h3>' +
+    '<label class="sw"><input type="radio" name="engine" id="eng_node" value="node"><span><b>Node.js (original)</b><br>Runs inside Vetro.</span></label>' +
+    '<label class="sw"><input type="radio" name="engine" id="eng_dotnet" value="dotnet"><span><b>.NET (autonomous)</b><br>Runs as a service of its own with the TV’s .NET runtime, ' +
+    'so it stays up when the TV restarts Vetro’s process while YouTube opens. Change the engine with YouTube closed.</span></label>' +
+    '<table><tr><td>Running</td><td id="s_engine">…</td></tr><tr><td>Service</td><td id="s_service">…</td></tr></table>' +
     '<div class="row"><button id="clean">Remove certificate and files</button></div>' +
     '<small>The first start makes a certificate that only this YouTube app trusts (the TV does not) and downloads the script once, ' +
     'checked against a fixed SHA-256. The script is <b>TizenTube</b> by reisxd (GPL-3.0); sponsor segments come from the ' +
@@ -41,19 +49,25 @@ var PAGE = '<!doctype html><meta charset="utf-8"><meta name="color-scheme" conte
     'function $(i){return document.getElementById(i)}' +
     'function say(t,bad){var m=$("msg");m.textContent=t;m.className=bad?"err":""}' +
     'function post(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}' +
-    'var busy=false,pollBusy=false,pollSeq=0,cleanArmed=false,cleanReset=0;' +
+    'var busy=false,engineBusy=false,pollBusy=false,pollSeq=0,cleanArmed=false,cleanReset=0;' +
+    'function showEngine(e){var n=e.dotnet||{};if(!engineBusy){$("eng_node").checked=e.running!=="dotnet";$("eng_dotnet").checked=e.running==="dotnet"}' +
+    '$("s_engine").textContent=e.label||"…";' +
+    '$("s_service").textContent=e.running!=="dotnet"?"not used":n.ready?"running on "+n.address+(n.rssKiB?", "+Math.round(n.rssKiB/1024)+" MiB":""):n.error?"error: "+n.error:"starting…"}' +
     'function resetClean(){cleanArmed=false;clearTimeout(cleanReset);$("clean").textContent="Remove certificate and files";}' +
     'function show(d){$("s_setup").textContent=d.setup==="ready"?"ready":d.setup==="working"?"setting up…":d.setup==="nocobalt"?"Samsung YouTube not found":d.setup==="error"?"error: "+d.error:"not made yet";' +
     '$("s_script").textContent=d.script==="ready"?"TizenTube "+d.scriptVersion:d.script==="error"?"error: "+d.scriptError:"not downloaded yet";' +
     '$("s_proxy").textContent=d.proxy==="up"?"listening on "+d.proxyAddress:d.proxyError?"error: "+d.proxyError:"stopped";' +
     '$("s_pages").textContent=d.pages?d.pages+(d.lastPage?" (last "+d.lastPage+")":""):"none yet";' +
     'if(!busy){$("tile").checked=!!d.tileOn}' +
-    '$("tilenote").textContent=d.tileState==="on"?"On.":d.tileState==="waiting"?"Waiting: "+d.tileNote:d.tileState==="unsupported"||d.tileState==="error"?d.tileNote:""}' +
+    '$("tilenote").textContent=d.tileState==="on"?"On.":d.tileState==="waiting"?"Waiting: "+d.tileNote:d.tileState==="unsupported"||d.tileState==="error"?d.tileNote:"";if(d.engine)showEngine(d.engine)}' +
     'function poll(force){if(pollBusy&&!force)return;pollBusy=true;var seq=++pollSeq;fetch("status").then(function(r){return r.json()}).then(function(d){if(seq===pollSeq){pollBusy=false;show(d)}},function(){if(seq===pollSeq)pollBusy=false})}' +
     'function fail(e){say(e&&e.message||"Request failed",true)}' +
     '$("open").onclick=function(){say("Preparing and starting… the first time takes up to a minute.");post("open").then(function(d){say(d.ok?(d.warning||"YouTube is starting on the TV."):d.error,!d.ok||!!d.warning);poll(true)}).catch(fail)};' +
     '$("close").onclick=function(){post("close").then(function(d){say(d&&d.ok===false?(d.error||"Failed to close."):"YouTube closed.",d&&d.ok===false);poll(true)}).catch(fail)};' +
     '$("tile").onchange=function(){busy=true;var on=$("tile").checked;say(on?"Preparing…":"Switching off…");post("tile",{on:on}).then(function(d){busy=false;say(d.ok?"":d.error,!d.ok);poll(true)},function(e){busy=false;fail(e)})};' +
+    'function pickEngine(){var v=this.value;engineBusy=true;say("Switching…");' +
+    'post("engine",{engine:v}).then(function(d){engineBusy=false;say(d.ok?(d.error||"Done."):d.error,!d.ok||!!d.error);poll(true)},function(e){engineBusy=false;fail(e)})}' +
+    '$("eng_node").onchange=pickEngine;$("eng_dotnet").onchange=pickEngine;' +
     '$("clean").onclick=function(){if(!cleanArmed){cleanArmed=true;$("clean").textContent="Click again to remove files";clearTimeout(cleanReset);cleanReset=setTimeout(resetClean,5000);return;}resetClean();post("cleanup").then(function(d){say(d.ok?"Removed.":d.error,!d.ok);poll(true)}).catch(fail)};' +
     'document.addEventListener("visibilitychange",function(){if(!document.hidden)poll(true)});' +
     'poll();setInterval(function(){if(!document.hidden)poll()},3000);' +
@@ -62,6 +76,9 @@ var PAGE = '<!doctype html><meta charset="utf-8"><meta name="color-scheme" conte
 module.exports = function (ctx) {
     var cfg = ctx.config.get();
     var PORT = typeof cfg.port === 'number' && cfg.port % 1 === 0 && cfg.port >= 1024 && cfg.port < 65536 ? cfg.port : DEFAULT_PORT;
+    // The .NET engine's port (as tested): its own, so that the two engines never meet on one port while one takes over.
+    var DOTNET_PORT = DEFAULT_PORT + 1;
+    var DOTNET_LAN = 'the .NET engine listens on 127.0.0.2 only, and this TV uses its network address (see "Where the proxy listens")';
     var script = new scriptLib.UserScript(setup.CACHE);
     // Where the YouTube app reaches the proxy. 'loopback': 127.0.0.2, as it always was. 'lan': the TV's own network address, for
     // firmware where apps cannot connect to 127.x (then the app silently falls back to a direct connection and the ads stay).
@@ -111,18 +128,48 @@ module.exports = function (ctx) {
     }
     function contentThere() { try { return fs.statSync(path.join(setup.CONTENT, 'ssl', 'certs')).isDirectory(); } catch (e) { return false; } }
 
-    var proxy = proxyLib.createProxy({
-        host: BIND, port: PORT, log: log,
-        allow: MODE === 'lan' ? function (remote) { return address.isLocal(remote, os.networkInterfaces()); } : null,
-        leaf: readLeaf,
-        script: function () { return script.load(); },
-        onPage: function () { st.pages++; lastPageUnix = Math.floor(Date.now() / 1000); st.lastPage = new Date().toISOString().slice(11, 19); }
+    // page: {count, unix} from the .NET service (pages it served, also while Vetro was being restarted), nothing from proxy.js.
+    function onPage(page) {
+        st.pages += page && page.count > 0 ? page.count : 1;
+        lastPageUnix = page && page.unix > 0 ? page.unix : Math.floor(Date.now() / 1000);
+        st.lastPage = new Date(lastPageUnix * 1000).toISOString().slice(11, 19);
+    }
+    // The .NET engine was tested on 127.0.0.2 only: on a TV that needs the network address (see address.js) it is not offered.
+    var dotnet = MODE === 'loopback' ? dotnetLib.create({ port: DOTNET_PORT, exec: exec, log: log, onPage: onPage }) : {
+        port: DOTNET_PORT,
+        listen: function (cb) { cb(new Error(DOTNET_LAN)); },
+        verify: function () { return Promise.reject(new Error(DOTNET_LAN)); },
+        stop: function () { return Promise.resolve(); },
+        close: noop,
+        listening: function () { return false; },
+        stats: function () { return { tunnels: 0, relayed: 0, opened: 0, live: 0, refused: 0, accepted: 0, foreign: 0 }; },
+        info: function () { return { address: null, ready: false, error: DOTNET_LAN, log: [] }; }
+    };
+    // Whether the proxy may change hands now: no connection through it and no patched YouTube running (even in the background).
+    function youtubeIdle() {
+        if (proxy.stats().live > 0) return Promise.resolve(false);
+        return exec(setup.checkScript(), 10000).then(function (r) { return !/^ok$/m.test(String((r && r.stdout) || '')); }, function () { return false; });
+    }
+    var proxy = engineLib.create({
+        selected: cfg.engine === 'dotnet' ? 'dotnet' : 'node',
+        nodePort: PORT,
+        node: proxyLib.createProxy({
+            host: BIND, port: PORT, log: log,
+            allow: MODE === 'lan' ? function (remote) { return address.isLocal(remote, os.networkInterfaces()); } : null,
+            leaf: readLeaf,
+            script: function () { return script.load(); },
+            onPage: onPage
+        }),
+        dotnet: dotnet,
+        log: log,
+        idle: youtubeIdle,
+        onSwitch: function () { return reconcile(); }
     });
 
     function listen() {
         return new Promise(function (resolve, reject) {
             proxy.listen(function (e) {
-                if (e) { st.proxyError = e.code === 'EADDRINUSE' ? 'port ' + PORT + ' is in use (put {"port": 8123} in config.json to change it)' : e.message; reject(new Error(st.proxyError)); }
+                if (e) { st.proxyError = e.code === 'EADDRINUSE' ? 'port ' + proxy.port() + ' is in use (put {"port": 8123} in config.json to change it)' : e.message; reject(new Error(st.proxyError)); }
                 else { st.proxyError = null; resolve(); }
             });
         });
@@ -203,7 +250,7 @@ module.exports = function (ctx) {
         waiting = serial(function () {
             waiting = null;
             var why = alive ? blocker() : 'the plugin is off';
-            var job = why ? tile.restore(exec) : tile.apply(exec, proxyHost(), PORT);
+            var job = why ? tile.restore(exec) : tile.apply(exec, proxyHost(), proxy.port());
             return job.then(function (state) {
                 if (why) {
                     st.tileState = tileOn && alive ? 'waiting' : 'off'; st.tileNote = tileOn ? why : '';
@@ -251,7 +298,7 @@ module.exports = function (ctx) {
     function relaunch(how) {
         relaunches.push(Date.now());
         log('YouTube was started without the patches (' + how + '): starting it again through the proxy');
-        return exec(setup.launchScript(proxyHost(), PORT, { forceRestart: true }), 25000);
+        return proxy.verify().then(function () { return exec(setup.launchScript(proxyHost(), proxy.port(), { forceRestart: true }), 25000); });
     }
     function watch() {
         if (!alive || !tileOn || watchBusy) return;
@@ -299,7 +346,10 @@ module.exports = function (ctx) {
     function openYoutube() {
         if (opening) return opening;
         var warning = null;
-        var p = prepare().then(function (r) { warning = r.warning; return exec(setup.launchScript(proxyHost(), PORT, { lastPageUnix: lastPageUnix }), 25000); }).then(function (r) {
+        // verify(): the proxy the app is about to be pointed at must answer now (a closed port can crash the app).
+        var p = prepare().then(function (r) { warning = r.warning; return proxy.verify(); }).then(function () {
+            return exec(setup.launchScript(proxyHost(), proxy.port(), { lastPageUnix: lastPageUnix }), 25000);
+        }).then(function (r) {
             var out = String((r && r.stdout) || '');
             if (!/successfully launched/.test(out)) throw new Error('YouTube did not start: ' + out.replace(/\s+/g, ' ').slice(0, 120));
             log('YouTube started');
@@ -318,7 +368,7 @@ module.exports = function (ctx) {
     function snapshot() {
         var have = script.load(), s = proxy.stats();
         return { setup: st.setup, error: st.error, script: have ? 'ready' : st.script, scriptVersion: scriptLib.VERSION, scriptError: st.scriptError,
-            proxy: proxy.listening() ? 'up' : 'down', proxyAddress: proxyHost() + ':' + PORT, proxyMode: MODE, proxyError: st.proxyError, pages: st.pages, lastPage: st.lastPage,
+            proxy: proxy.listening() ? 'up' : 'down', proxyAddress: proxyHost() + ':' + proxy.port(), proxyMode: MODE, engine: proxy.info(), proxyError: st.proxyError, pages: st.pages, lastPage: st.lastPage,
             tileOn: tileOn, tileState: st.tileState, tileNote: st.tileNote, tunnels: s.tunnels, opened: s.opened, live: s.live, accepted: s.accepted, refused: s.refused, foreign: s.foreign,
             watch: { mode: watcher.blind ? 'root' : (watcher.gate.source || 'processes'), rootChecks: wst.checks, foundInList: wst.seen, foundByBackstop: wst.backstop } };
     }
@@ -349,7 +399,9 @@ module.exports = function (ctx) {
             ready.then(function () { return tileOn && !allReady ? prepare().catch(function (e) { log('start: ' + e.message); retrySoon(); }) : null; })
                 .then(function () { return reconcile(); }).catch(function (e) { log('start: ' + e.message); });
         },
-        // Puts the tile row back first so YouTube never sees a patched row pointing at a closed port, then stops listening.
+        // Puts the tile row back first so YouTube never sees a patched row pointing at a closed port, then stops listening. The .NET
+        // service keeps running (Vetro calls stop() when it stops too, and Tizen may be restarting it while YouTube opens): it stops when
+        // the user chooses Node.js or presses Remove certificate and files, and in any case at the next boot.
         stop: function () {
             alive = false;
             opening = null;
@@ -392,7 +444,7 @@ module.exports = function (ctx) {
                 return true;
             }
             if (sub === 'status' && req.method === 'GET') { json(res, 200, snapshot()); return true; }
-            if (sub === 'log' && req.method === 'GET') { json(res, 200, { log: logLines }); return true; }
+            if (sub === 'log' && req.method === 'GET') { var engineInfo = proxy.info(); json(res, 200, { log: logLines, serviceLog: engineInfo.dotnet ? engineInfo.dotnet.log : [] }); return true; }
             if (req.method !== 'POST') return false;
             if (sub === 'open') {
                 openYoutube().then(function (r) {
@@ -424,10 +476,26 @@ module.exports = function (ctx) {
                     return tile.restore(exec).then(function (state) {
                         if (state !== 'original' && state !== 'absent' && state !== 'foreign') throw new Error('Samsung’s YouTube button could not be put back (' + state + '): nothing was removed');
                         proxy.close(true); script.forget(); leafCache = null; leafStamp = null;
-                        return ctx.execute(setup.cleanupScript(), 30000);
+                        return ctx.execute(dotnetLib.stopScript() + '; ' + setup.cleanupScript(), 30000);
                     });
                 }).then(function () { st.setup = 'idle'; st.script = 'idle'; st.tileState = 'off'; st.tileNote = ''; lastSetup = 0; lastPageUnix = 0; json(res, 200, { ok: true }); },
                     function (e) { json(res, 200, { ok: false, error: e.message }); });
+                return true;
+            }
+            // {"engine": "node"|"dotnet"}: the user's choice of proxy engine (engine.js). Applied at once, and only while YouTube is
+            // not open through the proxy; saved in config.json once it is done.
+            if (sub === 'engine') {
+                readJson(req, function (body) {
+                    proxy.select(body.engine).then(function (state) {
+                        if (!state.ok) return state;
+                        saveConfig({ engine: state.engine }); st.proxyError = null;
+                        // An engine that is not listening yet starts as at start(), when the certificate and script are there.
+                        var up = !proxy.listening() && readLeaf() && script.load() && contentThere() ? listen().catch(function (e) { log('proxy: ' + e.message); }) : null;
+                        return Promise.resolve(up).then(function () { return reconcile(); }).then(function () { return state; }, function () { return state; });
+                    }).then(function (state) {
+                        json(res, 200, { ok: state.ok, error: state.error || st.proxyError || null, engine: proxy.info() });
+                    });
+                });
                 return true;
             }
             return false;

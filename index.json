@@ -3,6 +3,22 @@
   "version": 1,
   "plugins": [
     {
+      "id": "anynet",
+      "name": "Anynet+ inputs",
+      "version": "0.8.2",
+      "author": "sSpeaker",
+      "description": "The TV's inputs as a Control center card (CEC devices, also behind a soundbar, and plain HDMI ports), plus an HDMI-CEC log and frame sender.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/anynet-0.8.2.vplugin",
+      "sha256": "05769dc842370c8737bf5dd2306009e6de47435673c30204173b83cd190cf54c",
+      "size": 104214,
+      "controlCenter": {
+        "label": "Inputs"
+      }
+    },
+    {
       "id": "arc-fix",
       "name": "ARC receiver fix",
       "version": "0.1.0",
@@ -18,15 +34,15 @@
     {
       "id": "art-sql",
       "name": "Art SQL API",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": "bertrandom",
       "description": "Read-only SQL over HTTP (Datasette-style JSON) for the Art app's artapp.db, on its own LAN port with an API key. Uses the TV's sqlite3. No outbound connections.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/art-sql-0.1.1.vplugin",
-      "sha256": "5ee3fe9cf3b8412c80023dd7c6357cfa0d4a11d25f5c6fa15d0c9ed15c30f503",
-      "size": 63084
+      "url": "dist/art-sql-0.1.2.vplugin",
+      "sha256": "a9febaa17c711ad873495f329f257490346cc594861b406543c1359895682037",
+      "size": 64475
     },
     {
       "id": "bedtime",
@@ -80,6 +96,19 @@
       "url": "dist/keyboard-1.2.0.vplugin",
       "sha256": "9397417506846cd19051f0517f5e7fc57a2a9c96768d356520c20249344731f5",
       "size": 348673
+    },
+    {
+      "id": "lumen",
+      "name": "Lumen",
+      "version": "0.7.0",
+      "author": "itsjustdeepred",
+      "description": "Home key screen: clock, weather (Open-Meteo or Home Assistant), HA values and cards, apps and inputs over wallpapers from GitHub. Needs its TV app.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/lumen-0.7.0.vplugin",
+      "sha256": "96f50b435fd17655c5e4619133e45c1884472582e8075cf1770aeb7cd53dec12",
+      "size": 286879
     },
     {
       "id": "match-alerts",
@@ -212,17 +241,30 @@
       "size": 147353
     },
     {
+      "id": "wled-screen-sync",
+      "name": "Ambilight Studio",
+      "version": "0.9.11",
+      "author": "KalelAlx",
+      "description": "Discovers WLED controllers and syncs TV picture or TV audio to the selected controller.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/wled-screen-sync-0.9.11.vplugin",
+      "sha256": "ae1218262b7dcf4657f4b4f0e96ebd1bb2a8cac8d9ea0ec6e1915961f17c88bb",
+      "size": 277950
+    },
+    {
       "id": "youtube",
       "name": "Ad-free YouTube",
-      "version": "0.4.4",
+      "version": "0.5.0",
       "author": "andrearicci93",
       "description": "Samsung's own YouTube with ads blocked, Shorts hidden and sponsors skipped (TizenTube). Local proxy; fetches one pinned script from cdn.jsdelivr.net.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/youtube-0.4.4.vplugin",
-      "sha256": "bda4acdc010802ea0feadf9ded698d02a0dd6ebfe7057dcbd108a3a175b38204",
-      "size": 121177,
+      "url": "dist/youtube-0.5.0.vplugin",
+      "sha256": "a518345e172800bfc091a5205fa51f5b04c34ff392a1ffe7945614adbcbc6636",
+      "size": 249353,
       "intercepts": [
         {
           "appId": "com.samsung.tv.cobalt-yt",

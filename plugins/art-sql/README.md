@@ -12,7 +12,9 @@ TV's own `sqlite3`.
    When it starts, the Shard first looks for `/usr/bin/sqlite3` (3.33 or newer) and the database file. If either is
    missing, it opens **no port** and the tab says only that, for example *The database does not exist: …*. Once the
    file is there, switch the Shard off and on again. The tab refuses to save a database path that does not exist, so a
-   typo cannot leave the Shard stuck like that.
+   typo cannot leave the Shard stuck like that. If the check cannot run at all because Vetro's root agent has not
+   connected yet (every boot, when Shards start before it), the Shard keeps checking, every 3 s and later every 30 s,
+   and opens the port as soon as the agent answers.
 2. Send the key as `Authorization: Bearer <key>` (or `X-API-Key: <key>`, or `?_key=<key>` for a quick test in a
    browser, though that puts the key in URLs and logs).
 

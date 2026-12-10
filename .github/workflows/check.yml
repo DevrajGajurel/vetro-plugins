@@ -81,9 +81,70 @@ jobs:
       # SDK 8.0.417: compare rebuilt/embedded DLL SHA-256 and run helper self-tests.
       # No TV access or signing secret is available to this job.
       - run: node scripts/build-keyboard-helper.cjs --check
+  wled-helper:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with: {dotnet-version: 8.0.100}
+      - run: node scripts/build-wled-screen-sync-helper.cjs --check
+      - run: dotnet run --project ../../tests/wled-helper/Checks.csproj --configuration Release
+        working-directory: helpers/wled-screen-sync
+  anynet-helper:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with: {dotnet-version: 8.0.100}
+      # SDK 8.0.100: rebuild cecspy, run its self-test and platform guard, compare the rebuilt, embedded, bundled and pinned SHA-256.
+      # No TV access or signing secret is available to this job.
+      - run: node scripts/build-anynet-helper.cjs --check
+  youtube-proxy-helper:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20}
+      # SDK 8.0.417 builds (helpers/youtube-proxy/global.json); SDK 6.0.428 brings the .NET 6.0.36 runtime the DLL runs on
+      # (net6.0, rollForward LatestPatch, as on the tested TV).
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: |
+            6.0.428
+            8.0.417
+      # Compare rebuilt/embedded DLL SHA-256 and send the same requests through proxy.js and the rebuilt DLL against a
+      # local stand-in for YouTube. No TV access, network access to YouTube or signing secret is used by this job.
+      - run: node scripts/build-youtube-proxy-helper.cjs --check
+  lumen-helper:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with: {dotnet-version: 8.0.100}
+      # SDK 8.0.100: compare the rebuilt DLL with the one in audio-helper.json, the bundle and the README.
+      # No TV access or signing secret is available to this job.
+      - run: node scripts/build-lumen-helper.cjs --check
   check:
     if: always()
-    needs: [validate, runtime, helpers, guide-helper, keyboard-helper]
+    needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -92,6 +153,12 @@ jobs:
           HELPERS: ${{ needs.helpers.result }}
           GUIDE_HELPER: ${{ needs.guide-helper.result }}
           KEYBOARD_HELPER: ${{ needs.keyboard-helper.result }}
+          WLED_HELPER: ${{ needs.wled-helper.result }}
+          ANYNET_HELPER: ${{ needs.anynet-helper.result }}
+          YOUTUBE_PROXY_HELPER: ${{ needs.youtube-proxy-helper.result }}
+          LUMEN_HELPER: ${{ needs.lumen-helper.result }}
         run: >-
           test "$VALIDATION" = success && test "$RUNTIME" = success && test "$HELPERS" = success &&
-          test "$GUIDE_HELPER" = success && test "$KEYBOARD_HELPER" = success
+          test "$GUIDE_HELPER" = success && test "$KEYBOARD_HELPER" = success &&
+          test "$WLED_HELPER" = success && test "$ANYNET_HELPER" = success &&
+          test "$YOUTUBE_PROXY_HELPER" = success && test "$LUMEN_HELPER" = success

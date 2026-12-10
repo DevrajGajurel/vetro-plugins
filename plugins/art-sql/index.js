@@ -17,7 +17,7 @@ var DEFAULTS = { port: 8642, dbPath: '/opt/usr/home/owner/apps_rw/org.tizen.art-
 // A result is written to a file in the Shard's folder and read from there (Vetro's agent returns at most 1 MiB of
 // output); MAX_RESULT caps that file.
 var MAX_RESULT = 32 * 1024 * 1024;
-var MAX_TIMEOUT = 30000, MAX_ROWS = 5000, MAX_PENDING = 8, MAX_BODY = 65536, MAX_SOCKETS = 32, VERSION = '0.1.1';
+var MAX_TIMEOUT = 30000, MAX_ROWS = 5000, MAX_PENDING = 8, MAX_BODY = 65536, MAX_SOCKETS = 32, VERSION = '0.1.2';
 
 function validPath(p) { return typeof p === 'string' && p.charAt(0) === '/' && p.length <= 1024 && /^[A-Za-z0-9._\/-]+$/.test(p) && !/(^|\/)\.\.(\/|$)/.test(p); }
 function validOrigin(o) { return o === '*' || o === '' || (typeof o === 'string' && o.length <= 200 && /^https?:\/\/[A-Za-z0-9.:\[\]-]+$/.test(o)); }
@@ -51,6 +51,10 @@ module.exports = function (ctx) {
     // phase: 'checking' while start() looks for sqlite3 and the database, then 'ready' (the API is listening) or
     // 'blocked' (something is missing: no port is opened and the page shows only why, until the Shard is restarted).
     var phase = 'checking', blockedBy = null, generation = 0;
+    // agentDown: the last check could not run at all (ctx.execute failed, e.g. "no root agent connected" at boot, when
+    // Shards start before Vetro's root agent). That is not an answer about sqlite3 or the database, so begin() tries
+    // again: every 3 s for the first minutes, then every 30 s, until the agent answers or the Shard is switched off.
+    var agentDown = false, retryTimer = null, retries = 0;
     var sqliteVersion = null, probeError = null, checkedAt = null, lastError = null, listenError = null, counts = { queries: 0, errors: 0, denied: 0 };
 
     function cfg() {
@@ -176,7 +180,8 @@ module.exports = function (ctx) {
             else if (+m[1] < 3 || (+m[1] === 3 && +m[2] < 33)) probeError = 'sqlite3 ' + m[0] + ' is too old (JSON output needs 3.33.0)';
             else if (out.indexOf('__READABLE__') < 0) probeError = NOT_FOUND + c.dbPath;
             else probeError = null;
-        }, function (e) { probeError = 'Could not run sqlite3: ' + (e && e.message || e); }).then(function () { checkedAt = Date.now(); return state(); });
+            agentDown = false;
+        }, function (e) { agentDown = true; probeError = 'Could not run sqlite3: ' + (e && e.message || e); }).then(function () { checkedAt = Date.now(); return state(); });
     }
 
     // ---- HTTP ----
@@ -294,13 +299,24 @@ module.exports = function (ctx) {
     // the check runs makes this one's result moot (generation).
     function begin() {
         var mine = ++generation;
+        clearRetry();
         close(); phase = 'checking'; blockedBy = null;
         return probe().then(function () {
             if (mine !== generation || stopped) return;
+            if (agentDown) {
+                // Stay 'checking' (the page says it is still looking) and say why, then try again.
+                blockedBy = probeError + ' (trying again)';
+                retryTimer = setTimeout(function () { retryTimer = null; if (!stopped && mine === generation) begin(); }, retries++ < 60 ? 3000 : 30000);
+                if (retryTimer && retryTimer.unref) retryTimer.unref();
+                return;
+            }
+            retries = 0;
             if (probeError) { phase = 'blocked'; blockedBy = probeError.indexOf(NOT_FOUND) === 0 ? 'The database does not exist: ' + cfg().dbPath : probeError; return; }
             phase = 'ready'; listen();
         });
     }
+
+    function clearRetry() { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } }
 
     function state() {
         var c = cfg();
@@ -312,9 +328,9 @@ module.exports = function (ctx) {
     function json(res, body, code) { res.writeHead(code || 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); }
 
     return {
-        start: function () { stopped = false; page = loadPage(ctx); apiKey(); setUpResults(); begin(); },
+        start: function () { stopped = false; retries = 0; page = loadPage(ctx); apiKey(); setUpResults(); begin(); },
         stop: function () {
-            stopped = true; generation++; close(); page = null;
+            stopped = true; generation++; clearRetry(); close(); page = null;
             var waiting = queue; queue = [];
             waiting.forEach(function (w) { var e = new Error('The Shard was switched off'); e.status = 503; w.reject(e); });
         },

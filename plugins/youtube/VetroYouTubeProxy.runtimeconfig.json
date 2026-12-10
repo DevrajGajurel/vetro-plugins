@@ -1,0 +1,20 @@
+{
+  "runtimeOptions": {
+    "tfm": "net6.0",
+    "rollForward": "LatestPatch",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "6.0.0"
+    },
+    "configProperties": {
+      "System.GC.HeapHardLimit": 67108864,
+      "System.Net.Http.SocketsHttpHandler.Http2Support": false,
+      "System.GC.Concurrent": false,
+      "System.GC.Server": false,
+      "System.GC.RetainVM": false,
+      "System.Globalization.Invariant": true,
+      "System.Globalization.PredefinedCulturesOnly": true,
+      "System.Reflection.Metadata.MetadataUpdater.IsSupported": false
+    }
+  }
+}

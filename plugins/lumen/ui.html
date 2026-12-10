@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Lumen</title>
+<style>
+:root{--bg:#f4f7fc;--surface:#fff;--raised:#eef3fb;--border:#d3dcea;--text:#101c35;--muted:#52617a;--accent:#2f6fd6;--accent-soft:rgba(47,111,214,.12);--ok:#1f8a52;--err:#c9372c;--r:14px}
+@media (prefers-color-scheme:dark){:root{--bg:#080f23;--surface:#101c35;--raised:#192943;--border:#2a3956;--text:#eef3fb;--muted:#aab8d1;--accent:#8fbaff;--accent-soft:rgba(143,186,255,.14);--ok:#5fd49a;--err:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:18px 18px 70px}
+.wrap{max-width:900px;margin:0 auto}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+header h1{font-size:22px;margin:0;font-weight:650}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:99px;background:var(--surface);border:1px solid var(--border);font-size:13px;color:var(--muted)}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.chip.ok i{background:var(--ok)}.chip.err i{background:var(--err)}
+section{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:18px 20px;margin-bottom:14px}
+section>h2{font-size:17px;margin:0 0 2px;font-weight:650}
+.sub{color:var(--muted);font-size:13.5px;margin:0 0 14px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:4px;margin:8px 0;flex:1;min-width:200px}
+.field>span{font-size:13px;color:var(--muted)}
+input[type=text],input[type=password],input[type=search],select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:8px 10px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--border);border-radius:9px;padding:7px 14px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){button.primary{color:#081022}}
+button.ghost{background:transparent;border-color:transparent;color:var(--muted);padding:6px 8px}
+button.ghost:hover{color:var(--text)}
+button.link{background:none;border:none;color:var(--accent);padding:0}
+.ok{color:var(--ok)}.err{color:var(--err)}.muted{color:var(--muted)}
+h3{font-size:14.5px;margin:18px 0 8px;font-weight:650}
+
+/* toggles */
+.tg{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--border);cursor:pointer}
+.tg:first-of-type{border-top:none}
+.tg input{display:none}
+.tg .sw{flex:none;width:40px;height:23px;border-radius:99px;background:var(--border);position:relative;transition:background .15s;margin-top:1px}
+.tg .sw:after{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .15s}
+.tg input:checked+.sw{background:var(--accent)}
+.tg input:checked+.sw:after{left:20px}
+.tg b{display:block;font-weight:550}
+.tg small{color:var(--muted);font-size:13px}
+.nested{margin:0 0 6px 52px}
+.nested .tg{padding:6px 0;border:none}
+
+/* value lines */
+.line{display:grid;grid-template-columns:44px 1fr 1.4fr auto 32px;gap:10px;align-items:center;padding:10px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:var(--bg)}
+.ibtn{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:var(--raised);border:1px solid var(--border);padding:0}
+.ibtn svg{width:24px;height:24px;stroke:#d9a843}
+.pick{display:flex;flex-direction:column;align-items:flex-start;text-align:left;width:100%;padding:6px 10px;min-height:44px}
+.pick b{font-weight:550;font-size:14px}
+.pick small{color:var(--muted);font-size:12px;font-family:ui-monospace,monospace}
+.pv{font-weight:600;white-space:nowrap;min-width:70px;text-align:right}
+.maps{grid-column:2/5;display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.maps label{display:flex;align-items:center;gap:6px}
+.maps input{width:130px;padding:5px 8px}
+
+/* tv preview of the top */
+.tvtop{border-radius:12px;background:linear-gradient(180deg,#22252b,#0c0d10);color:#ece7df;padding:16px 20px;display:flex;gap:26px;align-items:center;margin:12px 0 4px;overflow:hidden}
+.tvtop .clk{font-size:46px;font-weight:300;letter-spacing:-1px;line-height:1}
+.tvtop .dt{font-size:13px;color:#c9c3ba;margin-top:4px}
+.tvtop .vals{border-left:1px solid rgba(255,255,255,.18);padding-left:20px;display:grid;grid-template-columns:auto auto;gap:3px 18px;font-size:13px}
+.tvtop .vals span{color:#a39d94}
+
+/* cards */
+.cardl{display:flex;flex-direction:column;gap:6px}
+.citem{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+.citem .pick{flex:1}
+.citem input{max-width:190px}
+
+/* apps */
+.apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+.app{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:12px;border:1px solid var(--border);background:var(--bg);cursor:pointer;position:relative;font-size:12.5px;text-align:center}
+.app img{width:56px;height:56px;border-radius:12px;object-fit:cover;background:var(--raised)}
+.app.off{opacity:.38}
+.app.lock{cursor:default}
+.app.off:after{content:"nascosta";position:absolute;top:6px;right:6px;font-size:10px;background:var(--raised);border-radius:5px;padding:1px 5px}
+.app span{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* wallpaper */
+.sets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.set{border:2px solid var(--border);border-radius:12px;padding:0;overflow:hidden;background:var(--bg);text-align:left}
+.set.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.set .th{height:74px;background:#20242b center/cover}
+.set .th.abs{background:linear-gradient(135deg,#2b1f4a,#a2486b 55%,#e9a45c)}
+.set .th.land{background:linear-gradient(180deg,#7d8a98,#2c3a45 60%,#121a20)}
+.set .th.hearth{background:linear-gradient(180deg,#5b7088,#8da0b2 45%,#1d2733)}
+.set .th.own{background:repeating-linear-gradient(45deg,var(--raised) 0 10px,var(--bg) 10px 20px)}
+.set .th.none{background:radial-gradient(ellipse at 70% 20%,#2a2622,#0b0a09)}
+.set div.n{padding:7px 10px;font-size:13px;font-weight:550}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+.slot .th{height:84px;border-radius:10px;background:#20242b center/cover;border:1px solid var(--border)}
+.slot b{display:block;font-size:13px;margin-top:6px}
+.slot small{color:var(--muted);font-size:12px}
+.slot .acts{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.slot .acts button{font-size:12px;padding:4px 8px}
+.darkpv{position:relative;height:150px;border-radius:12px;overflow:hidden;background:#20242b center/cover;margin:10px 0}
+.darkpv .sh{position:absolute;top:0;left:0;right:0;bottom:0;background:linear-gradient(180deg,rgba(0,0,0,.42),rgba(0,0,0,.3) 26%,rgba(0,0,0,.58) 48%,rgba(0,0,0,.8) 72%,rgba(0,0,0,.9))}
+.darkpv .t{position:absolute;left:18px;top:14px;color:#f2eee8;font-size:44px;font-weight:300}
+.darkpv .r{position:absolute;left:18px;bottom:16px;display:flex;gap:8px}
+.darkpv .r i{width:42px;height:42px;border-radius:9px;background:rgba(255,255,255,.18)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+
+/* picker */
+.modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(5,10,22,.55);display:none;align-items:flex-start;justify-content:center;padding:40px 14px;z-index:5}
+.modal.on{display:flex}
+.box{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);width:min(620px,100%);max-height:calc(100vh - 80px);display:flex;flex-direction:column;overflow:hidden}
+.box header{padding:14px 16px 0;margin:0}
+.box .q{padding:10px 16px}
+.box ul{list-style:none;margin:0;padding:0 8px 10px;overflow:auto}
+.box li{padding:8px 10px;border-radius:9px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.box li:hover,.box li.sel{background:var(--accent-soft)}
+.box li small{display:block;color:var(--muted);font-family:ui-monospace,monospace;font-size:12px}
+.box li .st{color:var(--muted);white-space:nowrap;font-size:13px}
+.icons{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;padding:12px 16px 16px}
+.icons button{height:54px;display:flex;align-items:center;justify-content:center}
+.icons svg{width:26px;height:26px;stroke:#d9a843}
+.tabs{display:flex;gap:6px;padding:0 16px 6px;flex-wrap:wrap}
+.tabs button{font-size:12.5px;padding:4px 10px;border-radius:99px}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+details{margin-top:4px}
+summary{cursor:pointer;color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--text);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:13.5px;transition:all .2s;pointer-events:none}
+#toast.on{opacity:1;transform:translateX(-50%)}
+#toast.err{background:var(--err);color:#fff}
+@media (max-width:640px){.sets,.slots{grid-template-columns:repeat(2,1fr)}.line{grid-template-columns:44px 1fr 32px}.line .pv{grid-column:2}.maps{grid-column:1/4}}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:6px}
+.seg button{border:0;border-radius:0;background:transparent;padding:7px 14px}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button.on{background:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){.seg button.on{color:#081022}}
+.places{list-style:none;margin:0;padding:0;border-radius:10px;overflow:hidden}
+.places li{padding:8px 12px;cursor:pointer;border:1px solid var(--border);border-top:0;background:var(--bg)}
+.places li:first-child{border-top:1px solid var(--border);border-radius:10px 10px 0 0}
+.places li:last-child{border-radius:0 0 10px 10px}
+.places li:hover{background:var(--accent-soft)}
+.note{font-size:13px;color:var(--muted);margin:8px 0 0}
+.note a{color:var(--accent)}
+.tvtop .wxp{margin-left:auto;text-align:left}
+.tvtop .wxp .t{font-size:40px;font-weight:300;line-height:1;display:flex;align-items:center;gap:10px}
+.tvtop .wxp svg{width:34px;height:34px;stroke:#ece7df}
+.tvtop .wxp:empty{display:none}
+.tvtop .vals:empty{display:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>Lumen</h1><span class="chip" id="chipTv"><i></i><span>…</span></span><span class="chip" id="chipHa"><i></i><span>…</span></span></header>
+<p class="note" style="margin:-6px 0 14px">The Home key opens this Home through its small TV app: install it once and choose it in Vetro → Launcher. <a href="https://github.com/itsjustdeepred/lumen#install" target="_blank" rel="noopener">How to set it up</a></p>
+
+<section id="secHa">
+  <h2>Home Assistant</h2>
+  <p class="sub">Optional. Needed for values and cards, or for the weather of a Home Assistant entity. The token stays on the TV, inside the Shard.</p>
+  <div id="haOk" class="row" hidden><span class="ok" id="haName"></span><button class="link" id="haChange">Change</button></div>
+  <div id="haForm">
+    <div class="row">
+      <label class="field"><span>Address</span><input type="text" id="haUrl" placeholder="http://homeassistant.local:8123"></label>
+      <label class="field"><span>Access token</span><input type="password" id="haToken" placeholder="HA profile → Security → Long-lived access tokens"></label>
+    </div>
+    <div class="row"><button class="primary" id="haConnect">Connect</button><span id="haMsg" class="muted"></span></div>
+  </div>
+</section>
+
+<section>
+  <h2>Next to the clock</h2>
+  <p class="sub">The weather and up to four values from Home Assistant. This is how they will look on the TV:</p>
+  <div class="tvtop"><div><div class="clk" id="pvClock">--:--</div><div class="dt" id="pvDate"></div></div><div class="wxp" id="pvWx"></div><div class="vals" id="pvVals"></div></div>
+  <h3>Weather</h3>
+  <div class="seg" id="wxSrc"><button data-src="internet">From the internet</button><button data-src="ha">From Home Assistant</button><button data-src="off">Off</button></div>
+  <div id="wxNet">
+    <div class="row">
+      <label class="field"><span>Place</span><input type="search" id="wxQ" placeholder="Type a town or city…" autocomplete="off"></label>
+      <label class="field" style="flex:0 0 150px;min-width:150px"><span>Units</span><select id="wxUnit"><option value="c">°C</option><option value="f">°F</option></select></label>
+    </div>
+    <ul class="places" id="wxRes"></ul>
+    <p class="note" id="wxPlace"></p>
+    <p class="note">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0), fetched by the TV every 15 minutes. No account needed.</p>
+  </div>
+  <div class="row" id="wxHa">
+    <div class="field"><span>Forecast entity</span><button class="pick" id="wxPick"></button></div>
+    <label class="field"><span>Place name shown on the TV</span><input type="text" id="wxCity" placeholder="Home"></label>
+  </div>
+  <h3>Values</h3>
+  <p class="note" id="valsNote" hidden>Connect Home Assistant above to show values here.</p>
+  <div id="lines"></div>
+  <button id="lineAdd">+ Add a value</button>
+</section>
+
+<section>
+  <h2>What to show</h2>
+  <div class="row" style="margin-bottom:10px"><span>Style</span><select id="style" style="width:auto"><option value="glass">Glass: large clock and weather, frosted tiles</option><option value="minimal">Minimal: small clock, one row of tiles along the bottom</option></select></div>
+  <p class="sub">The rows under the clock, from top to bottom (in Minimal the inputs join the end of the app row).</p>
+  <label class="tg"><input type="checkbox" id="rApps"><span class="sw"></span><span><b>Apps</b><small>The app row, in the order of Samsung's Home.</small></span></label>
+  <div class="nested"><label class="tg"><input type="checkbox" id="labels"><span class="sw"></span><span><b>Names under the icons</b></span></label>
+    <label class="tg"><input type="checkbox" id="liveTile"><span class="sw"></span><span><b>TV tile</b><small>Opens live TV from the app row, also with the inputs row on.</small></span></label>
+    <label class="tg"><input type="checkbox" id="audioTile"><span class="sw"></span><span><b>Audio tile</b><small>Chooses where the sound goes: TV speakers, a soundbar on HDMI (ARC), both, optical or paired Bluetooth.</small></span></label></div>
+  <label class="tg"><input type="checkbox" id="rInputs"><span class="sw"></span><span><b>Inputs</b><small>Live TV and the HDMI ports.</small></span></label>
+  <div class="nested">
+    <label class="tg"><input type="checkbox" id="connOnly"><span class="sw"></span><span><b>Only ports with something connected</b></span></label>
+    <label class="tg"><input type="checkbox" id="showTv"><span class="sw"></span><span><b>Show Live TV</b></span></label>
+  </div>
+  <label class="tg"><input type="checkbox" id="rHa"><span class="sw"></span><span><b>Home Assistant cards</b><small>OK switches a card on or off; hold OK to adjust it (brightness, position, temperature).</small></span></label>
+  <div class="nested" id="cardsBox">
+    <div class="cardl" id="cards"></div>
+    <button id="cardAdd" style="margin-top:8px">+ Add a card</button>
+  </div>
+</section>
+
+<section>
+  <h2>Apps in the row</h2>
+  <p class="sub" id="appsSub">Click an app to hide it, or to show it again.</p>
+  <div class="apps" id="apps"></div>
+</section>
+
+<section>
+  <h2>Wallpaper</h2>
+  <p class="sub">A picture for each time of day, changing by itself.</p>
+  <div class="sets" id="sets"></div>
+  <div class="slots" id="slots"></div>
+  <h3>Darkening</h3>
+  <div class="darkpv" id="darkPv"><div class="sh" id="darkSh"></div><div class="t">21:30</div><div class="r"><i></i><i></i><i></i><i></i></div></div>
+  <div class="row"><input type="range" id="dark" min="0" max="100" step="5"><b id="darkV" style="min-width:48px;text-align:right"></b></div>
+  <h3>More</h3>
+  <label class="tg"><input type="checkbox" id="fade"><span class="sw"></span><span><b>Crossfade</b><small>A slow fade from one picture to the next.</small></span></label>
+  <label class="tg"><input type="checkbox" id="drift"><span class="sw"></span><span><b>Slow drift</b><small>Moves the picture by a few pixels over time, against image retention.</small></span></label>
+  <div class="row" style="margin-top:6px"><span>With the remote untouched, show only the clock after</span><select id="idle" style="width:auto"><option value="0">never</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option></select></div>
+</section>
+
+<section>
+  <details><summary>Advanced</summary>
+    <label class="field"><span>App id of the Home's TV app (left out of the app row)</span><input type="text" id="selfApp" placeholder="LumenTV001.Lumen"></label>
+    <p class="sub" id="tech"></p>
+  </details>
+</section>
+</div>
+
+<div class="modal" id="modal"><div class="box">
+  <header><h2 style="font-size:16px;margin:0" id="mTitle">Choose</h2></header>
+  <div class="tabs" id="mTabs"></div>
+  <div class="q"><input type="search" id="mQ" placeholder="Search by name…"></div>
+  <ul id="mList"></ul>
+  <div class="icons" id="mIcons" hidden></div>
+  <div class="row" style="padding:0 16px 14px;justify-content:flex-end"><button id="mClose">Close</button></div>
+</div></div>
+<div id="toast"></div>
+<input type="file" id="file" accept="image/*" hidden>
+
+<script>
+(function () {
+'use strict';
+var P = {
+  sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>',
+  bolt: '<path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z"/>',
+  battery: '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M21.5 10.5v3M6 10.5v3M9.5 10.5v3M13 10.5v3"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.5a9 9 0 0 1 12.4 0M9.2 16a4 4 0 0 1 5.6 0"/><path d="M12 19.5h.01"/>',
+  thermo: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 16v-5"/>',
+  home: '<path d="M3.5 11L12 4l8.5 7M6 9v11h12V9"/>',
+  leaf: '<path d="M5 19c0-8 5-13 15-14-1 10-6 15-14 15"/><path d="M5 19l7-7"/>',
+  power: '<path d="M12 3v8M7 6.3a7.5 7.5 0 1 0 10 0"/>',
+  drop: '<path d="M12 3.5s6 6.6 6 10.5a6 6 0 0 1-12 0c0-3.9 6-10.5 6-10.5z"/>',
+  car: '<path d="M4 16.5V12l2-5h12l2 5v4.5M4 16.5h16M6.5 19.5v-3M17.5 19.5v-3"/><path d="M7.5 13h.01M16.5 13h.01"/>',
+  dot: '<circle cx="12" cy="12" r="3"/>'
+};
+// drawn in the preview only, not offered as value icons
+var PX = { moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>', cloud: '<path d="M7 18.5h10.2a4.3 4.3 0 0 0 .6-8.6A6 6 0 0 0 6.4 11 3.8 3.8 0 0 0 7 18.5z"/>' };
+function svg(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (P[n] || PX[n] || P.dot) + '</svg>'; }
+var SLOTS = [['morning', 'Morning', '6–11'], ['afternoon', 'Afternoon', '11–17'], ['evening', 'Evening', '17–21'], ['night', 'Night', '21–6']];
+var SETS = [['landscape', 'Landscape', 'land'], ['abstract', 'Abstract', 'abs'], ['hearth', 'Hearth photos', 'hearth'], ['own', 'My pictures only', 'own'], ['none', 'None', 'none']];
+var ONOFF = /^(binary_sensor|switch|input_boolean|light|fan|lock|cover|automation|device_tracker|person)\./;
+var DOMAINS = { values: [['', 'All'], ['sensor', 'Sensors'], ['binary_sensor', 'Yes/no'], ['weather', 'Weather'], ['climate', 'Climate']],
+  cards: [['', 'All'], ['light', 'Lights'], ['switch', 'Switches'], ['cover', 'Covers'], ['climate', 'Climate'], ['scene', 'Scenes'], ['script', 'Scripts'], ['fan', 'Fans']],
+  weather: [['weather', 'Weather']] };
+
+var C = null, ENT = [], byId = {}, apps = [], walls = {}, own = [], connected = false;
+var WX = { 'clear-night': 'Clear', sunny: 'Sunny', partlycloudy: 'Partly cloudy', cloudy: 'Cloudy', rainy: 'Rain', pouring: 'Heavy rain', snowy: 'Snow', 'snowy-rainy': 'Sleet', hail: 'Hail', fog: 'Fog', lightning: 'Thunderstorm', 'lightning-rainy': 'Thunderstorm', windy: 'Windy', 'windy-variant': 'Windy', exceptional: 'Warning' };
+var WXI = { 'clear-night': 'moon', sunny: 'sun', partlycloudy: 'cloud', cloudy: 'cloud', rainy: 'drop', pouring: 'drop', snowy: 'dot', fog: 'dot', lightning: 'bolt', 'lightning-rainy': 'bolt' };
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function call(p, body) {
+  return fetch(p, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
+    .then(function (r) { return r.json().then(function (d) { if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); });
+}
+var toastT;
+function toast(t, err) { var e = $('toast'); e.textContent = t; e.className = 'on' + (err ? ' err' : ''); clearTimeout(toastT); toastT = setTimeout(function () { e.className = ''; }, 2200); }
+function chip(id, cls, text) { $(id).className = 'chip ' + cls; $(id).querySelector('span').textContent = text; }
+function ent(id) { return byId[id] || { id: id, name: '', state: '' }; }
+function nameOf(id) { var e = byId[id]; return e && e.name ? e.name : id; }
+
+// ---------- saving: every change, a moment later ----------
+var saveT = null;
+function body() {
+  return {
+    weather: C.weather, info: C.info.filter(function (l) { return l.entity; }), cards: C.cards.filter(function (c) { return c.entity; }),
+    rows: C.rows, labels: C.labels, style: C.style, liveTile: C.liveTile, audioTile: C.audioTile, inputs: C.inputs, hidden: C.hidden, selfAppId: C.selfAppId,
+    wallpaper: { set: C.wallpaper.set, drift: C.wallpaper.drift, crossfade: C.wallpaper.crossfade }, darkening: C.darkening, idleMinutes: C.idleMinutes
+  };
+}
+function save(now) {
+  clearTimeout(saveT);
+  saveT = setTimeout(function () {
+    call('config', body()).then(function () { toast('Saved'); }, function (e) { toast(e.message, true); });
+  }, now ? 0 : 600);
+}
+
+// ---------- Home Assistant ----------
+function haView() {
+  $('haOk').hidden = !connected; $('haForm').hidden = connected;
+  $('haUrl').value = C.ha.url || '';
+}
+$('haChange').onclick = function () { connected = false; haView(); $('haToken').focus(); };
+$('haConnect').onclick = function () {
+  var url = $('haUrl').value.trim(), tok = $('haToken').value.trim();
+  $('haMsg').className = 'muted'; $('haMsg').textContent = 'Trying…';
+  call('test', { url: url, token: tok }).then(function (d) {
+    var b = { ha: { url: url } }; if (tok) b.ha.token = tok;
+    return call('config', b).then(function (r) {
+      C.ha = r.config.ha; connected = true; $('haToken').value = '';
+      $('haName').textContent = '✓ Connected to ' + d.name + (d.version ? ' (' + d.version + ')' : '');
+      chip('chipHa', 'ok', 'Home Assistant connected'); haView(); loadEntities();
+    });
+  }).catch(function (e) { $('haMsg').className = 'err'; $('haMsg').textContent = e.message; });
+};
+function checkHa() {
+  if (!C.ha.hasToken) { connected = false; chip('chipHa', '', 'Home Assistant not connected'); haView(); renderTop(); return; }
+  call('test', {}).then(function (d) {
+    connected = true; $('haName').textContent = '✓ Connected to ' + d.name + (d.version ? ' (' + d.version + ')' : '');
+    chip('chipHa', 'ok', 'Home Assistant connected'); haView(); renderTop();
+  }, function (e) { connected = false; chip('chipHa', 'err', 'Home Assistant: ' + e.message); haView(); $('haMsg').className = 'err'; $('haMsg').textContent = e.message; });
+}
+function loadEntities() {
+  return call('entities').then(function (d) { ENT = d.entities || []; byId = {}; ENT.forEach(function (e) { byId[e.id] = e; }); renderTop(); renderCards(); }).catch(function () {});
+}
+
+// ---------- the top: weather and values ----------
+var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function pick(btn, id, empty) { btn.innerHTML = id ? '<b>' + esc(nameOf(id)) + '</b><small>' + esc(id) + '</small>' : '<b class="muted">' + esc(empty) + '</b>'; }
+function renderTop() {
+  renderWeather();
+  $('lines').innerHTML = C.info.map(function (l, i) {
+    var m = l.map || {}, onoff = ONOFF.test(l.entity);
+    return '<div class="line" data-i="' + i + '">' +
+      '<button class="ibtn" data-act="icon" title="Change the icon">' + svg(l.icon) + '</button>' +
+      '<input type="text" data-k="label" value="' + esc(l.label) + '" placeholder="Label">' +
+      '<button class="pick" data-act="ent"></button>' +
+      '<span class="pv" data-pv="' + i + '">…</span>' +
+      '<button class="ghost" data-act="del" title="Remove">✕</button>' +
+      (onoff ? '<div class="maps"><label>When on, show <input type="text" data-map="on" value="' + esc(m.on || '') + '" placeholder="On"></label><label>When off, show <input type="text" data-map="off" value="' + esc(m.off || '') + '" placeholder="Off"></label></div>' : '') +
+      '</div>';
+  }).join('') || (connected ? '<p class="muted">No values yet.</p>' : '');
+  var picks = $('lines').querySelectorAll('[data-act=ent]');
+  for (var i = 0; i < picks.length; i++) pick(picks[i], C.info[i].entity, 'Choose a value');
+  $('lineAdd').hidden = C.info.length >= 4 || !connected;
+  $('valsNote').hidden = connected;
+  previewValues();
+}
+var pvT;
+function previewValues() {
+  clearTimeout(pvT);
+  pvT = setTimeout(function () {
+    var d = new Date();
+    $('pvClock').textContent = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+    $('pvDate').textContent = DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate();
+    previewWeather();
+    if (!connected || !C.info.length) { $('pvVals').innerHTML = ''; return; }
+    call('values', { lines: C.info }).then(function (r) {
+      $('pvVals').innerHTML = C.info.map(function (l, i) { return '<span>' + esc(l.label || nameOf(l.entity)) + '</span><b>' + esc(r.values[i] || '—') + '</b>'; }).join('');
+      var pvs = $('lines').querySelectorAll('[data-pv]');
+      for (var j = 0; j < pvs.length; j++) pvs[j].textContent = r.values[j] || '—';
+    }).catch(function () {});
+  }, 400);
+}
+$('wxPick').onclick = function () { openPicker('Weather forecast', 'weather', function (id) { C.weather.entity = id; renderWeather(); save(true); }); };
+$('wxCity').oninput = function () { C.weather.city = this.value; previewWeather(); save(); };
+
+// ---------- weather: Open-Meteo by place, or a Home Assistant entity ----------
+function renderWeather() {
+  var w = C.weather, b = $('wxSrc').querySelectorAll('button');
+  for (var i = 0; i < b.length; i++) b[i].classList.toggle('on', b[i].dataset.src === w.source);
+  $('wxNet').hidden = w.source !== 'internet'; $('wxHa').hidden = w.source !== 'ha';
+  $('wxUnit').value = w.unit || 'c';
+  $('wxPlace').innerHTML = w.lat !== null && w.lat !== undefined ? 'Showing the weather for <b>' + esc(w.city) + '</b> (' + w.lat.toFixed(2) + ', ' + w.lon.toFixed(2) + ').' : '<span class="err">No place chosen yet.</span>';
+  pick($('wxPick'), w.entity, connected ? 'Choose a weather entity' : 'Connect Home Assistant first');
+  $('wxCity').value = w.source === 'ha' ? w.city || '' : '';
+  previewWeather();
+}
+var wxT;
+function previewWeather() {
+  clearTimeout(wxT);
+  wxT = setTimeout(function () {
+    if (C.weather.source === 'off') { $('pvWx').innerHTML = ''; return; }
+    call('weather').then(function (r) {
+      var w = r.weather;
+      $('pvWx').innerHTML = w && w.temp !== null ? '<div class="t">' + svg(WXI[w.condition] || 'dot') + Math.round(w.temp) + '°</div><div class="dt">' + esc(w.city ? w.city + ' · ' : '') + esc(WX[w.condition] || w.condition) + '</div>' : '';
+    }).catch(function () { $('pvWx').innerHTML = ''; });
+  }, 300);
+}
+$('wxSrc').addEventListener('click', function (e) { var b = e.target.closest('[data-src]'); if (!b) return; C.weather.source = b.dataset.src; renderWeather(); save(true); });
+$('wxUnit').onchange = function () { C.weather.unit = this.value; save(true); setTimeout(previewWeather, 700); };
+var geoT, places = [];
+$('wxQ').oninput = function () {
+  var q = this.value.trim(); clearTimeout(geoT);
+  if (q.length < 2) { $('wxRes').innerHTML = ''; return; }
+  geoT = setTimeout(function () {
+    call('geocode?q=' + encodeURIComponent(q) + '&lang=en').then(function (d) {
+      places = d.results || [];
+      $('wxRes').innerHTML = places.map(function (p, i) { return '<li data-i="' + i + '"><b>' + esc(p.name) + '</b> <span class="muted">' + esc(p.region) + '</span></li>'; }).join('') || '<li class="muted">No place with that name.</li>';
+    }, function (x) { $('wxRes').innerHTML = '<li class="err">' + esc(x.message) + '</li>'; });
+  }, 350);
+};
+$('wxRes').addEventListener('click', function (e) {
+  var li = e.target.closest('[data-i]'); if (!li) return;
+  var p = places[+li.dataset.i];
+  C.weather.city = p.name; C.weather.lat = p.lat; C.weather.lon = p.lon;
+  $('wxQ').value = ''; $('wxRes').innerHTML = '';
+  renderWeather(); save(true); setTimeout(previewWeather, 700);
+});
+$('lineAdd').onclick = function () {
+  openPicker('Which value do you want to see?', 'values', function (id) {
+    C.info.push({ entity: id, label: nameOf(id).slice(0, 30), icon: guessIcon(id), map: null }); renderTop(); save();
+  });
+};
+function guessIcon(id) {
+  var e = byId[id] || {};
+  if (/pv|solar|fotovolt/.test(id)) return 'sun';
+  if (e.unit === 'W' || e.unit === 'kW' || /power|potenza|consum/.test(id)) return 'bolt';
+  if (/batter|capacity/.test(id)) return 'battery';
+  if (e.unit === '°C' || /temp/.test(id)) return 'thermo';
+  if (/internet|wifi|wan|4g/.test(id)) return 'wifi';
+  if (/water|acqua|humid|umid/.test(id)) return 'drop';
+  return 'dot';
+}
+$('lines').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-act]'); if (!b) return;
+  var i = +b.closest('.line').dataset.i;
+  if (b.dataset.act === 'del') { C.info.splice(i, 1); renderTop(); save(); }
+  if (b.dataset.act === 'ent') openPicker('Which value do you want to see?', 'values', function (id) { C.info[i].entity = id; if (!C.info[i].label) C.info[i].label = nameOf(id).slice(0, 30); renderTop(); save(); });
+  if (b.dataset.act === 'icon') openIcons(function (n) { C.info[i].icon = n; renderTop(); save(); });
+});
+$('lines').addEventListener('input', function (e) {
+  var t = e.target, line = t.closest('.line'); if (!line) return;
+  var l = C.info[+line.dataset.i];
+  if (t.dataset.k === 'label') l.label = t.value;
+  if (t.dataset.map) { l.map = l.map || {}; if (t.value.trim()) l.map[t.dataset.map] = t.value.trim(); else delete l.map[t.dataset.map]; if (!Object.keys(l.map).length) l.map = null; }
+  previewValues(); save();
+});
+
+// ---------- rows and cards ----------
+function renderRows() {
+  $('style').value = C.style || 'glass';
+  $('rApps').checked = C.rows.apps; $('labels').checked = C.labels; $('liveTile').checked = C.liveTile !== false; $('audioTile').checked = C.audioTile !== false; $('rInputs').checked = C.rows.inputs;
+  $('connOnly').checked = C.inputs.connectedOnly; $('showTv').checked = !C.inputs.hideTv; $('rHa').checked = C.rows.ha;
+  $('cardsBox').hidden = !C.rows.ha;
+}
+[['rApps', function (v) { C.rows.apps = v; }], ['labels', function (v) { C.labels = v; }], ['liveTile', function (v) { C.liveTile = v; }], ['audioTile', function (v) { C.audioTile = v; }], ['rInputs', function (v) { C.rows.inputs = v; }],
+ ['connOnly', function (v) { C.inputs.connectedOnly = v; }], ['showTv', function (v) { C.inputs.hideTv = !v; }], ['rHa', function (v) { C.rows.ha = v; }],
+ ['fade', function (v) { C.wallpaper.crossfade = v; }], ['drift', function (v) { C.wallpaper.drift = v; }]].forEach(function (x) {
+  $(x[0]).onchange = function () { x[1](this.checked); renderRows(); save(); };
+});
+function renderCards() {
+  $('cards').innerHTML = C.cards.map(function (c, i) {
+    return '<div class="citem" data-i="' + i + '"><button class="pick" data-act="ent"></button>' +
+      '<input type="text" data-k="name" value="' + esc(c.name || '') + '" placeholder="Name on the TV (optional)">' +
+      '<button class="ghost" data-act="up" title="Move left">↑</button><button class="ghost" data-act="down" title="Move right">↓</button><button class="ghost" data-act="del" title="Remove">✕</button></div>';
+  }).join('') || '<p class="muted" style="margin:4px 0">No cards yet.</p>';
+  var picks = $('cards').querySelectorAll('[data-act=ent]');
+  for (var i = 0; i < picks.length; i++) pick(picks[i], C.cards[i].entity, 'Choose');
+}
+$('cardAdd').onclick = function () { openPicker('What do you want to control from the TV?', 'cards', function (id) { C.cards.push({ entity: id, name: '' }); renderCards(); save(); }); };
+$('cards').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-act]'); if (!b) return;
+  var i = +b.closest('.citem').dataset.i, a = b.dataset.act;
+  if (a === 'del') C.cards.splice(i, 1);
+  else if (a === 'up' && i > 0) C.cards.splice(i - 1, 0, C.cards.splice(i, 1)[0]);
+  else if (a === 'down' && i < C.cards.length - 1) C.cards.splice(i + 1, 0, C.cards.splice(i, 1)[0]);
+  else if (a === 'ent') return openPicker('What do you want to control from the TV?', 'cards', function (id) { C.cards[i].entity = id; renderCards(); save(); });
+  else return;
+  renderCards(); save();
+});
+$('cards').addEventListener('input', function (e) { if (e.target.dataset.k === 'name') { C.cards[+e.target.closest('.citem').dataset.i].name = e.target.value; save(); } });
+
+// ---------- apps ----------
+function renderApps() {
+  $('apps').innerHTML = apps.map(function (a) {
+    return '<div class="app' + (a.locked ? ' lock' : C.hidden.indexOf(a.slug) >= 0 ? ' off' : '') + '" data-slug="' + esc(a.slug) + '"' + (a.locked ? ' title="Always on the Home: it leads back to the TV\'s own screen"' : '') + '><img src="icon?slug=' + encodeURIComponent(a.slug) + '" alt=""><span>' + esc(a.label) + '</span></div>';
+  }).join('') || '<p class="muted">Vetro has not listed the apps yet.</p>';
+}
+$('apps').addEventListener('click', function (e) {
+  var t = e.target.closest('.app'); if (!t || t.classList.contains('lock')) return;
+  var s = t.dataset.slug, i = C.hidden.indexOf(s);
+  if (i >= 0) C.hidden.splice(i, 1); else C.hidden.push(s);
+  t.classList.toggle('off'); save();
+});
+
+// ---------- wallpaper ----------
+function slotNow() { var h = new Date().getHours(); return h >= 6 && h < 11 ? 'morning' : h >= 11 && h < 17 ? 'afternoon' : h >= 17 && h < 21 ? 'evening' : 'night'; }
+function wallUrl(slot) { return walls[slot] ? 'wall?slot=' + slot + '&v=' + walls[slot] : ''; }
+function renderWall() {
+  $('sets').innerHTML = SETS.map(function (s) {
+    var th = (s[0] === C.wallpaper.set && wallUrl('afternoon')) ? ' style="background-image:url(\'' + wallUrl('afternoon') + '\')"' : '';
+    return '<button class="set' + (C.wallpaper.set === s[0] ? ' on' : '') + '" data-set="' + s[0] + '"><div class="th ' + s[2] + '"' + th + '></div><div class="n">' + s[1] + '</div></button>';
+  }).join('');
+  $('slots').hidden = C.wallpaper.set === 'none';
+  $('slots').innerHTML = SLOTS.map(function (s) {
+    var u = wallUrl(s[0]);
+    return '<div class="slot"><div class="th"' + (u ? ' style="background-image:url(\'' + u + '\')"' : '') + '></div><b>' + s[1] + ' <small>' + s[2] + '</small></b>' +
+      '<div class="acts"><button data-up="' + s[0] + '">My picture</button>' + (own.indexOf(s[0]) >= 0 ? '<button class="ghost" data-rm="' + s[0] + '" title="Remove your picture">' + (C.wallpaper.set === 'own' ? 'Remove' : 'Reset') + '</button>' : '') + '</div></div>';
+  }).join('');
+  var u = wallUrl(slotNow());
+  $('darkPv').style.backgroundImage = u ? 'url("' + u + '")' : '';
+  $('dark').value = C.darkening; $('darkV').textContent = C.darkening ? C.darkening + '%' : 'off'; $('darkSh').style.opacity = C.darkening / 100;
+  $('fade').checked = C.wallpaper.crossfade; $('drift').checked = C.wallpaper.drift; $('idle').value = String(C.idleMinutes);
+}
+$('sets').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-set]'); if (!b) return;
+  C.wallpaper.set = b.dataset.set; renderWall();
+  toast(/^(landscape|abstract|hearth)$/.test(b.dataset.set) ? 'Downloading the pictures to the TV…' : 'Saving…');
+  call('wallset', { set: C.wallpaper.set }).then(function (d) { walls = d.walls || {}; own = d.own || []; renderWall(); toast('Wallpaper ready'); }, function (x) { toast(x.message, true); });
+});
+var upSlot = null;
+$('slots').addEventListener('click', function (e) {
+  var t = e.target;
+  if (t.dataset.up) { upSlot = t.dataset.up; $('file').value = ''; $('file').click(); }
+  if (t.dataset.rm) call('upload', { slot: t.dataset.rm, data: '' }).then(function (d) { walls = d.walls || {}; own = d.own || []; renderWall(); toast('Reset'); }, function (x) { toast(x.message, true); });
+});
+// the picture is scaled to 1920x1080 here, in the browser, and sent as a JPEG
+$('file').onchange = function () {
+  var f = this.files && this.files[0]; if (!f || !upSlot) return;
+  var img = new Image();
+  img.onload = function () {
+    var cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080;
+    var s = Math.max(1920 / img.width, 1080 / img.height), w = img.width * s, h = img.height * s;
+    cv.getContext('2d').drawImage(img, (1920 - w) / 2, (1080 - h) / 2, w, h);
+    toast('Sending the picture…');
+    call('upload', { slot: upSlot, data: cv.toDataURL('image/jpeg', 0.86) }).then(function (d) { walls = d.walls || {}; own = d.own || []; renderWall(); toast('Picture saved'); }, function (x) { toast(x.message, true); });
+  };
+  img.src = URL.createObjectURL(f);
+};
+$('dark').oninput = function () { C.darkening = +this.value; $('darkV').textContent = C.darkening ? C.darkening + '%' : 'off'; $('darkSh').style.opacity = C.darkening / 100; save(); };
+$('idle').onchange = function () { C.idleMinutes = +this.value; save(); };
+$('style').onchange = function () { C.style = this.value; save(); };
+$('selfApp').onchange = function () { C.selfAppId = this.value.trim(); save(); };
+
+// ---------- the picker ----------
+var onPick = null, kind = 'values', dom = '', sel = 0, shown = [];
+function openPicker(title, k, cb) {
+  if (!connected) { toast('Connect Home Assistant first', true); return; }
+  onPick = cb; kind = k; dom = DOMAINS[k][0][0]; sel = 0;
+  $('mTitle').textContent = title; $('mQ').value = ''; $('mIcons').hidden = true; $('mList').hidden = false; $('mQ').parentNode.hidden = false;
+  $('mTabs').innerHTML = DOMAINS[k].length > 1 ? DOMAINS[k].map(function (d) { return '<button data-d="' + d[0] + '"' + (d[0] === dom ? ' class="on"' : '') + '>' + d[1] + '</button>'; }).join('') : '';
+  list(); $('modal').className = 'modal on'; $('mQ').focus();
+}
+function allowed(e) {
+  var d = e.id.split('.')[0];
+  if (kind === 'weather') return d === 'weather';
+  if (kind === 'cards') return dom ? d === dom : /^(light|switch|cover|climate|scene|script|fan|input_boolean|lock)$/.test(d);
+  return dom ? d === dom : /^(sensor|binary_sensor|weather|climate|input_number|input_boolean|switch|light|cover|person|device_tracker|sun)$/.test(d);
+}
+function list() {
+  var q = $('mQ').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  shown = ENT.filter(function (e) { if (!allowed(e)) return false; var h = (e.name + ' ' + e.id).toLowerCase(); return q.every(function (w) { return h.indexOf(w) >= 0; }); }).slice(0, 150);
+  sel = Math.min(sel, Math.max(0, shown.length - 1));
+  $('mList').innerHTML = shown.map(function (e, i) {
+    return '<li data-i="' + i + '"' + (i === sel ? ' class="sel"' : '') + '><span>' + esc(e.name || e.id) + '<small>' + esc(e.id) + '</small></span><span class="st">' + esc(e.state) + '</span></li>';
+  }).join('') || '<li class="muted">Nothing to show</li>';
+}
+$('mTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-d]'); if (!b) return; dom = b.dataset.d; sel = 0; $('mTabs').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); list(); });
+$('mQ').oninput = function () { sel = 0; list(); };
+$('mQ').onkeydown = function (e) {
+  if (e.key === 'ArrowDown') { sel = Math.min(shown.length - 1, sel + 1); list(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); list(); e.preventDefault(); }
+  if (e.key === 'Enter' && shown[sel]) choose(shown[sel].id);
+  if (e.key === 'Escape') closeModal();
+};
+$('mList').addEventListener('click', function (e) { var li = e.target.closest('[data-i]'); if (li) choose(shown[+li.dataset.i].id); });
+function choose(id) { var cb = onPick; closeModal(); if (cb) cb(id); }
+function closeModal() { $('modal').className = 'modal'; onPick = null; }
+$('mClose').onclick = closeModal;
+$('modal').addEventListener('click', function (e) { if (e.target === $('modal')) closeModal(); });
+function openIcons(cb) {
+  onPick = cb; $('mTitle').textContent = 'Choose an icon'; $('mTabs').innerHTML = ''; $('mQ').parentNode.hidden = true; $('mList').hidden = true;
+  $('mIcons').hidden = false;
+  $('mIcons').innerHTML = Object.keys(P).map(function (n) { return '<button data-n="' + n + '" title="' + n + '">' + svg(n) + '</button>'; }).join('');
+  $('modal').className = 'modal on';
+}
+$('mIcons').addEventListener('click', function (e) { var b = e.target.closest('[data-n]'); if (b) choose(b.dataset.n); });
+
+// ---------- start ----------
+call('config').then(function (d) {
+  C = d.config; walls = d.status.walls || {}; own = d.status.own || [];
+  chip('chipTv', d.status.listening ? 'ok' : 'err', d.status.listening ? 'Home running on the TV' : 'Home stopped' + (d.status.error ? ': ' + d.status.error : ''));
+  $('selfApp').value = C.selfAppId || '';
+  $('tech').textContent = 'Port ' + C.port + ' · Vetro at 127.0.0.1:' + C.vetroPort;
+  renderTop(); renderRows(); renderCards(); renderWall(); checkHa(); loadEntities();
+  return call('apps');
+}).then(function (d) {
+  apps = d.apps || [];
+  if (d.from === 'inventory') $('appsSub').textContent = 'Vetro has not written Samsung\'s Home row yet, so these are the installed apps. Click an app to hide it, or to show it again.';
+  renderApps();
+}).catch(function (e) { toast(e.message, true); });
+})();
+</script>
+</body>
+</html>

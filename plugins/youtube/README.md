@@ -28,7 +28,8 @@ it. Removing the plugin alone leaves the certificate and the copy of the content
 **Tested on:** a Samsung Q80A (firmware 2310.0, Tizen 6.0) rooted with Vetro. Other models should work if they have the Cobalt
 YouTube app (`com.samsung.tv.cobalt-yt`); the plugin says "Samsung YouTube not found" when they do not. On Tizen 9 the proxy uses the TV's
 network address (*Where the proxy listens*): written from a report on a 2025 Frame, not yet confirmed on a Tizen 9 TV. Not yet confirmed:
-the real remote YouTube key after a cold boot, and long-term behaviour as YouTube changes.
+the real remote YouTube key after a cold boot, and long-term behaviour as YouTube changes. The optional .NET engine was tested on
+one other TV only (*Proxy engine*).
 
 ## How it works
 
@@ -71,6 +72,45 @@ app_launcher -s com.samsung.tv.cobalt-yt -u 5001 USERDATA ' --base_url=https://w
   means the app never reached the proxy.** The log says when the first connection came and from where.
 - **Samsung's YouTube button and a long address.** Samsung's start settings take at most 127 characters, and the flags with `192.168.1.123` fill 123. A
   longer address (`192.168.100.123`) does not fit: the card then says so. The Vetro launcher tile and **Open YouTube** have no such limit.
+
+## Proxy engine: Node.js or .NET (optional)
+
+On some Samsung TVs, wrt-service can be restarted while YouTube opens. Because the original proxy is hosted in the same
+process, Cobalt can lose its connection to the proxy and crash. An autonomous proxy keeps the listener available independently
+of wrt-service's lifecycle.
+
+The tab's **Proxy engine** section is where you choose:
+
+- **Node.js (original)**, the default: `proxy.js` inside Vetro, exactly as before.
+- **.NET (autonomous)**: the same proxy written in C# (`VetroYouTubeProxy.cs`, built in CI into `VetroYouTubeProxy.dll`), run by the
+  TV's own .NET runtime as a service of its own (`systemd-run`, like Vetro's dock and tuner), so it stays up while wrt-service restarts.
+
+Only you change the engine; the Shard never switches by itself. The choice is kept in `config.json` (`"engine": "node"` or
+`"dotnet"`). It is applied at once, and only while YouTube is not open through the proxy (no connection, no patched YouTube
+running, even in the background): otherwise the tab says to close YouTube first, and nothing changes. A change starts the new
+engine, points Samsung's YouTube button at it, then stops the old one.
+
+**The .NET service:**
+
+- Listens on `127.0.0.2:8102` only (8101 stays Node.js's), so the two never meet on one port. On a TV that needs the network address
+  (*Where the proxy listens*) the .NET engine is not offered: the tab says so.
+- Runs as the apps' user (`owner:users`), never as root, from `<DIR>/proxy` (root-owned); the DLL is checked against its SHA-256
+  after every copy. It reads the same certificate, authority and script as Node.js. systemd starts it again if it ever exits.
+- Is not stopped when the Shard is switched off or Vetro stops (Vetro does the same `stop()` in both cases, and the second one is
+  what happens while YouTube opens): a YouTube started through it keeps its proxy. It stops when you choose **Node.js**, when you
+  press **Remove certificate and files**, and at the next boot. So, as for the certificate and files, press **Remove certificate
+  and files** before removing the Shard.
+- A new version of the Shard that brings a new service restarts it only while YouTube has no connection through it.
+
+**If .NET cannot run** (no `/usr/bin/dotnet`, no `systemd-run`, the service does not answer), the tab shows why and YouTube is
+not started with the proxy flags: the Vetro launcher then opens it the normal way, unpatched. Choose Node.js to go back.
+**Open YouTube** and the launcher tile always check that the engine they are about to name answers first.
+
+**Tested** on one TV only: Samsung UE24F6000FUXZT, Tizen 8.0, firmware T-RSSFDDEUC-1575.0, ARMv7, .NET 6 runtime, Vetro 0.7.4.
+YouTube opened ad-free through the service from the Open button and from the remote's YouTube key, kept working through five
+restarts of wrt-service, worked with the PC switched off and after a power cycle; the service used about 10–23 MiB of memory and
+about 5% of one core during playback; going back to Node.js was tested. The DLL targets .NET 6 (`net6.0`, no roll-forward to
+another major version), as tested. Other models, firmware and runtimes are not verified.
 
 ## The Vetro launcher tile
 
@@ -134,6 +174,10 @@ takes it out again. The rules:
 - Remove certificate and files: puts the row back, closes YouTube and runs `rm -rf <DIR>`.
 - With **Samsung's YouTube button opens this** on, also without a button: the watch's `pgrep` and `vconftool` check (see *After a boot*) and,
   once a minute, a read of the row.
+- Only with the **.NET** engine: `mkdir`, `cp`, `sha256sum`, `chown`, `chmod`, `mv` and `base64 -d` to put `VetroYouTubeProxy.dll` and its
+  runtimeconfig in `<DIR>/proxy`; `systemctl is-active` / `reset-failed` and `systemd-run --unit=vetro-youtube-proxy --collect -p User=owner
+  -p Group=users -p Restart=always … /usr/bin/dotnet VetroYouTubeProxy.dll …` to start it; `systemctl stop vetro-youtube-proxy.service` to stop it.
+  Before a change of engine, the watch's check that YouTube is not running.
 
 Switching the plugin off stops the proxy but does not close a YouTube that is already open: connections already made keep
 working and new ones fall back to a direct connection.
@@ -145,7 +189,7 @@ Removing the plugin does **not** remove `<DIR>`: press *Remove certificate and f
 - A new TizenTube release needs a new version of this plugin (the hash is pinned on purpose).
 - Ads inside videos depend on the script keeping up with YouTube; if they come back, the script needs updating, not the plugin.
 - Unofficial, and YouTube's terms do not allow ad blocking. Use it on your own TV, at your own risk.
-- Port 8101 can be changed with `{"port": 8123}` in the plugin's `config.json`.
+- Port 8101 can be changed with `{"port": 8123}` in the plugin's `config.json` (the .NET engine's 8102 is fixed).
 - If the TV's address changes (a new lease from the router), the next start and the check every minute use the new one.
 
 ## Privacy: what it connects to
