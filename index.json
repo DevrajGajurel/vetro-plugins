@@ -125,16 +125,16 @@
     },
     {
       "id": "match-alerts",
-      "name": "NEWS",
-      "version": "0.5.49",
+      "name": "Desporto",
+      "version": "1.0.0",
       "author": "mclaudiopt",
-      "description": "Sport (ESPN), weather (Open-Meteo), news (RSS/Google News) and civil-protection (IPMA/ANEPC) alerts on Samsung TVs via Notification Center.",
+      "description": "Football only (ESPN / API-Football): goals, cards, subs, next fixture. For news, weather and civil protection install News. Other sports removed.",
       "permissions": [],
-      "url": "dist/match-alerts-0.5.49.vplugin",
-      "sha256": "c5a485a2be2685d9f86f541e9bb58da79a95ccd8107a53633ce3b202ab4d6665",
-      "size": 331281,
+      "url": "dist/match-alerts-1.0.0.vplugin",
+      "sha256": "4066549d2748ab8aa66e8fb5df12347371570dddbdc864b4095e9d09a7840d83",
+      "size": 270555,
       "controlCenter": {
-        "label": "NEWS"
+        "label": "Desporto"
       }
     },
     {

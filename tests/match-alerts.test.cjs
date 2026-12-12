@@ -1,5 +1,5 @@
 'use strict';
-// Catalog-side contract checks for the NEWS Shard. The full 23 mocked tests live in the Shard's
+// Catalog-side contract checks for the Desporto Shard (football, id match-alerts). The full mocked tests live in the Shard's
 // repository; these few run in the catalog CI so a bad update cannot be published unnoticed.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,7 +9,7 @@ const DIR = path.join(__dirname, '..', 'plugins', 'match-alerts');
 const factory = require(path.join(DIR, 'index.js'));
 
 function make(extra) {
-  const store = Object.assign({ modules: { sport: false, weather: false, news: false }, civ: { enabled: false } }, extra || {});
+  const store = Object.assign({ modules: { sport: false } }, extra || {});
   return factory({ id: 'match-alerts', dir: DIR, config: { get: () => store, set: s => { store = s; } } });
 }
 function get(shard, sub) {
@@ -19,7 +19,7 @@ function get(shard, sub) {
   });
 }
 
-test('NEWS starts, reports status and stops cleanly', () => {
+test('Desporto starts, reports status and stops cleanly', () => {
   const shard = make();
   assert.equal(typeof shard.start, 'function');
   assert.equal(typeof shard.stop, 'function');
@@ -30,7 +30,7 @@ test('NEWS starts, reports status and stops cleanly', () => {
   const card = shard.card();
   assert.ok(card.rows.length <= 7);
   assert.deepEqual(card.rows.map(row => row.id),
-    ['check-sport', 'check-weather', 'check-news', 'check-civ'], 'every control-center row must be an action');
+    ['check-sport'], 'every control-center row must be an action');
   shard.stop();
 });
 
@@ -70,4 +70,15 @@ test('test-club crest is built only from the club id', async () => {
     assert.match(club.logo, /^https:\/\/a\.espncdn\.com\/i\/teamlogos\/soccer\/500\/\d{1,8}\.png$/);
     assert.ok(club.logo.indexOf('evil') < 0, 'the logo from the config is ignored');
   });
+});
+
+test('state still returns the stored news, weather and civ blocks for the News migration', async () => {
+  const stored = {
+    news: { feeds: ['rtp', 'bbc'] }, weather: { places: [{ id: 'porto' }] }, civ: { enabled: true, district: 'PTO' },
+    keys: { apifootball: 'secret-key' }
+  };
+  const shard = make(JSON.parse(JSON.stringify(stored)));
+  const state = await get(shard, 'state');
+  ['news', 'weather', 'civ'].forEach(name => assert.deepEqual(state.config[name], stored[name], name));
+  assert.ok(JSON.stringify(state).indexOf('secret-key') < 0);
 });
