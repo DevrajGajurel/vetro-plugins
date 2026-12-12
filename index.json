@@ -138,6 +138,20 @@
       }
     },
     {
+      "id": "news-alerts",
+      "name": "News",
+      "version": "1.0.0",
+      "author": "mclaudiopt",
+      "description": "News, weather and civil-protection (IPMA/ANEPC/Fogos.pt) alerts as banners and scenes on Samsung TVs via the Notification Center.",
+      "permissions": [],
+      "url": "dist/news-alerts-1.0.0.vplugin",
+      "sha256": "f33ae2be8b3b701849daec5ad0605d192ea4e8f1366253c06c9d2dd30ae1b16f",
+      "size": 352988,
+      "controlCenter": {
+        "label": "News"
+      }
+    },
+    {
       "id": "notification-center",
       "name": "Notification Center",
       "version": "0.6.1",
