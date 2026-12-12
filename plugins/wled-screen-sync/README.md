@@ -10,6 +10,12 @@ On the same TV, a 0.9.6 follow-up observed native 960 × 540 capture. The owner 
 
 The owner reported that all three modes worked on 0.9.10. DRM protected playback fell back to the TV color sampler. If full-picture capture returned `rc=-4` or became stuck, toggling Game Mode on and back off or restarting the TV restored capture. See the [0.9.10 manual results](../../tests/manual/wled-screen-sync-qn85b.md#0910-owner-mode-check-on-qn55qn85bafxzc).
 
+The TV color sampler checks three Samsung API families in order: `ppi_ve`, `ve`, then `cs_ve`. It uses the first family that exports all three required functions and shows it as **sampler API** in Capture statistics.
+
+- `ppi_ve`: Ambilight Studio 0.9.13 sent the correct colors on the Samsung S92C (QE77S92CATXXH). [Issue #61 test results](https://github.com/andrearicci93/vetro-plugins/issues/61#issuecomment-7568287392)
+- `ve`: Verified by TizenAmbilight on a 2023 Samsung S90C running Tizen 8. [TizenAmbilight 1.0.2 release notes](https://github.com/RitwickVerma/TizenAmbilight/blob/master/CHANGELOG.md)
+- `cs_ve`: Ambilight Studio 0.9.13 verified sampler-only capture and automatic fallback on the Samsung QN85B (QN55QN85BAFXZC).
+
 ## Dashboard and discovery
 
 Find WLED controllers sends one local mDNS query for the WLED service. Selecting a discovered controller connects immediately. For manual IPv4 entry, use Apply. Reset defaults preserves the connected controller and strip layout. Manual IPv4 entry works when multicast is unavailable. Discovery was verified on a LAN with two controllers.
