@@ -290,8 +290,8 @@
         "exec"
       ],
       "url": "dist/youtube-0.5.2.vplugin",
-      "sha256": "fbe72f24b57eb77f602c156cf2a91da2a18ce62f444499be89d2f1937730ef28",
-      "size": 250517,
+      "sha256": "b33b5d42ce55c79ceddeed0427ff7b21e3b87632052e24ab0fa475ee8a885de2",
+      "size": 252285,
       "intercepts": [
         {
           "appId": "com.samsung.tv.cobalt-yt",
