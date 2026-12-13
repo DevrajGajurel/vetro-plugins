@@ -1183,3 +1183,45 @@ test('proxy: injects scriptTag in /tv, sets requestTimeout=0, and suppresses idl
  assert.equal(logs2.some(l=>/ERR_HTTP_REQUEST_TIMEOUT/.test(l)),true);
  ts2.destroy();
 });
+
+test('the last page survives a restart of Vetro: the tile does not restart a patched YouTube (0.5.3)',async t=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'yt-keep-page-'));
+ t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const origDir=setup.DIR,origContent=setup.CONTENT,origCache=setup.CACHE;
+ const origFetch=client.fetchBuffer,origListen=net.Server.prototype.listen;
+ setup.DIR=path.join(tmp,'vy');setup.CONTENT=path.join(tmp,'vyt');setup.CACHE=path.join(tmp,'vy','cache');
+ fs.mkdirSync(path.join(setup.CONTENT,'ssl','certs'),{recursive:true});
+ fs.mkdirSync(setup.DIR,{recursive:true});
+ makeCerts(setup.DIR);
+ client.fetchBuffer=(h,p,m,cb)=>cb(new Error('offline'));
+ net.Server.prototype.listen=function(...args){if(args[1]==='127.0.0.2')args[1]='127.0.0.1';return origListen.apply(this,args);};
+ t.after(()=>{setup.DIR=origDir;setup.CONTENT=origContent;setup.CACHE=origCache;client.fetchBuffer=origFetch;net.Server.prototype.listen=origListen;});
+ const port=await freePort();
+ function run(stored){
+  const store={tile:false,port,...stored};const scripts=[];
+  const inst=ytFactory({config:{get:()=>JSON.parse(JSON.stringify(store)),set:c=>{Object.keys(store).forEach(k=>delete store[k]);Object.assign(store,c);}},
+   execute:cmd=>{const text=Buffer.from(cmd.split(' ')[1],'base64').toString('utf8');
+    if(/app_launcher -s/.test(text)){scripts.push(text);return Promise.resolve({exit_code:0,stdout:'... successfully launched\n',stderr:''});}
+    return Promise.resolve({exit_code:0,stdout:'ready\n',stderr:''});}});
+  return {inst,store,scripts};
+ }
+ const key=us.VERSION+'|127.0.0.2:'+port;
+ // A page remembered for this script and address: after start() (a restart of Vetro) the tile keeps the running patched YouTube.
+ let r=run({lastPage:{unix:1797174876,key}});
+ r.inst.start();
+ assert.equal(await r.inst.launch('com.samsung.tv.cobalt-yt'),true);
+ assert.match(r.scripts[0],/\nLP=1797174876\n/);assert.match(r.scripts[0],/\nFR=0\n/);
+ // Close (the page's button) forgets it, on disk too: the next open starts YouTube afresh.
+ await new Promise(resolve=>{const req=Object.assign(new PassThrough(),{method:'POST',url:'/close'});r.inst.route(req,{writeHead(){},end(){resolve();}},'close');req.end();});
+ assert.equal(r.store.lastPage,null);
+ await r.inst.launch('com.samsung.tv.cobalt-yt');
+ assert.match(r.scripts[1],/\nFR=1\n/);
+ await r.inst.stop();
+ // Another script version or another address: not trusted, a fresh start as before.
+ for(const stale of [{unix:1797174876,key:'0.0.1|127.0.0.2:'+port},{unix:1797174876,key:us.VERSION+'|192.168.1.10:'+port},{unix:-5,key},'x']){
+  r=run({lastPage:stale});r.inst.start();
+  await r.inst.launch('com.samsung.tv.cobalt-yt');
+  assert.match(r.scripts[0],/\nFR=1\n/,JSON.stringify(stale));
+  await r.inst.stop();
+ }
+});

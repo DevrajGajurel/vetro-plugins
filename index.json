@@ -283,15 +283,15 @@
     {
       "id": "youtube",
       "name": "Ad-free YouTube",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "author": "andrearicci93",
       "description": "Samsung's own YouTube with ads blocked, Shorts hidden and sponsors skipped (TizenTube). Local proxy; fetches one pinned script from cdn.jsdelivr.net.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/youtube-0.5.2.vplugin",
-      "sha256": "b33b5d42ce55c79ceddeed0427ff7b21e3b87632052e24ab0fa475ee8a885de2",
-      "size": 252285,
+      "url": "dist/youtube-0.5.3.vplugin",
+      "sha256": "bfec5069db528dfdd77e821b65bb8838672ca4a66d02a8bbca5a447a996d0862",
+      "size": 253437,
       "intercepts": [
         {
           "appId": "com.samsung.tv.cobalt-yt",
