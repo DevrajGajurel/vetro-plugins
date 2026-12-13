@@ -321,7 +321,7 @@ module.exports = function (ctx) {
         exec(setup.checkScript(), 10000).then(function (r) {
             var out = String((r && r.stdout) || '');
             if (!/^relaunch$/m.test(out)) {
-                if (/^bg$/m.test(out)) watcher.pending();
+                if (/^(bg|unknown)$/m.test(out)) watcher.pending();
                 if (out !== lastOut) log('watch: ' + (out.trim() || 'YouTube not running'));
                 lastOut = out;
                 return null;

@@ -869,6 +869,35 @@ test('Tizen 9 cobalt_launcher: watch.classify, launchScript yt_up(), and checkSc
  const chkRes=cp.spawnSync('sh',[],{input:chkLines.join('\n')+'\n',env:runEnv,encoding:'utf8'});
  assert.equal(chkRes.status,0,chkRes.stderr);
  assert.deepEqual(chkRes.stdout.trim().split(/\r?\n/),chkCases.map((c,i)=>i+':'+c[3]));
+
+ // The foreground query: buxton2ctl first, then vconftool, and the app manager when vconftool prints an error (issue #58).
+ const stub=(name,body)=>{fs.writeFileSync(path.join(binDir,name),'#!/bin/sh\n'+body+'\n');fs.chmodSync(path.join(binDir,name),0o755);};
+ stub('buxton2ctl','[ -n "$FAKE_BUX" ] && echo "[memory] memory/appfw/current_fullscreen_appid = String: $FAKE_BUX"');
+ stub('vconftool','printf "%s\\n" "$FAKE_VCONF"');
+ stub('aul_test','for a in $FAKE_AUL; do printf "\\t pid: 1\\n\\t appid: %s\\n\\t status: %s\\n" "${a%:*}" "${a#*:}"; done');
+ const denied='memory/appfw/current_fullscreen_appid, value = Operation not permitted (Failed open device)';
+ const yt='com.samsung.tv.cobalt-yt',tv='org.tizen.tv-viewer';
+ const fgCases=[
+  // buxton2ctl, vconftool, apps:status, expected
+  [yt,denied,'','relaunch'],
+  [tv,denied,'','bg'],
+  ['',denied,yt+':3','relaunch'],
+  ['',denied,'org.tizen.volume-app:2 '+yt+':3','relaunch'],
+  ['',denied,tv+':3 '+yt+':4','bg'],
+  ['',denied,'','unknown'],
+  ['','Operation not permitted (Failed open device)',yt+':3','relaunch'],
+  ['','memory/appfw/current_fullscreen_appid, value = '+tv+' (String)','','bg'],
+  ['','memory/appfw/current_fullscreen_appid, value = '+tv,'','bg'],
+  ['','','','relaunch']
+ ];
+ const fgLines=['export FAKE_PIDS FAKE_BUX FAKE_VCONF FAKE_AUL','FAKE_PIDS=2200'];
+ fgCases.forEach((c,i)=>{
+  const body=setup.checkScript().split('/proc/$p/cmdline').join(posix(path.join(chkDir,'unpatched'))+'/$p/cmdline').replace(/echo \$R$/,'echo "'+i+':$R"');
+  fgLines.push("FAKE_BUX='"+c[0]+"'","FAKE_VCONF='"+c[1]+"'","FAKE_AUL='"+c[2]+"'",body);
+ });
+ const fgRes=cp.spawnSync('sh',[],{input:fgLines.join('\n')+'\n',env:runEnv,encoding:'utf8'});
+ assert.equal(fgRes.status,0,fgRes.stderr);
+ assert.deepEqual(fgRes.stdout.trim().split(/\r?\n/),fgCases.map((c,i)=>i+':'+c[3]));
 });
 
 test('Shard entry: sandboxed UI avoids confirm(), launch() matches manifest, and stop() restores row before closing proxy',async()=>{

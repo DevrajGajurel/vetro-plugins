@@ -142,12 +142,26 @@ function launchScript(proxyHost, proxyPort, opts) {
 // Prints "relaunch" when Samsung's YouTube is running in the foreground without our proxy flags (started by the remote key or
 // a voice command while the TV's own entry for it is missing or not patched yet, which is the case after every boot), "ok" when
 // it is running patched, "bg" when an unpatched background-preloaded or crash-respawned Cobalt is present while watching TV or
-// another app in the foreground (so watch() never relaunches YouTube over TV or another app), and nothing when not running.
+// another app in the foreground (so watch() never relaunches YouTube over TV or another app), "unknown" when an unpatched one
+// is there but neither query says what is on screen (no relaunch either), and nothing when not running.
+// The app on screen: buxton2ctl, then vconftool. Some Tizen 8 sets answer vconftool with "Operation not permitted (Failed open
+// device)" on stdout, so only a value shaped like an app id counts; after such an answer the app manager's visible apps decide.
 // Scans all NUL-separated cmdline tokens for USERDATA (falling back to token #4 on older Tizen) and __AUL_APPID__.
 function checkScript() {
     return [
         'R=',
-        'FULL=$(vconftool get memory/appfw/current_fullscreen_appid 2>/dev/null | sed -n "s/.*value = \\([^ ]*\\).*/\\1/p")',
+        'FULL=$(buxton2ctl get memory memory/appfw/current_fullscreen_appid 2>/dev/null | sed -n "s/^\\[memory\\] .*current_fullscreen_appid = String: \\([A-Za-z0-9_.-]\\{1,\\}\\) *$/\\1/p")',
+        'if [ -z "$FULL" ]; then',
+        '  Q=$(vconftool get memory/appfw/current_fullscreen_appid 2>/dev/null)',
+        '  FULL=$(printf "%s\\n" "$Q" | sed -n "s/.*value = \\([A-Za-z0-9_.-]\\{1,\\}\\)\\( *([Ss]tring)\\)\\{0,1\\} *$/\\1/p")',
+        '  if [ -z "$FULL" ] && [ -n "$Q" ] && ! printf "%s\\n" "$Q" | grep -q "value = *([Ss]tring)"; then',
+        '    FULL=unknown',
+        // AUL status 2 is focus and 3 visible; a preloaded app in the background is 4.
+        '    for a in $(aul_test getallappstatus 2>/dev/null | awk \'$1=="appid:"{id=$2} $1=="status:"&&($2==2||$2==3){print id}\'); do',
+        '      case "$a" in ' + APP + '|9Ur5IzDKqV.TizenYouTube) FULL=$a; break;; *) FULL=$a;; esac',
+        '    done',
+        '  fi',
+        'fi',
         'for p in $(pgrep -f "^/usr/apps/com.samsung.tv.cobalt/bin/cobalt_launcher"); do',
         '  [ -r "/proc/$p/cmdline" ] || continue',
         '  ARGS=$(tr "\\0" "\\n" < "/proc/$p/cmdline" 2>/dev/null)',
@@ -164,6 +178,7 @@ function checkScript() {
         '      *)',
         '        case "$FULL" in',
         '          ""|' + APP + '|9Ur5IzDKqV.TizenYouTube) R=relaunch; break;;',
+        '          unknown) [ "$R" = "ok" ] || R=unknown;;',
         '          *) [ "$R" = "ok" ] || R=bg;;',
         '        esac',
         '        ;;',
