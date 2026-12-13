@@ -888,14 +888,16 @@ test('launchScript: a Cobalt in state D after Samsung reports YouTube not runnin
  const withPage=setup.launchScript('192.168.1.10',8101,{lastPageUnix:nowUnix+60});
  const old=['-t','15 waits','-k','5 waits','-s'];
  const cases=[
-  ['dying-confirmed',forced,[['4031','cobalt_launcher','D']],'result: not running',0,['-s'],1],
+  ['dying-confirmed',forced,[['4031','cobalt_launcher','D']],'result: not running',1,['-s'],1],
+  ['dying-confirmed-rc0',forced,[['4031','cobalt_launcher','D']],'result: not running',0,['-s'],1],
   ['amd-running',forced,[['4031','cobalt_launcher','D']],'result: running',0,old,1],
   ['live-S',forced,[['4031','cobalt_launcher','S']],'result: not running',0,old,0],
   ['live-R',forced,[['4031','cobalt_launcher','R']],'result: not running',0,old,0],
   ['mixed-D-S',forced,[['4031','cobalt_launcher','D'],['6485','cobalt_launcher','S']],'result: not running',0,old,1],
   ['no-stat',forced,[['4031','cobalt_launcher',null]],'result: not running',0,old,0],
   ['amd-empty-rc1',forced,[['4031','cobalt_launcher','D']],'',1,old,1],
-  ['failed-query',forced,[['4031','cobalt_launcher','D']],'result: not running',1,old,1],
+  ['failed-query',forced,[['4031','cobalt_launcher','D']],'result: not running',2,old,1],
+  ['missing-tool',forced,[['4031','cobalt_launcher','D']],'',127,old,1],
   ['ambiguous-query',forced,[['4031','cobalt_launcher','D']],'result: not running\nresult: running',0,old,1],
   ['amd-unknown',forced,[['4031','cobalt_launcher','D']],"result: App isn't running",0,old,1],
   ['comm-tricky',forced,[['4031','x) D','S']],'result: not running',0,old,0],

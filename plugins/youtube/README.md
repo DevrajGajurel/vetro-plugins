@@ -170,8 +170,8 @@ takes it out again. The rules:
 - Open: `openssl` (make or renew the authority and the youtube.com certificate), `cp -R` of the YouTube app's content folder
   (about 3 MB), `app_launcher -t` (and `-k` if it does not exit) and `app_launcher -s` for `com.samsung.tv.cobalt-yt`.
 - During a forced restart, if a YouTube process is still waiting in state `D` in `/proc/<pid>/stat`,
-  `app_launcher -r` checks whether Samsung still considers the app running. Only a successful “not running”
-  reply skips the wait for that process. Other active processes still count.
+  `app_launcher -r` checks whether Samsung still considers the app running. Only the exact reply “result: not running”
+  (exit code 0 or 1: Tizen 6.5 answers it with 1) skips the wait for that process. Other active processes still count.
 - Close: `app_launcher -t com.samsung.tv.cobalt-yt`.
 - The Home tile switch: `sqlite3` on that database (read the one row, compare-and-swap update), then `chown` of the database back to its owner.
 - Remove certificate and files: puts the row back, closes YouTube and runs `rm -rf <DIR>`.

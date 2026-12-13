@@ -98,7 +98,9 @@ function launchScript(proxyHost, proxyPort, opts) {
         '  [ "${ST%% *}" = "D" ] || return 1',
         '  if [ -z "$GONE" ]; then',
         '    GONE=0',
-        '    STATUS=$(app_launcher -r ' + APP + ' -u ' + USER + ' 2>/dev/null) && [ "$STATUS" = "result: not running" ] && GONE=1',
+        // Tizen 6.5 (Q80A) prints "result: not running" with exit code 1 and "result: running" with 0.
+        '    STATUS=$(app_launcher -r ' + APP + ' -u ' + USER + ' 2>/dev/null); ARC=$?',
+        '    [ "$STATUS" = "result: not running" ] && [ "$ARC" -le 1 ] && GONE=1',
         '  fi',
         '  [ "$GONE" = "1" ]',
         '}',
