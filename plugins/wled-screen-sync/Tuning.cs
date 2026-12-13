@@ -16,34 +16,33 @@ internal sealed class Tuning
     [DataMember(IsRequired=true)] public int Red = 100;
     [DataMember(IsRequired=true)] public int Green = 100;
     [DataMember(IsRequired=true)] public int Blue = 100;
+    [DataMember] public int Blend;
+    [DataMember] public int Glow;
     [DataMember(IsRequired=true)] public int Smooth = 125;
-    [DataMember] public string CaptureResolution = "960x540";
-    public int CaptureWidth
-    {
-        get
-        {
-            switch (CaptureResolution)
-            {
-                case "640x360": return 640;
-                case "480x270": return 480;
-                case "384x216": return 384;
-                default: return 960;
-            }
-        }
-    }
-    [DataMember(IsRequired=true)] public int CaptureHz = 60;
     [DataMember(IsRequired=true)] public int SendHz = 62;
     [DataMember(IsRequired=true)] public string Source = "auto";
+    [DataMember] public string SamplerSpeed = "compatible";
+    internal int SamplerDelay(int reported)
+    {
+        if (SamplerSpeed == "stable" || SamplerSpeed == "adaptive") return Math.Max(33,reported);
+        if (SamplerSpeed == "fast") return Math.Min(reported, 16);
+        if (SamplerSpeed == "experimental") return Math.Min(reported, 12);
+        return reported;
+    }
+    [DataMember] public bool? InterleaveSampler;
+    [DataMember] public bool InterpolateSampler;
     [DataMember(IsRequired=true)] public int Fallback = 16;
     [DataMember(IsRequired=true)] public string Bars = "both";
     [DataMember(IsRequired=true)] public int Depth = 16;
     [DataMember(IsRequired=true)] public string SampleMode = "average";
     [DataMember(IsRequired=true)] public int Offset = 0;
+    [DataMember] public int CornerGap = 0;
     [DataMember(IsRequired=true)] public string Direction = "normal";
     [DataMember(IsRequired=true)] public string Wled = "127.0.0.1";
     [DataMember(IsRequired=true)] public int Leds = 538;
     [DataMember(IsRequired=true)] public int Zones = 512;
     [DataMember(IsRequired=true)] public string ZonesMode = "match";
+    [DataMember] public bool Sync = true;
     [DataMember] public string Lighting = "screen";
     [DataMember] public bool ImmediatePicture;
     [DataMember] public string Protocol = "ddp";
@@ -75,7 +74,7 @@ internal sealed class Tuning
     public bool HasTarget { get { return IsPrivateTarget(Wled); } }
     public int EffectiveZones { get { return ZonesMode=="match" ? Math.Min(538,Leds) : Zones; } }
     [DataMember(IsRequired=true)] public string StartCorner = "bottom-left";
-    private byte[] redCurve, greenCurve, blueCurve;
+    private double[] curve;
     private static readonly object ReadSync = new object();
     private static string lastJson;
     private static Tuning lastTuning;
@@ -84,6 +83,7 @@ internal sealed class Tuning
     [OnDeserializing]
     private void OnDeserializing(StreamingContext context)
     {
+        Sync = true;
         Lighting = "screen";
         Protocol = "ddp";
         CustomThreshold = 29;
@@ -115,12 +115,13 @@ internal sealed class Tuning
                     var serializer=new DataContractJsonSerializer(typeof(Tuning));
                     var t=(Tuning)serializer.ReadObject(stream);
                     System.Net.IPAddress parsedIp;
-                    if (t.SendHz<5 || t.SendHz>62 || t.CaptureHz<5 || t.CaptureHz>60 || t.Depth<4 || t.Depth>48 ||
-                        t.Smooth<0 || t.Smooth>500 || t.Gamma<50 || t.Gamma>250 ||
+                    if (t.SendHz<5 || t.SendHz>62 || t.Depth<0 || t.Depth>48 ||
+                        t.Blend<0 || t.Blend>100 || t.Glow<0 || t.Glow>100 ||
+                        t.Smooth<0 || t.Smooth>3000 || t.Gamma<50 || t.Gamma>250 ||
                         t.Brightness<0 || t.Brightness>100 || t.Saturation<0 || t.Saturation>200 ||
                         t.Reference<100 || t.Reference>1000 || t.Black<0 || t.Black>40 ||
                         t.Red<0 || t.Red>150 || t.Green<0 || t.Green>150 || t.Blue<0 || t.Blue>150 ||
-                        t.Offset<0 || t.Offset>4095 || t.Leds<1 || t.Leds>4096 || t.Zones<4 || t.Zones>512 ||
+                        t.CornerGap<0 || t.CornerGap>100 || t.Offset<0 || t.Offset>4095 || t.Leds<1 || t.Leds>4096 || t.Zones<4 || t.Zones>512 ||
                         (t.ZonesMode!="match" && t.ZonesMode!="custom") ||
                         string.IsNullOrEmpty(t.Wled) ||
                         !System.Net.IPAddress.TryParse(t.Wled, out parsedIp) ||
@@ -151,7 +152,7 @@ internal sealed class Tuning
                     }
                     if (t.Lighting=="screen-audio") t.AudioReaction=pictureEffect ?? "intensity";
                     if (t.AudioSampling!="impact" && t.AudioSampling!="music") t.AudioSampling="balanced";
-                    t.redCurve=t.Curve(t.Red); t.greenCurve=t.Curve(t.Green); t.blueCurve=t.Curve(t.Blue);
+                    t.BuildCurve();
                     if (path==ConfigFile) { lastJson=json; lastTuning=t; }
                     return t;
                 }
@@ -159,36 +160,42 @@ internal sealed class Tuning
               catch(SerializationException) { return path==ConfigFile ? (lastTuning ?? previous) : previous; }
         }
     }
-    private byte[] Curve(int gain)
+    public void BuildCurve()
     {
-        var table=new byte[256];
-        for(int i=0;i<256;i++)
-            table[i]=(byte)Math.Min(255,Math.Round(255*Math.Pow(i/255.0,Gamma/100.0)*Brightness*gain/10000.0));
-        return table;
+        curve=new double[256];
+        for(int i=0;i<256;i++) curve[i]=255*Math.Pow(i/255.0,Gamma/100.0)*Brightness/10000.0;
     }
-    public void Apply(byte[] rgb)
+    public void Apply(byte[] rgb) { Correct(rgb, Saturation); }
+    public void ApplyAudio(byte[] rgb) { Correct(rgb, 100); }
+
+    private void Correct(byte[] rgb, int saturation)
     {
-        if(redCurve==null || (Black==0 && Brightness==100 && Gamma==100 && Red==100 && Green==100 && Blue==100 && Saturation==100))return;
+        if(curve==null || (Black==0 && Brightness==100 && Gamma==100 && Red==100 && Green==100 && Blue==100 && saturation==100))return;
         for(int i=0;i<rgb.Length;i+=3){
             int r=rgb[i],g=rgb[i+1],b=rgb[i+2];
-            if(Math.Max(r,Math.Max(g,b))<=Black) {rgb[i]=rgb[i+1]=rgb[i+2]=0;continue;}
-            int y=(54*r+183*g+19*b+128)>>8;
-            rgb[i]=redCurve[Adjust(r,y)];rgb[i+1]=greenCurve[Adjust(g,y)];rgb[i+2]=blueCurve[Adjust(b,y)];
+            int hi=Math.Max(r,Math.Max(g,b));
+            if(hi<=Black){rgb[i]=rgb[i+1]=rgb[i+2]=0;continue;}
+            if(saturation!=100){
+                double y=(54*r+183*g+19*b)/256.0;
+                double amount=saturation/100.0;
+                if(amount>1){
+                    // Limit the chroma vector as a whole, keeping its hue and luminance.
+                    int lo=Math.Min(r,Math.Min(g,b));
+                    if(hi>y)amount=Math.Min(amount,(255-y)/(hi-y));
+                    if(lo<y)amount=Math.Min(amount,y/(y-lo));
+                }
+                r=(int)Math.Round(y+(r-y)*amount);
+                g=(int)Math.Round(y+(g-y)*amount);
+                b=(int)Math.Round(y+(b-y)*amount);
+            }
+            double rr=curve[r]*Red, gg=curve[g]*Green, bb=curve[b]*Blue;
+            double peak=Math.Max(rr,Math.Max(gg,bb));
+            // A common shoulder avoids flat-topping one channel when gain exceeds unity.
+            double scale=peak>220 && (Red>100 || Green>100 || Blue>100)
+                ? (255-1225/(peak-185))/peak : 1;
+            rgb[i]=(byte)Math.Round(rr*scale);
+            rgb[i+1]=(byte)Math.Round(gg*scale);
+            rgb[i+2]=(byte)Math.Round(bb*scale);
         }
-    }
-    // Audio palettes are deliberately authored with restrained hues. Apply
-    // brightness, gamma and white balance, but leave image saturation tuning
-    // out so a vivid screen setting cannot turn audio colors neon.
-    public void ApplyAudio(byte[] rgb)
-    {
-        if(redCurve==null)return;
-        for(int i=0;i<rgb.Length;i+=3){
-            if(Math.Max(rgb[i],Math.Max(rgb[i+1],rgb[i+2]))<=Black){rgb[i]=rgb[i+1]=rgb[i+2]=0;continue;}
-            rgb[i]=redCurve[rgb[i]];rgb[i+1]=greenCurve[rgb[i+1]];rgb[i+2]=blueCurve[rgb[i+2]];
-        }
-    }
-    private int Adjust(int channel,int luma)
-    {
-        return Math.Max(0,Math.Min(255,(luma*100+(channel-luma)*Saturation+50)/100));
     }
 }

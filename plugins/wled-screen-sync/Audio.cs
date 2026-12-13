@@ -201,8 +201,45 @@ internal static class TvAudioCapture
         }
     }
 
-    // ALSA numbers alone do not identify a playback tap. Only open an exact
-    // named dump on the Samsung playback card, never a numeric-only or mic ID.
+    // On this SDP driver opening a dump can replace its ALSA label with
+    // its number. Require the independent kernel machine and link layout.
+    internal static bool SdpDumpLayout(string card, string kernel)
+    {
+        try
+        {
+            if (File.ReadAllText(kernel).Trim() != "5.4.77") return false;
+            string machine = Path.Combine(card, "device");
+            var driver = File.ReadAllLines(Path.Combine(machine, "uevent"));
+            if (Array.IndexOf(driver, "DRIVER=sdp-mc-audio") < 0 ||
+                Array.IndexOf(driver, "OF_COMPATIBLE_0=samsung,sdp-mc-audio") < 0 ||
+                Array.IndexOf(driver, "OF_FULLNAME=/sdp-mc-audio@00A00000") < 0) return false;
+            for (int i = 0; i < 3; i++)
+                if (!File.Exists(Path.Combine(machine, "PCM DUMP" + i, "dapm_widget"))) return false;
+            return File.Exists(Path.Combine(card, "pcmC0D5c", "uevent")) &&
+                   File.Exists(Path.Combine(card, "pcmC0D6c", "uevent")) &&
+                   File.Exists(Path.Combine(card, "pcmC0D7c", "uevent")) &&
+                   Directory.GetDirectories(card, "pcm*C*D*c").Length == 3;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool KnownPrimary(string asound)
+    {
+        if (asound != "/proc/asound") return false;
+        try
+        {
+            var pcm = File.ReadAllLines("/proc/asound/pcm");
+            return Array.IndexOf(pcm, "00-05: 5 :  : capture 1") >= 0 &&
+                (Array.IndexOf(pcm, "00-06: 6 :  : capture 1") >= 0 ||
+                 Array.IndexOf(pcm, "00-06: pcm dump1 pcmdump1 codec-6 :  : capture 1") >= 0) &&
+                Array.IndexOf(pcm, "00-07: pcm dump2 pcmdump2 codec-7 :  : capture 1") >= 0 &&
+                SdpDumpLayout("/sys/class/sound/card0", "/proc/sys/kernel/osrelease");
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     internal static string PlaybackDevice(string asound, PlaybackBinding binding = null)
     {
         try
@@ -234,7 +271,9 @@ internal static class TvAudioCapture
                     if (identity != null && identity == binding.Identity())
                     {
                         if (named) binding.Remember(identity);
-                        else if (id == device && name == "" && binding.Matches(identity)) return "hw:0," + number;
+                        else if (id == device && name == "" &&
+                            (binding.Matches(identity) || (KnownPrimary(asound) && binding.Identity() == identity)))
+                            return "hw:0," + number;
                     }
                     if (named) return "hw:0," + number;
                 }
