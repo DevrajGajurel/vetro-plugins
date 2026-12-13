@@ -871,6 +871,65 @@ test('Tizen 9 cobalt_launcher: watch.classify, launchScript yt_up(), and checkSc
  assert.deepEqual(chkRes.stdout.trim().split(/\r?\n/),chkCases.map((c,i)=>i+':'+c[3]));
 });
 
+test('launchScript: a Cobalt in state D after Samsung reports YouTube not running is not waited for; live, mixed and unknown cases keep -t/-k',context=>{
+ const b64=value=>Buffer.from(value,'utf8').toString('base64');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'yt-dying-'));
+ context.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const posix=value=>value.split(path.sep).join('/');
+ const binDir=path.join(tmp,'bin');fs.mkdirSync(binDir);
+ const nowUnix=Math.floor(Date.now()/1000);
+ fs.writeFileSync(path.join(binDir,'stat'),'#!/bin/sh\nif [ "$1" = "-c" ] && [ "$2" = "%Y" ] && [ -e "$3" ]; then echo '+nowUnix+'; exit 0; fi\nexit 1\n');
+ fs.writeFileSync(path.join(binDir,'app_launcher'),'#!/bin/sh\necho "$*" >> "$FAKE_LOG"\ncase "$1" in\n -r) [ -n "$FAKE_R" ] && printf "%s\\n" "$FAKE_R"; exit "${FAKE_RC:-0}";;\n -s) echo "... successfully launched";;\nesac\nexit 0\n');
+ fs.chmodSync(path.join(binDir,'stat'),0o755);fs.chmodSync(path.join(binDir,'app_launcher'),0o755);
+ const env=shEnv();
+ const unpatched=[watchLib.COBALT_BIN,'__AUL_APPID__',b64(setup.APP),'USERDATA',b64(' --dial_name=YouTube')];
+ const stat=(pid,comm,state)=>pid+' ('+comm+') '+state+' 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n';
+ const forced=setup.launchScript('192.168.1.10',8101);
+ const withPage=setup.launchScript('192.168.1.10',8101,{lastPageUnix:nowUnix+60});
+ const old=['-t','15 waits','-k','5 waits','-s'];
+ const cases=[
+  ['dying-confirmed',forced,[['4031','cobalt_launcher','D']],'result: not running',0,['-s'],1],
+  ['amd-running',forced,[['4031','cobalt_launcher','D']],'result: running',0,old,1],
+  ['live-S',forced,[['4031','cobalt_launcher','S']],'result: not running',0,old,0],
+  ['live-R',forced,[['4031','cobalt_launcher','R']],'result: not running',0,old,0],
+  ['mixed-D-S',forced,[['4031','cobalt_launcher','D'],['6485','cobalt_launcher','S']],'result: not running',0,old,1],
+  ['no-stat',forced,[['4031','cobalt_launcher',null]],'result: not running',0,old,0],
+  ['amd-empty-rc1',forced,[['4031','cobalt_launcher','D']],'',1,old,1],
+  ['failed-query',forced,[['4031','cobalt_launcher','D']],'result: not running',1,old,1],
+  ['ambiguous-query',forced,[['4031','cobalt_launcher','D']],'result: not running\nresult: running',0,old,1],
+  ['amd-unknown',forced,[['4031','cobalt_launcher','D']],"result: App isn't running",0,old,1],
+  ['comm-tricky',forced,[['4031','x) D','S']],'result: not running',0,old,0],
+  ['page-fresh-unpatched-D',withPage,[['4031','cobalt_launcher','D']],'result: not running',0,old,0],
+  ['cold',forced,[],'result: not running',0,['-s'],0]
+ ];
+ const results=cases.map(([name,script,procs,amd,rc],idx)=>{
+  const procDir=path.join(tmp,'proc'+idx);fs.mkdirSync(procDir);
+  for(const [pid,comm,state] of procs){
+   const folder=path.join(procDir,pid);fs.mkdirSync(folder);
+   fs.writeFileSync(path.join(folder,'cmdline'),Buffer.from(unpatched.join('\0')+'\0'));
+   fs.writeFileSync(path.join(folder,'comm'),comm+'\n');
+   if(state)fs.writeFileSync(path.join(folder,'stat'),stat(pid,comm,state));
+  }
+  const log=path.join(tmp,'log'+idx);fs.writeFileSync(log,'');
+  const src=script.split('/proc/[0-9]*/cmdline').join(posix(procDir)+'/[0-9]*/cmdline').replace(/yt_wait\(\) \{[^\n]+\}/,'yt_wait() { echo wait >> "$FAKE_LOG"; }');
+  assert.notEqual(src.indexOf('echo wait'),-1);
+  const result=cp.spawnSync('sh',[],{input:src+'\n',env:Object.assign({},env,{PATH:binDir+path.delimiter+env.PATH,FAKE_LOG:posix(log),FAKE_R:amd,FAKE_RC:String(rc)}),encoding:'utf8'});
+  assert.equal(result.status,0,name+': '+result.stderr);
+  assert.match(result.stdout,/successfully launched/,name);
+  const lines=fs.readFileSync(log,'utf8').split(/\r?\n/).filter(Boolean);
+  const seq=[];let waits=0;
+  const flush=()=>{if(waits){seq.push(waits+' waits');waits=0;}};
+  for(const line of lines){if(line==='wait'){waits++;continue;}if(line.startsWith('-r '))continue;flush();seq.push(line.split(' ')[0]);}
+  flush();
+  return {name,seq,amdQueries:lines.filter(line=>line.startsWith('-r ')),all:lines};
+ });
+ for(const [index,scenario] of cases.entries()){
+  assert.deepEqual(results[index].seq,scenario[5],scenario[0]+': '+JSON.stringify(results[index].all));
+  assert.equal(results[index].amdQueries.length,scenario[6],scenario[0]+' asks Samsung at most once, and only for a D process: '+JSON.stringify(results[index].all));
+  for(const query of results[index].amdQueries)assert.equal(query,'-r '+setup.APP+' -u 5001',scenario[0]);
+ }
+});
+
 test('Shard entry: sandboxed UI avoids confirm(), launch() matches manifest, and stop() restores row before closing proxy',async()=>{
  const calls=[];
  const port=await freePort();
