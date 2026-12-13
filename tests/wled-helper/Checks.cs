@@ -123,6 +123,32 @@ class Checks
         Array.Fill(output,(byte)0);
         Require(WledAmbiPpi.MajorTransition(plane,output) && WledAmbiPpi.MajorTransition(output,plane));
         Require(!WledAmbiPpi.Fuse(plane,rgb,rgb,output,"average"));
+        var hybrid=new WledAmbiPpi.Hybrid();
+        var scene=new byte[538*3];
+        Array.Fill(scene,(byte)80);
+        hybrid.Native(scene,0,0,960,540,1);
+        int epoch=hybrid.SceneEpoch;
+        hybrid.Native(scene,0,0,960,540,2);
+        hybrid.CompleteSweep(epoch,new int[12],"average");
+        var motion=(byte[])scene.Clone();
+        Array.Fill(motion,(byte)88);
+        hybrid.Native(motion,0,0,960,540,3);
+        hybrid.Native(motion,0,0,960,540,4);
+        hybrid.CompleteSweep(epoch,new int[]{64,0,0,0,0,0,0,0,0,0,0,0},"average");
+        Require(hybrid.Sweeps==2 && hybrid.Corrections==1 && hybrid.Rebases==1);
+        var cut=new byte[538*3];
+        hybrid.Native(cut,0,0,960,540,5);
+        hybrid.CompleteSweep(epoch,rgb,"average");
+        epoch=hybrid.SceneEpoch;
+        hybrid.Native(cut,0,.1,960,540,6);
+        hybrid.CompleteSweep(epoch,rgb,"average");
+        epoch=hybrid.SceneEpoch;
+        hybrid.Native(cut,0,.1,640,360,7);
+        hybrid.CompleteSweep(epoch,rgb,"average");
+        Require(hybrid.Sweeps==2 && hybrid.Corrections==1 && hybrid.Rebases==4);
+        hybrid.CompleteSweep(hybrid.SceneEpoch,rgb,"average");
+        Require(hybrid.Sweeps==3 && hybrid.Corrections==1);
+        Console.WriteLine("PASS Hybrid sweeps across frames, scene cuts and geometry changes");
         Console.WriteLine("PASS Hybrid noise, locality, agreement, bounds and reset");
     }
     static void SamplerBackoffAndInterpolation()

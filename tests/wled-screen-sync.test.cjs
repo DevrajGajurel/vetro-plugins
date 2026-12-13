@@ -570,3 +570,51 @@ test('Capture preview keeps draft layout and confirmed HDR during fallback and r
     assert.equal(preview({...v,Source:'sampler'},{tvHdr:true},'16 regions').probes,8);
     assert.equal(preview({...v,Source:'auto'},{},'TV sampled RGB, 16 regions').sampler,false);
 });
+
+test('MQTT disable before socket close retains cleanup until a broker response', t=>{
+    const clients=[],dir=fs.mkdtempSync(path.join(os.tmpdir(),'ambilight-mqtt-'));
+    const file=path.join(dir,'pending');
+    t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    let tick;
+    t.mock.method(global,'setInterval',fn=>{tick=fn;return 1;});
+    t.mock.method(global,'clearInterval',()=>{tick=null;});
+    class Client extends events.EventEmitter {
+        constructor(){super();this.sent=[];clients.push(this);}
+        connect(){this.emit('connect');}
+        subscribe(topic){this.topic=topic;if(this===clients[0])this.ack();}
+        ack(){this.emit('subscribed',{topic:this.topic,accepted:true});}
+        publish(topic,value){this.sent.push({topic,value});}
+        close(){this.closed=true;}
+    }
+    const bridge=require('../plugins/wled-screen-sync/ha-buttons')(()=>assert.fail(),
+        ()=>({Client,read:()=>({host:'broker',clientId:'tv'})}),file);
+    const pending=()=>JSON.parse(fs.readFileSync(file,'utf8')).length;
+    bridge.enable(true);
+    bridge.enable(false);
+    assert.equal(pending(),1);
+    assert.equal(clients.length,2);
+    clients[0].emit('close');
+    clients[1].emit('close');
+    tick();
+    clients[1].ack();
+    assert.equal(pending(),1);
+    assert.deepEqual(clients[2].sent,clients[1].sent);
+    assert.equal(clients[2].sent.filter(m=>m.value==='').length,3);
+    clients[2].ack();
+    assert.equal(pending(),0);
+    assert.equal(tick,null);
+    bridge.stop();
+});
+
+test('preview uses exact sampled LEDs on short strips and nearest samples on long strips',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const slot=Function(panel.slice(panel.indexOf('function previewSlot('),panel.indexOf('function createWallLight('))+';return previewSlot')();
+    for(const n of [...Array.from({length:48},(_,i)=>i+1),49,97,538,4096]){
+        const samples=Array.from({length:48},(_,i)=>Math.floor(i*n/48));
+        for(let i=0;i<n;i++){
+            const index=slot(i,n);
+            assert.equal(Math.abs(samples[index]-i),Math.min(...samples.map(x=>Math.abs(x-i))));
+        }
+    }
+    assert.equal(Math.floor(slot(4,5)*5/48),4);
+});

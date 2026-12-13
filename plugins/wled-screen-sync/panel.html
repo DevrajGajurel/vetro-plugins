@@ -788,6 +788,15 @@ function needsPreview(){
 // Precompute the wall illumination once. Only the 48 source colors and
 // weighted pixels outside the bezel change between preview snapshots.
 var wallLight;
+// SendDdp samples LED floor(slot * total / 48). Choose the nearest
+// transmitted LED, including exact matches on strips shorter than 48.
+function previewSlot(index,total){
+ var next=Math.ceil(index*48/total);
+ if(next>=48)return 47;
+ if(!next)return 0;
+ var before=Math.floor((next-1)*total/48),after=Math.floor(next*total/48);
+ return index-before<=after-index?next-1:next;
+}
 function createWallLight(){
  var layer=document.createElement('canvas');
  layer.width=120;layer.height=82;
@@ -840,7 +849,7 @@ function createWallLight(){
      var gap=v.CornerGap||0,local=Math.floor((j+.5)*(count+2*gap)/n-gap);
      var logical=base+local;
      var index=v.Direction==='reverse'?start-1-logical:logical-start;
-     offsets[pos++]=local>=0&&local<count?3*Math.floor(((index%total+total)%total)*48/total):255;
+     offsets[pos++]=local>=0&&local<count?3*previewSlot((index%total+total)%total,total):255;
     }
     base+=count;
    });

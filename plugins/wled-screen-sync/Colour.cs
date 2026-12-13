@@ -476,7 +476,7 @@ internal static class WledAmbiPpi
 
     // Only the native capture owner starts or joins this sampler. It must exit
     // before fallback reuses the Samsung positions and the native RGB buffer.
-    private sealed class Hybrid
+    internal sealed class Hybrid
     {
         private readonly object gate = new object();
         private readonly int[] recent = new int[12], anchor = new int[12];
@@ -485,38 +485,63 @@ internal static class WledAmbiPpi
         private uint signature;
         private long lastPlane;
         private double insetX, insetY;
-        private int generation;
+        private int planeWidth, planeHeight;
+        internal int SceneEpoch { get; private set; }
         private bool primed, corrected;
         private volatile bool stop;
         private System.Threading.Thread thread;
         internal volatile bool Failed;
         internal volatile int Sweeps, Corrections, Rebases;
         internal bool Fresh;
-        internal void Native(byte[] pixels, double x, double y)
+        internal void Native(byte[] pixels, double x, double y, int width, int height, uint frameSignature)
         {
             lock(gate)
             {
-                bool moved = x!=insetX || y!=insetY;
-                Fresh = plane==null || signature!=pictureSignature || moved;
+                bool moved = x!=insetX || y!=insetY || width!=planeWidth || height!=planeHeight;
+                Fresh = plane==null || signature!=frameSignature || moved;
                 if (!Fresh && !Failed && (Stopwatch.GetTimestamp()-lastPlane)<Stopwatch.Frequency/4) return;
                 if(moved || plane==null || MajorTransition(plane,pixels))
                 {
                     primed=false;
+                    SceneEpoch++;
                     Rebases++;
                 }
                 insetX=x; insetY=y;
-                generation++;
+                planeWidth=width;planeHeight=height;
                 lastPlane=Stopwatch.GetTimestamp();
-                signature=pictureSignature;
+                signature=frameSignature;
                 plane=pixels;
                 if (primed) Array.Copy(recent,anchor,12);
                 corrected=false;
                 Publish(pixels);
-                if(thread==null)
+            }
+        }
+        internal void Start()
+        {
+            if(thread!=null)return;
+            thread=new System.Threading.Thread(Run){IsBackground=true};
+            thread.Start();
+        }
+        // A two-pair sweep can span multiple ordinary frames. Only a rebase
+        // invalidates its coordinates or scene. Fuse against the latest plane.
+        internal void CompleteSweep(int epoch,int[] rgb,string mode)
+        {
+            lock(gate)
+            {
+                if(stop || epoch!=SceneEpoch || plane==null ||
+                   Stopwatch.GetTimestamp()-lastPlane>Stopwatch.Frequency/4)return;
+                Sweeps++;
+                Array.Copy(rgb,recent,12);
+                if(!primed)
                 {
-                    thread=new System.Threading.Thread(Run){IsBackground=true};
-                    thread.Start();
+                    Array.Copy(rgb,anchor,12);
+                    primed=true;
+                    return;
                 }
+                bool changed=Fuse(plane,anchor,rgb,output,mode);
+                if(changed || corrected) Publish(changed?output:plane);
+                if(changed)Corrections++;
+                corrected=changed;
             }
         }
         internal void Stop()
@@ -532,7 +557,7 @@ internal static class WledAmbiPpi
                 {
                     int epoch;
                     double x,y;
-                    lock(gate){epoch=generation;x=insetX;y=insetY;}
+                    lock(gate){epoch=SceneEpoch;x=insetX;y=insetY;}
                     for(int pair=0;pair<2;pair++)
                     {
                         for(int slot=0;slot<2;slot++)
@@ -553,26 +578,7 @@ internal static class WledAmbiPpi
                                 rgb[(pair+2*slot)*3+c]=ClampByte(Marshal.ReadInt32(_colBuf,4*c)>>2);
                         }
                     }
-                    lock(gate)
-                    {
-                        if(stop)return;
-                        Sweeps++;
-                        if(x!=insetX || y!=insetY)continue;
-                        // A sweep straddling a native update may mix two scenes.
-                        if(epoch!=generation)continue;
-                        Array.Copy(rgb,recent,12);
-                        if(!primed)
-                        {
-                            Array.Copy(rgb,anchor,12);
-                            primed=true;
-                            continue;
-                        }
-                        if(Stopwatch.GetTimestamp()-lastPlane>Stopwatch.Frequency/4)continue;
-                        bool changed=Fuse(plane,anchor,rgb,output,tuning.SampleMode);
-                        if(changed || corrected) Publish(changed?output:plane);
-                        if(changed)Corrections++;
-                        corrected=changed;
-                    }
+                    CompleteSweep(epoch,rgb,tuning.SampleMode);
                 }
             } catch(InvalidOperationException) {
                 lock(gate){Failed=true;if(!stop)Publish(plane);}
@@ -649,7 +655,12 @@ internal static class WledAmbiPpi
     private static void PublishNative(byte[] pixels, int left, int top)
     {
         if(hybrid==null)Publish(pixels);
-        else hybrid.Native(pixels,(double)left/pictureWidth,(double)top/pictureHeight);
+        else
+        {
+            hybrid.Native(pixels,(double)left/pictureWidth,(double)top/pictureHeight,
+                pictureWidth,pictureHeight,pictureSignature);
+            hybrid.Start();
+        }
     }
 
     private static unsafe bool ReadPlane()

@@ -115,7 +115,9 @@ module.exports=function(action,load,storage,settings){
         if(owner){
             pending[owner.id]=owner;
             if(old&&live){
-                try{clearRecords(old,owner);delete pending[owner.id];}catch(e){}
+                // QoS 0 may still be buffered on a dead socket. Keep the record
+                // until the cleanup connection receives a broker response.
+                try{clearRecords(old,owner);}catch(e){}
             }
             owner=null;persist();
         }
