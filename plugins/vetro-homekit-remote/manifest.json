@@ -1,0 +1,10 @@
+{
+  "id": "vetro-homekit-remote",
+  "apiVersion": 1,
+  "name": "HomeKit Remote",
+  "version": "0.2.0",
+  "author": "DevrajGajurel",
+  "description": "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
+  "permissions": ["exec"],
+  "ui": {"label": "HomeKit Remote"}
+}
