@@ -4,12 +4,35 @@ var crypto = require('crypto');
 var fs = require('fs');
 var path = require('path');
 var helper = {
-    name: 'homekit-remote-0.2.1.cjs',
-    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.1.cjs',
-    sha256: 'ea8ed62c0fe9eddb750b074e75e51b8be9b28cc9720472d48de4914b88aea2de'
+    name: 'homekit-remote-0.2.2.cjs',
+    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.2.cjs',
+    sha256: '4c55814e9b020938de2d421577372cca1b0265ecd6a0cc4dcd27a5c0c8690af5'
 };
 var maxBytes = 1024 * 1024;
 var pairingPath = '/plugins/homekit-tv-remote/api/pairing';
+var nameRoute = /^\/plugins\/homekit-tv-remote\/s\/[0-9a-f]{32}\/api\/accessory-name$/;
+var defaultName = 'Samsung TV';
+var nameForm = '<fieldset id="name-settings" hidden><legend>Accessory name</legend>' +
+    '<label for="accessory-name">Name in Apple Home</label> ' +
+    '<input id="accessory-name" maxlength="48" placeholder="Samsung TV"> ' +
+    '<button id="save-name" type="button">Save name</button>' +
+    '<p>Leave blank to use Samsung TV. Switch the Shard off and back on to apply a saved name.</p>' +
+    '<p id="name-message" role="status"></p></fieldset>' +
+    '<script>(function(){' +
+    'var input=document.getElementById("accessory-name"),save=document.getElementById("save-name"),' +
+    'message=document.getElementById("name-message");' +
+    'function settings(result){' +
+    'input.value=result.name;document.getElementById("name-settings").hidden=false;' +
+    'message.textContent=result.pending?"Name saved. Restart the Shard to apply it.":"";' +
+    '}' +
+    'function read(response){return response.json().then(function(result){' +
+    'if(!response.ok)throw Error(result.error||"Could not save name.");return result;});}' +
+    'fetch("accessory-name").then(read).then(settings).catch(function(){});' +
+    'save.addEventListener("click",function(){save.disabled=true;' +
+    'fetch("accessory-name",{method:"POST",headers:{"Content-Type":"application/json"},' +
+    'body:JSON.stringify({name:input.value})}).then(read).then(settings).catch(function(error){' +
+    'message.textContent=error.message;}).then(function(){save.disabled=false;});' +
+    '});})();</script>';
 var pageHead = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" ' +
     'content="width=device-width,initial-scale=1"><title>HomeKit TV Remote</title><h2>HomeKit TV Remote</h2>';
 
@@ -81,10 +104,20 @@ function reply(res, code, type, body) {
     return true;
 }
 
+function validName(value) {
+    return typeof value === 'string' && !/[\x00-\x1f\x7f-\x9f]/.test(value) &&
+        Buffer.byteLength(value, 'utf8') <= 48 && Buffer.from(value, 'utf8').toString('utf8') === value;
+}
+
 module.exports = function (ctx) {
     var auth = vetroAuth(), runtime, makeQr, active, timer, pending;
     var state = {state: 'stopped'};
     var file = path.join(ctx.dir, helper.name);
+
+    function savedName() {
+        var name = (ctx.config.get() || {}).accessoryName;
+        return validName(name) ? name.trim() : '';
+    }
 
     function start() {
         if (active || runtime) return;
@@ -108,7 +141,7 @@ module.exports = function (ctx) {
             if (!verify(fs.readFileSync(file))) throw new Error('HomeKit helper checksum mismatch');
             var create = require(file);
             makeQr = create.makeQr;
-            runtime = create(ctx);
+            runtime = create(ctx, {accessoryName: savedName() || defaultName});
             runtime.start();
         }).catch(function (error) {
             state = {state: 'error', message: error.message};
@@ -136,7 +169,67 @@ module.exports = function (ctx) {
 
     function status() { return runtime ? runtime.status() : state; }
 
+    function nameSettings(res) {
+        var name = savedName(), activeName = status().name;
+        return reply(res, 200, 'application/json',
+            JSON.stringify({name: name, pending: activeName !== (name || defaultName)}));
+    }
+
+    function nameError(res, code, message) {
+        return reply(res, code, 'application/json', JSON.stringify({error: message}));
+    }
+
+    function accessoryName(req, res) {
+        // PluginHost validates the scoped page token before invoking this route.
+        // Keep the direct /api path read-only with respect to name settings.
+        if (!nameRoute.test(req.url) || !auth || !auth.pairingMode().enabled) {
+            return nameError(res, 403, 'Open the Shard from the signed-in Vetro dashboard.');
+        }
+        if (req.method === 'GET') return nameSettings(res);
+        if (req.method !== 'POST') return false;
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+            return nameError(res, 415, 'Expected a JSON name.');
+        }
+        var chunks = [], size = 0, finished = false;
+        req.on('data', function (chunk) {
+            if (finished) return;
+            size += chunk.length;
+            if (size > 512) {
+                finished = true;
+                nameError(res, 413, 'Name request is too large.');
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', function () {
+            if (finished) return;
+            finished = true;
+            var input;
+            try { input = JSON.parse(Buffer.concat(chunks, size).toString('utf8')); }
+            catch (error) { return nameError(res, 400, 'Invalid JSON name.'); }
+            if (!input || !validName(input.name)) {
+                return nameError(res, 400, 'Use up to 48 UTF-8 bytes without control characters.');
+            }
+            try {
+                // HAP stores pairing keys in this same object. Update only the name.
+                var config = ctx.config.get() || {};
+                config.accessoryName = input.name.trim();
+                ctx.config.set(config);
+            } catch (error) {
+                return nameError(res, 500, 'Could not save the accessory name.');
+            }
+            return nameSettings(res);
+        });
+        req.on('error', function () {
+            if (finished) return;
+            finished = true;
+            nameError(res, 400, 'Could not read the name request.');
+        });
+        return true;
+    }
+
     function route(req, res, sub) {
+        if (sub === 'accessory-name') return accessoryName(req, res);
         if (req.method !== 'GET') return false;
         if (sub === 'status') return reply(res, 200, 'application/json', JSON.stringify(status()));
         if (sub === 'ui') {
@@ -144,6 +237,7 @@ module.exports = function (ctx) {
                 '<p>Open the following path in a regular tab on this dashboard to scan the pairing QR.</p>' +
                 '<p><a href="' + pairingPath + '">' + pairingPath + '</a></p>' +
                 '<p>From the Shards panel, right-click the link and choose Open link in new tab, or copy the path to the dashboard address.</p>' +
+                nameForm +
                 '<script>fetch("status").then(function(r){return r.json()}).then(function(s){' +
                 'document.getElementById("status").textContent=s.message||(s.paired?"Paired with Apple Home.":s.state);' +
                 '}).catch(function(){document.getElementById("status").textContent="Status unavailable.";});</script>');

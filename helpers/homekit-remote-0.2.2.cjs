@@ -16947,7 +16947,7 @@ var require_manifest = __commonJS({
       id: "homekit-tv-remote",
       apiVersion: 1,
       name: "HomeKit TV Remote",
-      version: "0.2.1",
+      version: "0.2.2",
       author: "DevrajGajurel",
       description: "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
       permissions: ["exec"],
@@ -17930,6 +17930,7 @@ function pairingIdValid(id) {
 module.exports = function(ctx, {
   listenHost = "0.0.0.0",
   advertise = true,
+  accessoryName = "Samsung TV",
   vetroPort = Number(process.env.VETRO_PORT) || 8099,
   receiver = createSonosMute(ctx.config.get().sonosAddress)
 } = {}) {
@@ -18204,7 +18205,7 @@ module.exports = function(ctx, {
     }
     info = AccessoryInfo.load(username) || AccessoryInfo.create(username);
     info.pairedClients = Object.assign(/* @__PURE__ */ Object.create(null), info.pairedClients);
-    info.displayName = "Samsung TV";
+    info.displayName = accessoryName;
     info.model = "Samsung TV Remote (community Shard)";
     info.category = 31;
     if (!info.setupID) info.setupID = randomInt(36 ** 4).toString(36).toUpperCase().padStart(4, "0");

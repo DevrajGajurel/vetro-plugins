@@ -58,8 +58,9 @@ async function validate(helper) {
         }
     };
     let instance;
-    async function start() {
-        instance = createRemote(ctx, {listenHost: '127.0.0.1', advertise: false, vetroPort: mockVetro.address().port,
+    async function start(accessoryName) {
+        instance = createRemote(ctx, {listenHost: '127.0.0.1', advertise: false, accessoryName,
+            vetroPort: mockVetro.address().port,
             receiver: {
                 read: async () => sonosMuted,
                 set: async value => { receiverWrites.push(value); sonosMuted = value; }
@@ -197,11 +198,14 @@ async function validate(helper) {
 
         const accessoryKey = Object.keys(config).find(key => key.startsWith('AccessoryInfo.'));
         config[accessoryKey].displayName = 'Vetro TV 4171';
-        const second = await start();
-        assert.equal(second.name, first.name);
+        const second = await start('Living Room TV');
+        assert.equal(second.name, 'Living Room TV');
         assert.equal(second.paired, true);
         assert.equal(config[accessoryKey].pincode, setup);
         const restored = new HttpClient(config.username, '127.0.0.1', second.port, auth);
+        const renamed = await restored.getAccessories();
+        const renamedTv = renamed.accessories[0].services.find(service => service.type.startsWith('000000D8'));
+        assert.equal(renamedTv.characteristics.find(item => item.type.startsWith('00000023')).value, 'Living Room TV');
         await restored.setCharacteristics({[keyPath]: 8});
         assert.equal(sent.at(-1), '/usr/bin/input_keyevent Return');
     } finally {
@@ -220,5 +224,5 @@ for (const method of ['createCipheriv', 'createDecipheriv']) {
         return native(cipher, ...params);
     };
 }
-const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.1.cjs');
+const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.2.cjs');
 validate(helper).catch(error => { console.error(error); process.exitCode = 1; });

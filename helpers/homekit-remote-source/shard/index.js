@@ -16,7 +16,7 @@ function pairingIdValid(id) {
     return typeof id === 'string' && /^[a-zA-Z0-9:-]{1,64}$/.test(id);
 }
 
-module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true,
+module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, accessoryName = 'Samsung TV',
     vetroPort = Number(process.env.VETRO_PORT) || 8099, receiver = createSonosMute(ctx.config.get().sonosAddress)} = {}) {
     let info, server, responder, service;
     let state = 'stopped', error = null, port = null;
@@ -290,7 +290,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true,
         }
         info = AccessoryInfo.load(username) || AccessoryInfo.create(username);
         info.pairedClients = Object.assign(Object.create(null), info.pairedClients);
-        info.displayName = 'Samsung TV';
+        info.displayName = accessoryName;
         info.model = 'Samsung TV Remote (community Shard)';
         info.category = 31;
         if (!info.setupID) info.setupID = randomInt(36 ** 4).toString(36).toUpperCase().padStart(4, '0');
