@@ -111,6 +111,19 @@
       }
     },
     {
+      "id": "homekit-tv-remote",
+      "name": "HomeKit TV Remote",
+      "version": "0.2.1",
+      "author": "DevrajGajurel",
+      "description": "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/homekit-tv-remote-0.2.1.vplugin",
+      "sha256": "b4de74d8f25e38307580c546f501d7b0876458a98ea27a70dd30f99c8ae9a0a8",
+      "size": 11715
+    },
+    {
       "id": "keyboard",
       "name": "Keyboard & Remote",
       "version": "1.2.0",
@@ -266,19 +279,6 @@
       "url": "dist/usb-ethernet-1.1.0.vplugin",
       "sha256": "7563007c1d3a21a4579a73639f0776864d6f9affce3fcb2a81ff48634a91045c",
       "size": 37774
-    },
-    {
-      "id": "vetro-homekit-remote",
-      "name": "HomeKit Remote",
-      "version": "0.2.0",
-      "author": "DevrajGajurel",
-      "description": "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
-      "permissions": [
-        "exec"
-      ],
-      "url": "dist/vetro-homekit-remote-0.2.0.vplugin",
-      "sha256": "980042b1ae46d496108d1e35cbab993a5a40615bc2078782c0d61add3f234f2c",
-      "size": 10512
     },
     {
       "id": "vpn",

@@ -4,14 +4,14 @@ var crypto = require('crypto');
 var fs = require('fs');
 var path = require('path');
 var helper = {
-    name: 'homekit-remote-0.2.0.cjs',
-    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.0.cjs',
-    sha256: '361f5353d4b5d20a6bc21a55968a58255bb39b523d1ac137081f2a34f9f0f867'
+    name: 'homekit-remote-0.2.1.cjs',
+    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.1.cjs',
+    sha256: 'ea8ed62c0fe9eddb750b074e75e51b8be9b28cc9720472d48de4914b88aea2de'
 };
 var maxBytes = 1024 * 1024;
-var pairingPath = '/plugins/vetro-homekit-remote/api/pairing';
+var pairingPath = '/plugins/homekit-tv-remote/api/pairing';
 var pageHead = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" ' +
-    'content="width=device-width,initial-scale=1"><title>HomeKit Remote</title><h2>HomeKit Remote</h2>';
+    'content="width=device-width,initial-scale=1"><title>HomeKit TV Remote</title><h2>HomeKit TV Remote</h2>';
 
 function supportsRuntime(version) {
     var match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -89,7 +89,7 @@ module.exports = function (ctx) {
     function start() {
         if (active || runtime) return;
         if (!supportsRuntime(process.version)) {
-            state = {state: 'unsupported', message: 'HomeKit Remote requires Node.js 18.18.2 or newer.'};
+            state = {state: 'unsupported', message: 'HomeKit TV Remote requires Node.js 18.18.2 or newer.'};
             return;
         }
         if (!auth || !auth.pairingMode().enabled) {

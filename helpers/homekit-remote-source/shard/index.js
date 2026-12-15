@@ -291,7 +291,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true,
         info = AccessoryInfo.load(username) || AccessoryInfo.create(username);
         info.pairedClients = Object.assign(Object.create(null), info.pairedClients);
         info.displayName = 'Samsung TV';
-        info.model = 'Vetro Samsung TV Remote';
+        info.model = 'Samsung TV Remote (community Shard)';
         info.category = 31;
         if (!info.setupID) info.setupID = randomInt(36 ** 4).toString(36).toUpperCase().padStart(4, '0');
         if (!/^\d{3}-\d{2}-\d{3}$/.test(info.pincode || '')) {

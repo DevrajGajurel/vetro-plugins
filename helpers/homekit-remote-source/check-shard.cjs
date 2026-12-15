@@ -103,6 +103,11 @@ async function validate(helper) {
         assert.equal(instance.pairingInfo(), null);
         const auth = client.getLongTermData();
         const data = await client.getAccessories();
+        const information = data.accessories[0].services.find(service => service.type.startsWith('0000003E'));
+        const model = information.characteristics.find(characteristic => characteristic.type.startsWith('00000021'));
+        assert.equal(model.value, 'Samsung TV Remote (community Shard)');
+        const manufacturer = information.characteristics.find(characteristic => characteristic.type.startsWith('00000020'));
+        assert.equal(manufacturer.value, 'DevrajGajurel');
         const tv = data.accessories[0].services.find(service => service.type.startsWith('000000D8'));
         assert(tv && tv.primary);
         const tvName = tv.characteristics.find(characteristic => characteristic.type.startsWith('00000023'));
@@ -215,5 +220,5 @@ for (const method of ['createCipheriv', 'createDecipheriv']) {
         return native(cipher, ...params);
     };
 }
-const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.0.cjs');
+const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.1.cjs');
 validate(helper).catch(error => { console.error(error); process.exitCode = 1; });

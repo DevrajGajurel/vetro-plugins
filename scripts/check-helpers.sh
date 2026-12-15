@@ -27,7 +27,7 @@ built=$(sum < "$out/nordtv-armv7")
 grep -q "$built" "$shard/README.md" || fail "$shard/README.md does not state the program's SHA-256 $built"
 echo "PASS $file: built from $shard/nordtv/ with go1.26.0 (program $built), pinned as $want"
 
-shard=plugins/vetro-homekit-remote
+shard=plugins/homekit-tv-remote
 source=helpers/homekit-remote-source
 pin=$(sed -n '/^var helper = {/,/^};/p' "$shard/index.js") || fail "$shard/index.js has no readable helper definition"
 url=$(printf '%s\n' "$pin" | sed -n "s/.*url: '\([^']*\)'.*/\1/p")

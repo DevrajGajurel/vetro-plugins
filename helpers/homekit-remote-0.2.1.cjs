@@ -16940,18 +16940,18 @@ var require_lib = __commonJS({
   }
 });
 
-// ../../plugins/vetro-homekit-remote/manifest.json
+// ../../plugins/homekit-tv-remote/manifest.json
 var require_manifest = __commonJS({
-  "../../plugins/vetro-homekit-remote/manifest.json"(exports2, module2) {
+  "../../plugins/homekit-tv-remote/manifest.json"(exports2, module2) {
     module2.exports = {
-      id: "vetro-homekit-remote",
+      id: "homekit-tv-remote",
       apiVersion: 1,
-      name: "HomeKit Remote",
-      version: "0.2.0",
+      name: "HomeKit TV Remote",
+      version: "0.2.1",
       author: "DevrajGajurel",
       description: "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
       permissions: ["exec"],
-      ui: { label: "HomeKit Remote" }
+      ui: { label: "HomeKit TV Remote" }
     };
   }
 });
@@ -16960,7 +16960,7 @@ var require_manifest = __commonJS({
 var require_television = __commonJS({
   "shard/television.js"(exports2, module2) {
     "use strict";
-    var { version } = require_manifest();
+    var { author, version } = require_manifest();
     var keys2 = /* @__PURE__ */ new Map([
       [0, "XF86AudioRewind"],
       [1, "XF86AudioForward"],
@@ -17002,7 +17002,7 @@ var require_television = __commonJS({
       return { accessories: [{ aid: 1, services: [
         { iid: 1, type: "3E", characteristics: [
           characteristic(2, "14", "bool", "pw"),
-          string(3, "20", "Vetro"),
+          string(3, "20", author),
           string(4, "21", info.model),
           string(5, "23", name),
           string(6, "30", info.username),
@@ -18205,7 +18205,7 @@ module.exports = function(ctx, {
     info = AccessoryInfo.load(username) || AccessoryInfo.create(username);
     info.pairedClients = Object.assign(/* @__PURE__ */ Object.create(null), info.pairedClients);
     info.displayName = "Samsung TV";
-    info.model = "Vetro Samsung TV Remote";
+    info.model = "Samsung TV Remote (community Shard)";
     info.category = 31;
     if (!info.setupID) info.setupID = randomInt(36 ** 4).toString(36).toUpperCase().padStart(4, "0");
     if (!/^\d{3}-\d{2}-\d{3}$/.test(info.pincode || "")) {

@@ -11,7 +11,7 @@ async function check(authPath) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vetro-homekit-auth-'));
     const setup = process.env.VETRO_AUTH_PATH;
     const originalRequire = require.main.require;
-    const helper = path.join(dir, 'homekit-remote-0.2.0.cjs');
+    const helper = path.join(dir, 'homekit-remote-0.2.1.cjs');
     const token = 'ab'.repeat(32);
     const request = (cookie, origin, remoteAddress = '192.0.2.10', method = 'GET') =>
         ({method, headers: {host: '192.0.2.20:8099', cookie, origin}, socket: {remoteAddress}});
@@ -27,7 +27,7 @@ async function check(authPath) {
             name: 'Browser test', seen: Date.now(), expires: Date.now() + 60000
         }]}));
         const auth = require(path.resolve(authPath));
-        fs.copyFileSync(path.join(__dirname, '../homekit-remote-0.2.0.cjs'), helper);
+        fs.copyFileSync(path.join(__dirname, '../homekit-remote-0.2.1.cjs'), helper);
         function runtime() {
             return {start() {}, stop() {}, pairingInfo: () => paired ? null : render,
                 status: () => ({state: 'advertising', paired})};
@@ -37,7 +37,7 @@ async function check(authPath) {
         require.main.require = function (id) {
             return id === './auth.js' ? auth : originalRequire.call(this, id);
         };
-        const create = require('../../plugins/vetro-homekit-remote');
+        const create = require('../../plugins/homekit-tv-remote');
         instance = create({dir});
         instance.start();
         for (let attempt = 0; attempt < 30 && instance.status().state === 'starting'; attempt++) await delay(10);

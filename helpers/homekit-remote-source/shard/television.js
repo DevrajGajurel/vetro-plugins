@@ -1,6 +1,6 @@
 'use strict';
 
-const {version} = require('../../../plugins/vetro-homekit-remote/manifest.json');
+const {author, version} = require('../../../plugins/homekit-tv-remote/manifest.json');
 
 const keys = new Map([
     [0, 'XF86AudioRewind'], [1, 'XF86AudioForward'],
@@ -38,7 +38,7 @@ function television(info) {
     return {accessories: [{aid: 1, services: [
         {iid: 1, type: '3E', characteristics: [
             characteristic(2, '14', 'bool', 'pw'),
-            string(3, '20', 'Vetro'),
+            string(3, '20', author),
             string(4, '21', info.model),
             string(5, '23', name),
             string(6, '30', info.username),
