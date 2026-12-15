@@ -11,6 +11,17 @@ const {createSonosMute} = require('./sonos-mute');
 
 const invalidRequest = {httpCode: 400, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
 const unauthorized = {httpCode: 470, status: HAPStatus.INSUFFICIENT_PRIVILEGES};
+const settingsTypes = new Set(['E3', 'D6', '134']);
+
+function configurable(item) {
+    return item.iid === 33 || settingsTypes.has(item.type);
+}
+
+function validSetting(item, value) {
+    return item.type === 'E3' ? typeof value === 'string' && value.trim().length > 0 &&
+        Buffer.byteLength(value, 'utf8') <= item.maxLen && !/[\x00-\x1f\x7f-\x9f]/.test(value) :
+        value === 0 || value === 1;
+}
 
 function pairingIdValid(id) {
     return typeof id === 'string' && /^[a-zA-Z0-9:-]{1,64}$/.test(id);
@@ -165,6 +176,13 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
     function installAccessoryHandlers(database) {
         const characteristics = new Map(database.accessories[0].services
             .flatMap(service => service.characteristics.map(item => [item.iid, item])));
+        const settings = ctx.config.get().homekitSettings || {};
+
+        for (const item of characteristics.values()) {
+            if (!configurable(item) || !validSetting(item, settings[item.iid])) continue;
+            item.value = settings[item.iid];
+            if (item.type === '134') characteristics.get(item.iid - 1).value = item.value;
+        }
 
         server.on('connection-closed', connection => muteSubscription(connection, false));
         server.on('accessories', (connection, callback) => {
@@ -172,8 +190,8 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
             const muteCharacteristic = characteristics.get(muteKey);
             const activeSource = characteristics.get(13);
             Promise.all([
-                mute.read().then(value => { muteCharacteristic.value = value; }, () => { delete muteCharacteristic.value; }),
-                readSource().then(value => { activeSource.value = value; }, () => { delete activeSource.value; })
+                mute.read().then(value => { muteCharacteristic.value = value; }, () => {}),
+                readSource().then(value => { activeSource.value = value; }, () => {})
             ])
                 .then(() => callback(undefined, database));
         });
@@ -220,50 +238,68 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                 }
                 if (value !== undefined) {
                     if (!item.perms.includes('pw')) return {...response, status: HAPStatus.READ_ONLY_CHARACTERISTIC};
-                    if (iid === 2 && value === true) return response;
-                    if (iid === 12 && value === 1) return response;
-                    const isVolume = iid === volumeSelector;
-                    const isMute = iid === muteKey;
-                    const isSource = iid === 13;
-                    const isPower = iid === 12;
-                    if (iid !== remoteKey && !isVolume && !isMute && !isSource && !isPower) {
-                        return {...response, status: HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE};
-                    }
-                    const key = (isVolume ? volumeKeys : keys).get(value);
-                    const valid = isMute ? [true, false, 0, 1].includes(value) :
-                        isSource ? sourceTypes.has(value) : isPower ? value === 0 : Boolean(key);
-                    if (!valid) {
-                        return {...response, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
-                    }
-                    if (sending) return {...response, status: HAPStatus.RESOURCE_BUSY};
-                    sending = true;
-                    try {
-                        if (isMute) {
-                            writes.mute++;
-                            await mute.set(Boolean(value), () => authenticated(connection));
-                        } else if (isSource) {
-                            writes.source++;
-                            await setSource(value);
-                        } else if (isPower) {
-                            writes.powerOff++;
-                            await sendVetroKey('XF86PowerOff');
-                        } else if (isVolume || key === 'XF86Home') {
-                            await sendVetroKey(key);
-                            if (isVolume) volume[value === 0 ? 'up' : 'down']++;
-                        } else {
-                            const result = await ctx.execute('/usr/bin/input_keyevent ' + key, 3000);
-                            if (!result || result.exit_code !== 0 || result.timed_out) throw new Error('Key dispatch failed');
+                    if (configurable(item)) {
+                        if (!validSetting(item, value)) return {...response, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
+                        try {
+                            ctx.config.set({...ctx.config.get(), homekitSettings: {...settings, [iid]: value}});
+                        } catch {
+                            return {...response, status: HAPStatus.SERVICE_COMMUNICATION_FAILURE};
                         }
-                    } catch {
-                        if (isVolume) volume.failed++;
-                        if (isMute) writes.muteFailed++;
-                        if (isSource) writes.sourceFailed++;
-                        if (isPower) writes.powerFailed++;
-                        return {...response, status: HAPStatus.SERVICE_COMMUNICATION_FAILURE};
-                    } finally {
-                        sending = false;
+                        settings[iid] = value;
+                        item.value = value;
+                        server.sendEventNotifications(aid, iid, value, connection);
+                        if (item.type === '134') {
+                            const visible = characteristics.get(iid - 1);
+                            visible.value = value;
+                            server.sendEventNotifications(aid, visible.iid, value);
+                        }
+                        if (r === true) response.value = value;
+                    } else {
+                        if (iid === 2 && value === true) return response;
+                        if (iid === 12 && value === 1) return response;
+                        const isVolume = iid === volumeSelector;
+                        const isMute = iid === muteKey;
+                        const isSource = iid === 13;
+                        const isPower = iid === 12;
+                        if (iid !== remoteKey && !isVolume && !isMute && !isSource && !isPower) {
+                            return {...response, status: HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE};
+                        }
+                        const key = (isVolume ? volumeKeys : keys).get(value);
+                        const valid = isMute ? [true, false, 0, 1].includes(value) :
+                            isSource ? sourceTypes.has(value) : isPower ? value === 0 : Boolean(key);
+                        if (!valid) {
+                            return {...response, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
+                        }
+                        if (sending) return {...response, status: HAPStatus.RESOURCE_BUSY};
+                        sending = true;
+                        try {
+                            if (isMute) {
+                                writes.mute++;
+                                await mute.set(Boolean(value), () => authenticated(connection));
+                            } else if (isSource) {
+                                writes.source++;
+                                await setSource(value);
+                            } else if (isPower) {
+                                writes.powerOff++;
+                                await sendVetroKey('XF86PowerOff');
+                            } else if (isVolume || key === 'XF86Home') {
+                                await sendVetroKey(key);
+                                if (isVolume) volume[value === 0 ? 'up' : 'down']++;
+                            } else {
+                                const result = await ctx.execute('/usr/bin/input_keyevent ' + key, 3000);
+                                if (!result || result.exit_code !== 0 || result.timed_out) throw new Error('Key dispatch failed');
+                            }
+                        } catch {
+                            if (isVolume) volume.failed++;
+                            if (isMute) writes.muteFailed++;
+                            if (isSource) writes.sourceFailed++;
+                            if (isPower) writes.powerFailed++;
+                            return {...response, status: HAPStatus.SERVICE_COMMUNICATION_FAILURE};
+                        } finally {
+                            sending = false;
+                        }
+                        if (r === true) response.value = isMute ? Boolean(value) : value;
                     }
-                    if (r === true) response.value = isMute ? Boolean(value) : value;
                 }
                 if (ev === true) connection.enableEventNotifications(aid, iid);
                 if (ev === false) connection.disableEventNotifications(aid, iid);

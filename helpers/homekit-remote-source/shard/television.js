@@ -28,11 +28,12 @@ function television(info) {
         const label = sourceType === 0 ? 'TV' : 'HDMI ' + (sourceType - 12);
         return {iid: slot, type: 'D9', characteristics: [
             string(slot + 1, '23', label),
-            string(slot + 2, 'E3', label, 'pr ev'),
+            string(slot + 2, 'E3', label, 'pr pw ev'),
             characteristic(slot + 3, 'E6', 'uint32', 'pr', identifier),
             characteristic(slot + 4, 'DB', 'uint8', 'pr ev', sourceType === 0 ? 2 : 3),
-            characteristic(slot + 5, 'D6', 'uint8', 'pr ev', 1),
-            characteristic(slot + 6, '135', 'uint8', 'pr ev', 0)
+            characteristic(slot + 5, 'D6', 'uint8', 'pr pw ev', 1, {'valid-values': [0, 1]}),
+            characteristic(slot + 6, '135', 'uint8', 'pr ev', 0, {'valid-values': [0, 1]}),
+            characteristic(slot + 7, '134', 'uint8', 'pr pw ev', 0, {'valid-values': [0, 1]})
         ]};
     });
     return {accessories: [{aid: 1, services: [
@@ -48,15 +49,15 @@ function television(info) {
             string(11, '23', name),
             characteristic(12, 'B0', 'uint8', 'pr pw ev', 1, {minValue: 0, maxValue: 1, minStep: 1}),
             characteristic(13, 'E7', 'uint32', 'pr pw ev', 1),
-            string(14, 'E3', name, 'pr ev'),
+            string(14, 'E3', name, 'pr pw ev'),
             characteristic(15, 'E8', 'uint8', 'pr ev', 0),
             characteristic(remoteKey, 'E1', 'uint8', 'pw', undefined, {'valid-values': [...keys.keys()]})
         ]},
         ...sources,
         {iid: 30, type: '113', characteristics: [
             string(31, '23', 'TV audio'),
-            characteristic(muteKey, '11A', 'bool', 'pr pw ev'),
-            characteristic(33, 'B0', 'uint8', 'pr ev', 1),
+            characteristic(muteKey, '11A', 'bool', 'pr pw ev', false),
+            characteristic(33, 'B0', 'uint8', 'pr pw ev', 1, {'valid-values': [0, 1]}),
             characteristic(34, 'E9', 'uint8', 'pr ev', 1, {minValue: 0, maxValue: 3, minStep: 1}),
             characteristic(volumeSelector, 'EA', 'uint8', 'pw', undefined, {'valid-values': [0, 1]})
         ]}

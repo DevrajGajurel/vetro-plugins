@@ -8,6 +8,23 @@ const {once} = require('node:events');
 const {setTimeout: delay} = require('node:timers/promises');
 const decodeQr = require('jsqr');
 const HttpClient = require('hap-controller/lib/transport/ip/http-client').default;
+const {Service} = require('hap-nodejs');
+
+function checkService(service, Definition) {
+    assert.equal(service.type, Definition.UUID);
+    const definition = new Definition('Test');
+    const definitions = [...definition.characteristics, ...definition.optionalCharacteristics];
+    for (const expected of definition.characteristics) {
+        assert(service.characteristics.some(item => item.type === expected.UUID), 'Missing ' + expected.displayName);
+    }
+    for (const actual of service.characteristics) {
+        const expected = definitions.find(item => item.UUID === actual.type);
+        assert(expected, 'Unexpected characteristic ' + actual.type);
+        assert.equal(actual.format, expected.props.format, expected.displayName);
+        assert.deepEqual([...actual.perms].sort(), [...expected.props.perms].sort(), expected.displayName);
+        if (actual.perms.includes('pr')) assert.notEqual(actual.value, undefined, expected.displayName);
+    }
+}
 
 async function validate(helper) {
     const createRemote = require(path.resolve(helper));
@@ -105,16 +122,32 @@ async function validate(helper) {
         const auth = client.getLongTermData();
         const data = await client.getAccessories();
         const information = data.accessories[0].services.find(service => service.type.startsWith('0000003E'));
+        checkService(information, Service.AccessoryInformation);
         const model = information.characteristics.find(characteristic => characteristic.type.startsWith('00000021'));
         assert.equal(model.value, 'Samsung TV Remote (community Shard)');
         const manufacturer = information.characteristics.find(characteristic => characteristic.type.startsWith('00000020'));
         assert.equal(manufacturer.value, 'DevrajGajurel');
         const tv = data.accessories[0].services.find(service => service.type.startsWith('000000D8'));
         assert(tv && tv.primary);
+        checkService(tv, Service.Television);
         const tvName = tv.characteristics.find(characteristic => characteristic.type.startsWith('00000023'));
         assert.equal(tvName.value, 'Samsung TV');
         const speaker = data.accessories[0].services.find(service => service.type.startsWith('00000113'));
         assert(speaker && tv.linked.includes(speaker.iid));
+        checkService(speaker, Service.TelevisionSpeaker);
+        const inputSources = data.accessories[0].services.filter(service => service.type === Service.InputSource.UUID);
+        assert.equal(inputSources.length, 5);
+        for (const input of inputSources) {
+            assert(tv.linked.includes(input.iid));
+            checkService(input, Service.InputSource);
+        }
+        const input = inputSources[1];
+        const inputName = '1.' + input.characteristics.find(item => item.type.startsWith('000000E3')).iid;
+        const inputConfigured = '1.' + input.characteristics.find(item => item.type.startsWith('000000D6')).iid;
+        const inputVisibility = '1.' + input.characteristics.find(item => item.type.startsWith('00000134')).iid;
+        await client.setCharacteristics({[inputName]: 'Game console', [inputConfigured]: 0, [inputVisibility]: 1});
+        const configured = await client.getCharacteristics([inputName, inputConfigured, inputVisibility]);
+        assert.deepEqual(configured.characteristics.map(item => item.value), ['Game console', 0, 1]);
         const volume = speaker.characteristics.find(characteristic => characteristic.type.startsWith('000000EA'));
         assert(volume);
         const volumePath = '1.' + volume.iid;
@@ -160,6 +193,12 @@ async function validate(helper) {
         await client.unsubscribeCharacteristics([mutePath]);
         assert.equal(mutePresses(), 2);
         muteReadable = false;
+        sourceType = 999;
+        const unavailable = await client.getAccessories();
+        const snapshot = unavailable.accessories[0].services;
+        checkService(snapshot.find(service => service.type === Service.Television.UUID), Service.Television);
+        checkService(snapshot.find(service => service.type === Service.TelevisionSpeaker.UUID), Service.TelevisionSpeaker);
+        sourceType = 0;
         await client.setCharacteristics({[mutePath]: false}).catch(() => {});
         assert.equal(mutePresses(), 2);
         muteReadable = true;
@@ -206,6 +245,8 @@ async function validate(helper) {
         const renamed = await restored.getAccessories();
         const renamedTv = renamed.accessories[0].services.find(service => service.type.startsWith('000000D8'));
         assert.equal(renamedTv.characteristics.find(item => item.type.startsWith('00000023')).value, 'Living Room TV');
+        const restoredSettings = await restored.getCharacteristics([inputName, inputConfigured, inputVisibility]);
+        assert.deepEqual(restoredSettings.characteristics.map(item => item.value), ['Game console', 0, 1]);
         await restored.setCharacteristics({[keyPath]: 8});
         assert.equal(sent.at(-1), '/usr/bin/input_keyevent Return');
     } finally {
@@ -224,5 +265,5 @@ for (const method of ['createCipheriv', 'createDecipheriv']) {
         return native(cipher, ...params);
     };
 }
-const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.2.cjs');
+const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.3.cjs');
 validate(helper).catch(error => { console.error(error); process.exitCode = 1; });

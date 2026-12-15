@@ -4,37 +4,82 @@ var crypto = require('crypto');
 var fs = require('fs');
 var path = require('path');
 var helper = {
-    name: 'homekit-remote-0.2.2.cjs',
-    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.2.cjs',
-    sha256: '4c55814e9b020938de2d421577372cca1b0265ecd6a0cc4dcd27a5c0c8690af5'
+    name: 'homekit-remote-0.2.3.cjs',
+    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.3.cjs',
+    sha256: '8c85eb35837d52fe8ec80b37b4d4a3d23c24aa89917b128c93b98459160f8183'
 };
 var maxBytes = 1024 * 1024;
-var pairingPath = '/plugins/homekit-tv-remote/api/pairing';
-var nameRoute = /^\/plugins\/homekit-tv-remote\/s\/[0-9a-f]{32}\/api\/accessory-name$/;
+var panelRoute = /^\/plugins\/homekit-tv-remote\/s\/([0-9a-f]{32})\/api\/(?:ui|accessory-name)$/;
 var defaultName = 'Samsung TV';
-var nameForm = '<fieldset id="name-settings" hidden><legend>Accessory name</legend>' +
-    '<label for="accessory-name">Name in Apple Home</label> ' +
-    '<input id="accessory-name" maxlength="48" placeholder="Samsung TV"> ' +
-    '<button id="save-name" type="button">Save name</button>' +
-    '<p>Leave blank to use Samsung TV. Switch the Shard off and back on to apply a saved name.</p>' +
-    '<p id="name-message" role="status"></p></fieldset>' +
+var panel = '<style>:root{color-scheme:dark;--bg:#080f23;--surface:#101c35;--raised:#192943;' +
+    '--border:#344360;--text:#f5f8ff;--muted:#aab8d1;--accent:#8fbaff;background:var(--bg);color:var(--text)}' +
+    'body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:clamp(.75rem,3vw,1.5rem)}' +
+    'main{max-width:26rem;margin:0 auto;padding:1rem;text-align:center;background:var(--surface);' +
+    'border:1px solid var(--border);border-radius:.75rem}' +
+    'p{margin:.75rem 0;color:var(--muted)}p:empty{display:none}' +
+    '.name-label{display:block;font-size:.875rem;margin-bottom:.25rem;color:var(--muted)}' +
+    '.name-row{display:flex;align-items:center;justify-content:center;gap:.5rem;margin-bottom:.5rem}' +
+    '#current-name{font-weight:600;overflow-wrap:anywhere}' +
+    'input,button{box-sizing:border-box;font:inherit;padding:.4rem .6rem;color:var(--text);' +
+    'background:var(--raised);border:1px solid var(--border);border-radius:.45rem}' +
+    'input{max-width:100%;margin-bottom:.4rem}input::placeholder{color:var(--muted)}' +
+    'button:enabled{cursor:pointer}button:enabled:hover{border-color:var(--accent)}' +
+    'button:disabled{opacity:.55}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}' +
+    '#edit-name{display:inline-grid;place-items:center;flex:none;width:2rem;height:2rem;padding:0;' +
+    'color:var(--accent);background:transparent}' +
+    '#edit-name:enabled:hover{background:var(--raised)}' +
+    '#save-name{background:#123bb5;border-color:#4568cf}' +
+    'img{display:block;width:200px;max-width:100%;height:auto;margin:0 auto;background:#fff;border-radius:.4rem}' +
+    '[hidden]{display:none!important}</style>' +
+    '<main><span id="name-label" class="name-label">Accessory name</span>' +
+    '<div class="name-row"><span id="current-name">Samsung TV</span>' +
+    '<button id="edit-name" type="button" aria-label="Edit accessory name" title="Edit accessory name" ' +
+    'aria-controls="name-editor" aria-expanded="false" disabled>' +
+    '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M16 4l4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button></div>' +
+    '<div id="name-editor" hidden><input id="accessory-name" aria-labelledby="name-label" ' +
+    'maxlength="48" placeholder="Samsung TV" disabled> ' +
+    '<button id="save-name" type="button" disabled>Save</button> ' +
+    '<button id="cancel-name" type="button">Cancel</button></div>' +
+    '<p id="name-message" role="status"></p><p id="pairing-message" role="status"></p>' +
+    '<img id="pairing-qr" alt="Apple Home pairing QR code" width="200" height="200" hidden></main>' +
     '<script>(function(){' +
     'var input=document.getElementById("accessory-name"),save=document.getElementById("save-name"),' +
-    'message=document.getElementById("name-message");' +
-    'function settings(result){' +
-    'input.value=result.name;document.getElementById("name-settings").hidden=false;' +
-    'message.textContent=result.pending?"Name saved. Restart the Shard to apply it.":"";' +
+    'message=document.getElementById("name-message"),qr=document.getElementById("pairing-qr"),' +
+    'pairing=document.getElementById("pairing-message"),edit=document.getElementById("edit-name"),' +
+    'editor=document.getElementById("name-editor"),current=document.getElementById("current-name"),' +
+    'cancel=document.getElementById("cancel-name"),name="",loaded=false,saving=false;' +
+    'function setEditing(open){editor.hidden=!open;edit.setAttribute("aria-expanded",String(open));' +
+    'if(open){input.value=name;input.focus();input.select();}else{edit.focus();}}' +
+    'function show(result,reset){' +
+    'name=result.name;current.textContent=name||input.placeholder;' +
+    'loaded=true;input.disabled=false;edit.disabled=saving;save.disabled=saving;cancel.disabled=saving;' +
+    'if(reset)message.textContent=result.pending?"Name saved. Restart the Shard to apply it.":"Name saved.";' +
+    'if(result.qr){if(qr.getAttribute("src")!==result.qr)qr.src=result.qr;qr.hidden=false;}' +
+    'else{qr.hidden=true;qr.removeAttribute("src");}' +
+    'pairing.textContent=result.paired?"Paired with Apple Home.":result.qr?"Scan in Apple Home.":' +
+    '(result.message||"Waiting for the pairing code…");' +
     '}' +
     'function read(response){return response.json().then(function(result){' +
-    'if(!response.ok)throw Error(result.error||"Could not save name.");return result;});}' +
-    'fetch("accessory-name").then(read).then(settings).catch(function(){});' +
-    'save.addEventListener("click",function(){save.disabled=true;' +
+    'if(!response.ok)throw Error(result.error||"Open the Shard again from Vetro.");return result;});}' +
+    'function refresh(){fetch("accessory-name").then(read).then(function(result){' +
+    'show(result,false);setTimeout(refresh,2500);' +
+    '}).catch(function(error){loaded=false;qr.hidden=true;qr.removeAttribute("src");editor.hidden=true;' +
+    'edit.setAttribute("aria-expanded","false");input.disabled=true;edit.disabled=true;save.disabled=true;' +
+    'pairing.textContent=error.message;});}' +
+    'edit.addEventListener("click",function(){if(!saving)setEditing(editor.hidden);});' +
+    'cancel.addEventListener("click",function(){if(!saving)setEditing(false);});' +
+    'input.addEventListener("keydown",function(event){' +
+    'if(event.key==="Enter")saveName();else if(event.key==="Escape"&&!saving)setEditing(false);});' +
+    'function saveName(){if(!loaded||saving)return;saving=true;save.disabled=true;edit.disabled=true;cancel.disabled=true;' +
     'fetch("accessory-name",{method:"POST",headers:{"Content-Type":"application/json"},' +
-    'body:JSON.stringify({name:input.value})}).then(read).then(settings).catch(function(error){' +
-    'message.textContent=error.message;}).then(function(){save.disabled=false;});' +
-    '});})();</script>';
+    'body:JSON.stringify({name:input.value})}).then(read).then(function(result){saving=false;show(result,true);setEditing(false);}' +
+    ').catch(function(error){message.textContent=error.message;}).then(function(){' +
+    'saving=false;save.disabled=!loaded;edit.disabled=!loaded;cancel.disabled=false;});}' +
+    'save.addEventListener("click",saveName);refresh();})();</script>';
 var pageHead = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" ' +
-    'content="width=device-width,initial-scale=1"><title>HomeKit TV Remote</title><h2>HomeKit TV Remote</h2>';
+    'content="width=device-width,initial-scale=1"><title>HomeKit TV Remote</title>';
 
 function supportsRuntime(version) {
     var match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -43,11 +88,15 @@ function supportsRuntime(version) {
 }
 
 function vetroAuth() {
-    try { return require.main.require('./auth.js'); } catch (error) { return null; }
+    // Resolve next to the host that loaded this Shard. The TV's Node entry
+    // point can be a launcher outside the Vetro service directory.
+    var host = module.parent;
+    if (!host || path.basename(host.filename) !== 'plugin-host.js') return null;
+    try { return host.require('./auth.js'); } catch (error) { return null; }
 }
 
 function dashboardSignedIn(auth, req) {
-    if (!auth || !auth.pairingMode().enabled || !req.headers || req.headers.origin === 'null' ||
+    if (!auth || !req.headers || req.headers.origin === 'null' ||
         !auth.hostOk(req) || !auth.originOk(req) || auth.selfTv(req, '/auth/devices')) return false;
     var code, body;
     var handled = auth.gate(req, {
@@ -113,6 +162,7 @@ module.exports = function (ctx) {
     var auth = vetroAuth(), runtime, makeQr, active, timer, pending;
     var state = {state: 'stopped'};
     var file = path.join(ctx.dir, helper.name);
+    var panels = new Map();
 
     function savedName() {
         var name = (ctx.config.get() || {}).accessoryName;
@@ -125,8 +175,8 @@ module.exports = function (ctx) {
             state = {state: 'unsupported', message: 'HomeKit TV Remote requires Node.js 18.18.2 or newer.'};
             return;
         }
-        if (!auth || !auth.pairingMode().enabled) {
-            state = {state: 'sign-in-required', message: 'Enable Vetro dashboard pairing and restart this Shard.'};
+        if (!auth) {
+            state = {state: 'unsupported', message: 'Vetro’s browser sign-in service is unavailable.'};
             return;
         }
         active = new AbortController();
@@ -157,6 +207,7 @@ module.exports = function (ctx) {
 
     function stop() {
         if (active) active.abort();
+        panels.clear();
         clearTimeout(timer);
         return Promise.resolve(pending).then(function () {
             var previous = runtime;
@@ -169,10 +220,32 @@ module.exports = function (ctx) {
 
     function status() { return runtime ? runtime.status() : state; }
 
+    function openPanel(req) {
+        var scope = panelRoute.exec(req.url);
+        if (!scope || !auth || !auth.hostOk(req) || !auth.originOk(req) || req.headers.origin === 'null') return;
+        if (auth.pairingMode().enabled && !dashboardSignedIn(auth, req)) return;
+        // Vetro validates the scoped token. Keep the navigation's sign-in proof
+        // for requests from the sandbox, which cannot send the cookie themselves.
+        panels.set(scope[1], {method: 'GET', headers: {host: req.headers.host, cookie: req.headers.cookie},
+            socket: {remoteAddress: req.socket && req.socket.remoteAddress}});
+        if (panels.size > 20) panels.delete(panels.keys().next().value);
+    }
+
+    function dashboardPanelAllowed(req) {
+        var scope = panelRoute.exec(req.url);
+        var proof = scope && panels.get(scope[1]);
+        return !!proof && auth.originOk(req) && proof.headers.host === req.headers.host &&
+            proof.socket.remoteAddress === (req.socket && req.socket.remoteAddress) &&
+            (!auth.pairingMode().enabled || dashboardSignedIn(auth, proof));
+    }
+
     function nameSettings(res) {
-        var name = savedName(), activeName = status().name;
-        return reply(res, 200, 'application/json',
-            JSON.stringify({name: name, pending: activeName !== (name || defaultName)}));
+        var name = savedName(), current = status(), info = runtime && runtime.pairingInfo();
+        return reply(res, 200, 'application/json', JSON.stringify({
+            name: name, pending: current.name !== (name || defaultName), paired: !!current.paired,
+            qr: info ? 'data:image/svg+xml;base64,' + Buffer.from(makeQr(info), 'utf8').toString('base64') : null,
+            message: current.message
+        }));
     }
 
     function nameError(res, code, message) {
@@ -180,10 +253,8 @@ module.exports = function (ctx) {
     }
 
     function accessoryName(req, res) {
-        // PluginHost validates the scoped page token before invoking this route.
-        // Keep the direct /api path read-only with respect to name settings.
-        if (!nameRoute.test(req.url) || !auth || !auth.pairingMode().enabled) {
-            return nameError(res, 403, 'Open the Shard from the signed-in Vetro dashboard.');
+        if (!dashboardPanelAllowed(req)) {
+            return nameError(res, 403, 'Open HomeKit TV Remote again from the Vetro dashboard.');
         }
         if (req.method === 'GET') return nameSettings(res);
         if (req.method !== 'POST') return false;
@@ -210,6 +281,9 @@ module.exports = function (ctx) {
             if (!input || !validName(input.name)) {
                 return nameError(res, 400, 'Use up to 48 UTF-8 bytes without control characters.');
             }
+            if (!dashboardPanelAllowed(req)) {
+                return nameError(res, 403, 'Open HomeKit TV Remote again from the Vetro dashboard.');
+            }
             try {
                 // HAP stores pairing keys in this same object. Update only the name.
                 var config = ctx.config.get() || {};
@@ -233,18 +307,13 @@ module.exports = function (ctx) {
         if (req.method !== 'GET') return false;
         if (sub === 'status') return reply(res, 200, 'application/json', JSON.stringify(status()));
         if (sub === 'ui') {
-            return reply(res, 200, 'text/html', pageHead + '<p id="status" role="status"></p>' +
-                '<p>Open the following path in a regular tab on this dashboard to scan the pairing QR.</p>' +
-                '<p><a href="' + pairingPath + '">' + pairingPath + '</a></p>' +
-                '<p>From the Shards panel, right-click the link and choose Open link in new tab, or copy the path to the dashboard address.</p>' +
-                nameForm +
-                '<script>fetch("status").then(function(r){return r.json()}).then(function(s){' +
-                'document.getElementById("status").textContent=s.message||(s.paired?"Paired with Apple Home.":s.state);' +
-                '}).catch(function(){document.getElementById("status").textContent="Status unavailable.";});</script>');
+            openPanel(req);
+            return reply(res, 200, 'text/html', pageHead + panel);
         }
         if (sub !== 'pairing' && sub !== 'qr') return false;
         if (!dashboardSignedIn(auth, req)) {
-            return reply(res, 403, 'text/html', pageHead + '<p>Sign in to Vetro in this browser and reopen the pairing page.</p>');
+            return reply(res, 403, 'text/html', pageHead + '<p>Open this page in a browser with an active Vetro sign-in. ' +
+                'The dashboard-wide Require pairing setting can stay off.</p>');
         }
         var info = runtime && runtime.pairingInfo();
         if (!info) return reply(res, 409, 'text/html', pageHead + '<p>QR is available only while ready and unpaired.</p>');

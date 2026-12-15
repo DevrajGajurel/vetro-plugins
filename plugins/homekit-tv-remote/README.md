@@ -4,13 +4,13 @@ HomeKit TV Remote is a community Shard for controlling a Samsung TV from Apple H
 
 ## Setup and compatibility
 
-1. Use Vetro **0.7.5 or later** with dashboard pairing enabled and TV-side Node.js **18.18.2 or later**. Enable the Shard.
-2. Sign in to Vetro and open the pairing path shown in the Shard tab in a regular browser tab on the same dashboard. This gives the pairing page access to the existing dashboard sign-in cookie.
+1. Use Vetro **0.7.5 or later** with TV-side Node.js **18.18.2 or later**. Enable the Shard. The dashboard-wide **Require pairing** setting can stay off.
+2. Open **HomeKit TV Remote** in Vetro’s Shards panel. The QR appears on that screen. With **Require pairing** off, any browser that can open the dashboard can see the unpaired QR in the Shard panel. With **Require pairing** on, the panel requires an active Vetro sign-in.
 3. Scan the QR from Apple Home. The Shard generates a PIN per installation and stops serving the QR once paired.
 
-Use **Accessory name** in the Shard’s dashboard panel to change the name advertised to Apple Home. The default is **Samsung TV**. Leave the field blank to restore it. The setting accepts up to 48 UTF-8 bytes. Switch the Shard off and back on to apply the name. Pairing data and the model label **Samsung TV Remote (community Shard)** are preserved. Apple Home may continue to show a name set in the Home app.
+Use the pencil next to **Accessory name** at the top of the panel to change the name advertised to Apple Home. The default is **Samsung TV**. Leave the field blank to restore it. The setting accepts up to 48 UTF-8 bytes. Switch the Shard off and back on to apply the name. Pairing data and the model label **Samsung TV Remote (community Shard)** are preserved. Apple Home may continue to show a name set in the Home app.
 
-The wrapper uses Vetro’s internal `auth.js` via `require.main.require('./auth.js')`, including `pairingMode`, `gate`, and `selfTv`, to require a live dashboard sign-in. The helper uses the internal loopback `/dock` route as a fallback for reading the selected audio output. These are private implementation details and may change in any Vetro release. Vetro 0.7.5 is the minimum supported version and the version used to validate those interfaces. Older Node runtimes show a compatibility message before the wrapper loads the helper or starts listeners.
+The wrapper loads Vetro’s internal `auth.js` from the directory of the Shard host. It checks Vetro’s dashboard pairing mode on the scoped Shard panel, revalidates the browser’s session when pairing is required, and always requires sign-in on the direct QR routes. The helper uses the internal loopback `/dock` route as a fallback for reading the selected audio output. These are private implementation details and may change in any Vetro release. Vetro 0.7.5 is the minimum supported version and the version used to validate those interfaces. Older Node runtimes show a compatibility message before the wrapper loads the helper or starts listeners.
 
 ## Commands and network
 
@@ -24,14 +24,14 @@ The wrapper uses Vetro’s internal `auth.js` via `require.main.require('./auth.
 
 The personal preview was tested on a Samsung **QN100QN80FFXZA** (QN80F) with Vetro 0.7.5 and Tizen Node.js 20.18.1 on 32-bit ARM. It paired with Apple Home, appeared as **Samsung TV** in the iPhone remote, and the tester confirmed the navigation/playback buttons and volume up/down worked. Mute/unmute, power, and input switching remained unresolved in the last hardware test. Their command handling has local coverage.
 
-The catalog build, the new Vetro sign-in pairing flow, and Tizen 9 hardware still need on-TV validation. The bundled HomeKit helper and the pairing flow passed local tests on Node.js 18.18.2.
+The 0.2.3 local build was tested on the same QN80F with **Require pairing** off. The QR appeared in the Shard panel, pairing succeeded, and the accessory appeared in Apple Home as **Test TV**. Tizen 9 hardware validation is pending. The helper also passed local tests on Node.js 18.18.2.
 
 ## Storage and build
 
 Vetro’s private Shard config stores the per-installation PIN, accessory identity, and Apple Home pairing data. The cached helper is stored in the Shard directory. Disabling the Shard stops the HomeKit server and mDNS responder.
 
-The helper source and locked dependencies live in `helpers/homekit-remote-source/`. The downloaded file and executable are the same uncompressed file, `homekit-remote-0.2.2.cjs`. Download and executable SHA-256:
+The helper source and locked dependencies live in `helpers/homekit-remote-source/`. The downloaded file and executable are the same uncompressed file, `homekit-remote-0.2.3.cjs`. Download and executable SHA-256:
 
-    4c55814e9b020938de2d421577372cca1b0265ecd6a0cc4dcd27a5c0c8690af5
+    8c85eb35837d52fe8ec80b37b4d4a3d23c24aa89917b128c93b98459160f8183
 
 The catalog’s `scripts/check-helpers.sh` rebuilds it byte for byte on Node.js 18.18.2 using the locked toolchain and verifies the digest.
