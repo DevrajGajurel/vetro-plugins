@@ -124,6 +124,22 @@
       "size": 16890
     },
     {
+      "id": "ir",
+      "name": "IR remote",
+      "version": "0.15.3",
+      "author": "sSpeaker",
+      "description": "Universal IR remote: 292,000 devices from four databases as virtual remotes, 219 IRP protocols, live IR log; sends from the TV or the Samsung smart remote.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/ir-0.15.3.vplugin",
+      "sha256": "38f8b9b075e1eab254ad03af28a7ce1962ffa66a32ae0bf36d068422df2c2c7f",
+      "size": 315204,
+      "controlCenter": {
+        "label": "IR remote"
+      }
+    },
+    {
       "id": "keyboard",
       "name": "Keyboard & Remote",
       "version": "1.2.0",
