@@ -1,0 +1,21 @@
+{
+  "name": "homekit-tv-remote",
+  "version": "0.2.2",
+  "private": true,
+  "engines": {"node": ">=18.18.2"},
+  "scripts": {
+    "build": "node build-shard.cjs",
+    "test": "node check-shard.cjs"
+  },
+  "dependencies": {
+    "@homebridge/ciao": "1.3.12",
+    "@noble/ciphers": "1.3.0",
+    "hap-nodejs": "0.14.3",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "hap-controller": "0.10.2",
+    "jsqr": "1.4.0"
+  }
+}
