@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>News</title>
+<style>
+/* =============================================================================
+ shared/panel-core.css - the common panel styles (part of the shared library).
+
+ WHAT THIS IS
+   The design tokens (VETRO-UI-SHARDS.md, dark only) plus the generic control
+   styles every Vetro Shard panel uses: .setting / .switch / .tabs / .card /
+   .field / .popup and the "toggle before the label" convention. It is a plain
+   CSS fragment (no <style> wrapper) meant to be inlined into the Shard's own
+   ui.html. The Shard-specific styles (club tables, weather slots, ...) live in
+   the Shard and are split out in a later step.
+
+ HOW TO COPY IT INTO ANOTHER SHARD
+   Copy this file next to your panel and inline it inside a <style> block (or
+   let the Shard's build script concatenate it in front of the Shard styles).
+ ============================================================================= */
+/* Tokens from VETRO-UI-SHARDS.md (vetro app/design-system/tokens.css). Dark only. */
+:root { color-scheme:dark;
+  --bg:#080f23; --surface:#101c35; --raised:#192943; --text:#f5f8ff; --muted:#aab8d1;
+  --border:#344360; --control:#7183a2; --action:#123bb5; --action-hover:#0e3095;
+  --accent:#8fbaff; --accent-soft:rgba(143,186,255,.14); --accent-line:rgba(143,186,255,.4);
+  --ok:#7fcba0; --warn:#e2b867; --danger:#ef8a80;
+  --r:8px; --r-surface:16px; --pill:999px; --fast:120ms; --ease:cubic-bezier(.2,0,0,1);
+  --font:-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  /* aliases for the rest of this stylesheet */
+  --card:var(--surface); --line:var(--border); --fg:var(--text); --dim:var(--muted);
+  --radius:var(--r-surface); --radius-control:var(--r); --focus:var(--accent); --bad:var(--danger);
+}
+* { box-sizing:border-box; }
+body { margin:0 auto; max-width:1040px; padding:20px 16px 40px; background:var(--bg); color:var(--text); font:14px/1.45 var(--font); }
+/* Vetro renders the Shard in a fixed-height iframe and scrolls this document inside it. Only the
+   outer Vetro page should show its own scrollbar, so the Shard's is hidden visually while the
+   wheel, touch and keyboard keep scrolling. Nothing here blocks that scrolling. */
+html, body { scrollbar-width:none; -ms-overflow-style:none; }
+::-webkit-scrollbar { width:0; height:0; display:none; }
+* { scrollbar-width:none; -ms-overflow-style:none; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+[hidden] { display:none !important; }
+.head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; min-height:50px; }
+.head-id { display:flex; align-items:center; gap:12px; min-width:0; }
+.logo { width:44px; height:44px; border-radius:10px; background:var(--card); display:flex; align-items:center; justify-content:center; font-size:22px; flex:none; }
+.head-text { min-width:0; }
+h1 { font-size:20px; margin:0; font-weight:500; line-height:1.2; }
+.head-lead { font-size:14px; color:var(--muted); line-height:1.3; }
+.chips { display:flex; align-items:center; justify-content:flex-end; gap:6px; flex-wrap:nowrap; min-width:0; }
+.ver { display:inline-flex; align-items:center; min-height:24px; padding:2px 8px; border:1px solid var(--border); border-radius:999px; font-size:12px; font-weight:600; line-height:1.35; color:var(--muted); white-space:nowrap; }
+.chip.plain { font-weight:600; color:var(--dim); }
+.chip.plain::before { display:none; }
+.lang { display:flex; flex:none; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--surface); }
+.lang button { background:none; color:var(--muted); border:0; border-radius:0; min-height:36px; padding:6px 12px; cursor:pointer; font-size:12px; font-weight:500; }
+.lang button + button { border-left:1px solid var(--border); }
+.lang button.on { color:var(--accent); background:var(--accent-soft); }
+.tabs { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:12px; border-bottom:1px solid var(--border); position:sticky; top:0; z-index:10; background:var(--bg); padding:6px 0 0; }
+.tabs button { font:inherit; flex:none; min-height:40px; padding:6px 14px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--muted); margin-bottom:-1px; cursor:pointer; }
+.tabs button:focus-visible { outline-offset:-2px; }
+.tabs button:hover:not(:disabled) { color:var(--text); background:transparent; }
+.tabs button.on, .tabs button.on:hover:not(:disabled) { color:var(--text); font-weight:500; border-bottom-color:var(--accent); }
+.tab { display:none; }
+.tab.on { display:block; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; }
+.stack { display:flex; flex-direction:column; gap:12px; }
+.appcols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-flow:row dense; gap:12px; align-items:stretch; }
+.appcols > .stack { display:contents; }
+.appcols > .stack[hidden] { display:none; }
+.col1 > .card.wide { grid-column:1; }
+.appcols > .stack.col1 > .card.wide.full { grid-column:1 / -1; }
+.col2 > .card.wide { grid-column:2; }
+.card.span3 { grid-row:span 3; }
+.subtabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
+.subtabs button { background:var(--raised); color:var(--muted); border:1px solid var(--border); border-radius:var(--radius-control); padding:7px 12px; cursor:pointer; font-size:12px; font-weight:600; }
+.subtabs button.on { color:var(--text); border-color:var(--action); background:var(--surface); }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:var(--r-surface); padding:12px 14px; }
+.card.wide { grid-column:1/-1; }
+.appcols > .card.wide { grid-column:auto; }
+.activecard { height:108px; overflow:hidden; box-sizing:border-box; }
+.card.activecard > details.sec { height:100%; margin:0; box-sizing:border-box; overflow:hidden; }
+/* Casted (left) and Queue (right): two equal columns, same height, side by side in every tab. */
+.pairgrid { display:grid; grid-template-columns:1fr 1fr; grid-auto-flow:row dense; gap:12px; align-items:stretch; }
+.pairgrid > .card.wide { grid-column:auto; }
+@media (max-width:620px) { .pairgrid { grid-template-columns:1fr; } }
+.lastmsg { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; font-weight:700; }
+label.f { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; }
+/* VETRO-UI-SHARDS.md: option name left, switch with On/Off right. */
+.setting { display:flex; align-items:center; justify-content:flex-start; gap:16px; margin:8px 0; }
+.setting > .switch { order:-1; }   /* the toggle always comes before its text */
+.setting > label:first-child { flex:1; min-width:0; cursor:pointer; }
+.switch { display:flex; min-height:44px; align-items:center; gap:12px; cursor:pointer; flex:none; }
+.switch input { appearance:none; -webkit-appearance:none; width:40px; height:24px; margin:0; padding:0; border:1px solid var(--control); border-radius:var(--pill); background:var(--raised); position:relative; flex-shrink:0; cursor:pointer; transition:background var(--fast) var(--ease); }
+.switch input::before { content:""; position:absolute; left:3px; top:3px; width:16px; height:16px; border-radius:50%; background:var(--muted); transition:transform var(--fast) var(--ease), background var(--fast) var(--ease); }
+.switch input:checked { background:var(--action); border-color:var(--accent); }
+.switch input:checked::before { transform:translateX(16px); background:var(--text); }
+.switch input:disabled { opacity:.45; cursor:default; }
+/* No On/Off labels: only the switch itself. */
+.switch span { display:none; }
+@media (forced-colors:active) { .switch input { appearance:auto; -webkit-appearance:auto; } .switch input::before { display:none; } }
+.modgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px 14px; margin-top:10px; }
+.modgrid .setting { margin:0; }
+select, input[type=text], input[type=password], textarea { width:100%; background:var(--raised); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 9px; font-size:13px; }
+input[type=range] { width:100%; accent-color:var(--accent); }
+.dur input[type=number] { flex:1; min-width:70px; background:var(--raised); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+.dur { display:flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; color:var(--dim); }
+.dur span { flex:0 0 45%; }
+.dur b { flex:0 0 34px; text-align:right; color:var(--fg); }
+/* Settings: one control per line, short label on the left, control on the right. */
+.field { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; margin:4px 0; }
+.field > label { flex:1; min-width:0; font-size:13px; color:var(--muted); cursor:pointer; }
+.field > select { flex:0 0 52%; max-width:240px; }
+.fieldgroup { font-size:12px; font-weight:600; color:var(--dim); margin:12px 0 4px; }
+.fieldgroup:first-child { margin-top:0; }
+.row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+button.p, button.g, button.x { border-radius:var(--r); min-height:44px; padding:9px 14px; font-size:14px; font-weight:500; cursor:pointer; border:1px solid var(--control); background:var(--raised); color:var(--text); }
+button.p { background:var(--action); border-color:var(--action); color:#fff; }
+button.g { background:var(--raised); border-color:var(--ok); }
+button.x { padding:5px 9px; font-size:12px; background:var(--surface); border-color:var(--bad); color:var(--bad); }
+button:disabled { opacity:.55; cursor:default; }
+button.done { border-color:var(--ok); }
+button.fail { border-color:var(--bad); }
+.msg { font-size:12px; color:var(--dim); min-height:16px; margin-top:8px; }
+.msg.ok { color:var(--ok); }
+.msg.err { color:var(--bad); }
+.club { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
+.club-head { display:flex; align-items:center; gap:8px; }
+.club-head b { flex:1; font-size:14px; }
+.tag { font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:10px; padding:1px 7px; }
+.comps { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:2px 10px; margin:8px 0 2px; }
+.pick { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:9px; padding:7px 10px; margin-bottom:7px; background:var(--surface); }
+.pick span { flex:1; font-size:13px; }
+.small { font-size:11px; color:var(--dim); }
+details summary { pointer-events:none; list-style:none; cursor:default; font-size:13px; font-weight:600; color:var(--dim); }
+/* Collapsible sections inside a card: the heading doubles as the summary. */
+details.sec { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; }
+details.sec:first-child { border-top:0; padding-top:0; margin-top:0; }
+details.sec > summary { display:flex; align-items:center; gap:12px; font-size:14px; color:var(--fg); padding:2px 0; }
+details > summary::marker, details > summary::-webkit-details-marker { display:none; content:""; }
+details.sec .grid { margin-top:8px; }
+.wphead { display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end; margin-top:8px; }
+.wprow { display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:center; margin-top:6px; }
+@media (max-width:560px) { .wphead, .wprow { grid-template-columns:1fr; } }
+.secnote { font-size:11px; color:var(--dim); font-weight:400; }
+/* Two fixed weather place slots side by side; each column keeps its search and Place / When. */
+#w-slots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.wslot { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:0; background:var(--surface); }
+.wslot-head { display:flex; align-items:center; gap:8px; }
+.wslot-head h4 { font-size:13px; margin:0; color:var(--text); }
+.wslot-head .tag { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wslot-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:8px; }
+.wslot-row .f { margin-top:0; }
+@media (max-width:620px) { #w-slots, .wslot-row { grid-template-columns:1fr; } }
+.tabnav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; }
+pre { white-space:pre-wrap; word-break:break-word; margin:0; font:11px/1.5 var(--mono,monospace); }
+.hidden { display:none !important; }
+#toast[hidden] { display:none !important; }
+
+.layout { display:flex; flex-direction:column; gap:12px; align-items:stretch; }
+.section-icon { width:26px; height:26px; flex:none; fill:none; stroke:var(--accent); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.gtitle { display:inline-flex; align-items:center; gap:12px; font-size:18px; color:var(--text); text-transform:none; letter-spacing:0; font-weight:500; }
+.card.groups { background:none; border:0; padding:0; }
+.card.groups > details.sec, .card.groups > .row { background:var(--surface); border:1px solid var(--border); border-radius:var(--r-surface); padding:12px 14px; margin-bottom:12px; }
+.card.groups > details.sec:first-child { border-top:1px solid var(--border); padding-top:12px; margin-top:0; }
+.card.groups > details.sec:last-child, .card.groups > .row:last-child { margin-bottom:0; }
+.card.groups > details.sec > summary { font-size:18px; }
+.chip { display:inline-flex; align-items:center; gap:5px; min-height:24px; padding:2px 8px; border:1px solid var(--border); border-radius:var(--pill); font-size:12px; line-height:1.35; color:var(--dim); }
+.chip::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.chip.ok { color:var(--ok); border-color:var(--ok); background:rgba(127,203,160,.12); }
+.chip.warn { color:var(--warn); border-color:var(--warn); background:rgba(226,184,103,.12); }
+.chip.bad { color:var(--danger); border-color:var(--danger); background:rgba(239,138,128,.12); }
+.statrow { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border); font-size:13px; }
+.statrow:last-child { border-bottom:0; }
+.statrow > div { min-width:0; }
+.statrow small { display:block; color:var(--dim); font-size:11px; }
+.dur label { flex:0 0 45%; font-size:inherit; color:inherit; margin:0; }
+.inline-confirm { background:rgba(226,184,103,.12); border:1px solid var(--warn); border-radius:var(--r); padding:12px 14px; margin-top:8px; font-size:13px; }
+.inline-confirm p { margin:0 0 10px; }
+.inline-confirm .warnbtn, .inline-confirm button { border-color:var(--warn); background:var(--warn); color:#080f23; font-weight:600; }
+#toast { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; width:max-content; max-width:min(440px,calc(100% - 32px)); padding:8px 14px; border:1px solid var(--ok); border-radius:var(--r); background:rgba(16,28,53,.9); font-size:13px; overflow-wrap:anywhere; pointer-events:none; z-index:60; }
+#toast::before { content:""; width:14px; height:8px; flex:none; border-left:2px solid var(--ok); border-bottom:2px solid var(--ok); transform:rotate(-45deg); }
+#add-msg.ok, #pick-msg.ok, #weather-msg.ok, #civ-status.ok, #keymsg.ok { display:none; }
+.pairgrid.pairrow { display:flex; align-items:stretch; gap:12px; }
+.pairgrid > .paircard { flex:1 1 auto; min-width:0; }
+.pairgrid > .paircard { padding:8px 14px; }
+.pairgrid > .paircard.activecard { height:auto; overflow:visible; }
+.pairgrid > .paircard .pairtitle { font-size:15px; margin:0 0 2px; }
+.pairgrid > .paircard .lastmsg { margin:0; line-height:1.3; }
+/* Title (icon + word + ":") and the text beside it share one centre line (2026-12-07). */
+.paircard .pairpart { display:flex; gap:6px; align-items:center; }
+#civ-list { flex:1 1 auto; min-width:0; white-space:normal; }
+#civ-list .club-head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+#civ-list .msg { margin:2px 0; }
+#civ-list > * { display:block; height:auto; margin:0 0 8px; padding:0; border:0; overflow:visible; }
+#civ-status { display:none; }
+.pairpart.civnow { display:flex; flex-direction:column; gap:6px; }
+/* No gap here: the flex gap also pushed the CSS ":" away from the word. The space now lives
+   only between the icon and the word, so "FILA:" / "EMITIDO:" stay glued to the label. */
+.paircard .pairtitle { margin:0; font-size:12px; font-weight:700; text-transform:uppercase; flex:none; display:inline-flex; align-items:center; }
+.paircard .pairtitle .ptic { flex:none; margin-right:5px; }
+.paircard .pairtitle::after { content:":"; margin-left:0; }
+.paircard .pairpart .lastmsg { flex:1 1 auto; min-width:0; }
+.pairgrid > button.cardgear { flex:none; position:static; align-self:stretch; height:auto; min-height:44px; width:56px; }
+#tab-civ .pairgrid > button.cardgear { align-self:flex-start; height:44px; }
+.pairwrap { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+.pairtitle { margin:0 0 6px; font-size:18px; }
+@media (max-width:699px) { .pairwrap { grid-template-columns:1fr; } }
+.sethead { display:flex; justify-content:flex-end; margin:0 0 6px; }
+button.iconbtn { width:44px; height:44px; min-height:44px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r); background:var(--raised); border:1px solid var(--ok); color:var(--text); cursor:pointer; flex:none; }
+.pophead { font-size:15px; margin:16px 0 6px; }
+.popup { position:absolute; top:0; left:0; right:0; min-height:100vh; background:rgba(0,8,35,.74); display:grid; padding:16px; z-index:50; }
+.popup[hidden] { display:none !important; }
+.popup .dlg { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; width:min(560px,100%); margin:auto; }
+.popup .dhead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.popup .dhead h2 { margin:0; font-size:18px; }
+.clubtblwrap { margin:10px 0; }
+.clubtbl { width:100%; border-collapse:collapse; font-size:13px; table-layout:fixed; }
+.clubtbl th.corner { width:34%; }
+.clubtbl thead th.slotcol { padding:2px 6px 4px; vertical-align:top; font-weight:400; }
+button.slotline { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:0; padding:4px 6px; text-align:center; background:transparent; border:0; border-radius:8px; color:var(--text); cursor:pointer; }
+button.slotline:hover { background:rgba(255,255,255,.07); }
+button.slotline.na .slottxt { opacity:.45; }
+.slotline .slotic { flex:none; display:inline-flex; color:var(--muted); }
+.slotline .slotic * { pointer-events:none; }
+.slotline .slottxt { min-width:0; pointer-events:none; }
+.slotline .slottxt b { display:block; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.slotline .slottxt small { display:block; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.civcols { column-count:2; column-gap:24px; }
+.civcols > * { break-inside:avoid; }
+@media (max-width:620px) { .civcols { column-count:1; } }
+.clubtbl tr.sep.comp th { color:var(--text); font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; background:rgba(255,255,255,.06); border-left:3px solid var(--ok); padding:8px 10px; }
+.clubtbl th, .clubtbl td { padding:3px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+.clubtbl thead th { text-align:center; vertical-align:top; }
+.clubtbl thead th b, .clubtbl thead th .small { display:block; }
+.clubtbl tbody th { text-align:left; font-weight:400; }
+.clubtbl td.c { text-align:center; }
+.clubtbl td.off { opacity:.35; }
+.clubtbl td.c .switch { display:inline-flex; }
+.clubtbl tr.sep th { color:var(--muted); font-size:12px; padding-top:12px; text-align:left; }
+.clubtbl thead th.corner { text-align:left; color:var(--muted); font-size:12px; vertical-align:bottom; }
+/* One card per club, above the alerts table. */
+.clubslots { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0 14px; }
+.clubslot { display:flex; flex-direction:column; gap:2px; min-height:104px; border:1px solid var(--border); border-radius:var(--r); background:var(--raised); padding:10px 12px; }
+.cbslot-name { font-size:15px; font-weight:600; line-height:1.25; overflow-wrap:anywhere; }
+.cbslot-league { font-size:12px; color:var(--dim); }
+.cbslot-actions { display:flex; gap:6px; margin-top:auto; padding-top:10px; flex-wrap:wrap; }
+.cbslot-actions button { min-height:36px; padding:6px 12px; font-size:13px; }
+button.clubslot { font:inherit; font-size:13px; cursor:pointer; align-items:center; justify-content:center; text-align:center; border:1px solid var(--border); color:var(--dim); }
+button.clubslot:hover { color:var(--text); border-color:var(--accent); background:var(--accent-soft); }
+.clubslot.empty, button.clubslot.empty { border-style:dashed; background:transparent; }
+/* Club picker: leagues on the left, searchable team list on the right. */
+.picker { display:grid; grid-template-columns:minmax(140px,190px) minmax(0,1fr); gap:16px; }
+.leagues { display:flex; flex-direction:column; gap:4px; border-right:1px solid var(--border); padding-right:12px; }
+.leaguebtn { font:inherit; font-size:13px; text-align:left; min-height:38px; padding:8px 10px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--dim); cursor:pointer; }
+.leaguebtn:hover { color:var(--text); background:var(--raised); }
+.leaguebtn.on { color:var(--text); background:var(--accent-soft); border-color:var(--accent-line); }
+.teamrow { display:flex; align-items:center; gap:10px; padding:5px 6px 5px 10px; border:1px solid var(--border); border-radius:8px; background:var(--raised); margin-bottom:6px; }
+.teamrow span { flex:1; min-width:0; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.teamrow button { min-height:34px; padding:5px 10px; font-size:12px; }
+.teams { margin-top:10px; }
+@media (max-width:699px) { .clubslots { grid-template-columns:1fr; } .clubslot { min-height:0; } .picker { grid-template-columns:1fr; } .leagues { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--border); padding:0 0 10px; } .leaguebtn { border:1px solid var(--border); } }
+.clubcard { border:1px solid var(--border); border-radius:var(--r); background:var(--raised); padding:10px 12px; margin:10px 0; }
+.clubhead { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+.clubcard .setting { margin:0; }
+.table-wrap { border:1px solid var(--border); border-radius:var(--r); margin:10px 0; }
+table.api { width:100%; border-collapse:collapse; font-size:13px; }
+table.api td, table.api th { padding:6px 10px; border-bottom:1px solid var(--border); text-align:left; white-space:normal; }
+table.api tr:last-child td { border-bottom:0; }
+table.api th { color:var(--dim); font-weight:500; }
+/* Club matrix: clubs in columns, options in rows, a toggle in each cell. */
+table.matrix { width:100%; border-collapse:collapse; font-size:13px; }
+table.matrix th, table.matrix td { padding:8px 10px; border-bottom:1px solid var(--border); text-align:left; vertical-align:middle; }
+table.matrix thead th { color:var(--muted); font-weight:500; border-bottom:2px solid var(--border); }
+table.matrix tbody th { color:var(--fg); font-weight:500; white-space:nowrap; }
+table.matrix tbody tr:last-child th, table.matrix tbody tr:last-child td { border-bottom:0; }
+table.matrix .head-club { display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+table.matrix .head-club .row { margin-top:0; }
+table.matrix .setting { margin:0; justify-content:center; }
+table.matrix .switch { min-height:36px; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@media (max-width:620px) { .head { flex-wrap:wrap; } .head-id { flex:1; } .head-lead { display:none; } .lang { order:2; } .chips { order:3; flex-basis:100%; justify-content:flex-start; flex-wrap:wrap; } }
+
+</style>
+</head>
+<body>
+<div class="head">
+  <div class="head-id">
+    <div class="logo">&#128240;</div>
+    <div class="head-text"><h1 data-t="title">News</h1><div class="head-lead" data-t="lead">Alerts on the TV, sent through the Notification Center.</div></div>
+    <span class="ver" id="ver"></span>
+    <span class="chip" id="chip-link" hidden></span>
+  </div>
+  <div class="lang" role="group" aria-label="Language"><button type="button" id="l-en" aria-pressed="true" aria-label="English">EN</button><button type="button" id="l-pt" aria-pressed="false" aria-label="Portugu&#234;s">PT</button></div>
+</div>
+
+<div class="tabs" role="tablist" aria-label="Sections">
+  <button type="button" id="tabbtn-setup" role="tab" aria-selected="true" aria-controls="tab-setup" data-tab="settings" class="on" data-t="tabSettings">Settings</button>
+  <button type="button" id="tabbtn-news" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-news" data-tab="news" data-t="tabNews">News</button>
+  <button type="button" id="tabbtn-weather" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-weather" data-tab="weather" data-t="tabWeather">Weather</button>
+  <button type="button" id="tabbtn-civ" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-civ" data-tab="civ" data-t="tabCiv">Emergency</button>
+  <button type="button" id="tabbtn-tech" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-tech" data-tab="system" data-t="tabSystem">System</button>
+</div>
+<!-- ============ SETTINGS ============ -->
+<div class="tab on" id="tab-setup" role="tabpanel" aria-labelledby="tabbtn-setup">
+  <div class="appcols">
+  <div class="stack col1">
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="generalCard">General</summary>
+        <div class="modgrid">
+          <div class="setting"><label for="m-news" id="m-news-name" data-t="news">News</label><label class="switch"><input type="checkbox" role="switch" id="m-news" aria-labelledby="m-news-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="m-weather" id="m-weather-name" data-t="weather">Weather</label><label class="switch"><input type="checkbox" role="switch" id="m-weather" aria-labelledby="m-weather-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="m-civ" id="m-civ-name" data-t="tabCiv">Emergency</label><label class="switch"><input type="checkbox" role="switch" id="m-civ" aria-labelledby="m-civ-name"><span aria-hidden="true"></span></label></div>
+        </div>
+      </details>
+      <div class="msg" id="save-state" aria-live="polite"></div>
+    </div>
+
+  </div>
+  
+  </div>
+</div>
+
+<!-- ============ NEWS ============ -->
+<div class="tab" id="tab-news" role="tabpanel" aria-labelledby="tabbtn-news" hidden>
+  <div class="layout">
+  <div class="pairgrid pairrow">
+    <div class="card wide activecard paircard">
+      <div class="pairwrap">
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="checkCard"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span data-t="checkCard">Queue</span></h4><div class="msg lastmsg" id="chk-news" aria-live="polite">-</div></div>
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="lastMsg"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span data-t="lastMsg">Casted</span></h4><div class="msg lastmsg" id="last-news" aria-live="polite">-</div></div>
+      </div>
+    </div>
+    <button type="button" class="iconbtn cardgear cardtest" data-tk="news" data-tt="test"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+    <button type="button" class="iconbtn cardgear" id="news-set-open" data-tt="newsSettings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+  <div class="appcols">
+  <div class="stack col1">
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="sources">News sources</summary>
+        <div class="comps" id="feeds"></div>
+        <div class="small" data-t="sourcesNote">Pick as many as you like. Each source keeps its own history.</div>
+        <div class="setting"><label for="n-logo" id="n-logo-name" data-t="newsLogo">Show the source logo</label><label class="switch"><input type="checkbox" role="switch" id="n-logo" aria-labelledby="n-logo-name"><span aria-hidden="true"></span></label></div>
+        <div class="small" data-t="newsLogoNote">Available for RTP, BBC, Sky, CNN and ESPN</div>
+        <div class="setting"><label for="n-filter" id="n-filter-name" data-t="newsFilter">Ignore summaries and opinion</label><label class="switch"><input type="checkbox" role="switch" id="n-filter" aria-labelledby="n-filter-name"><span aria-hidden="true"></span></label></div>
+        <label class="f" for="n-ignore" data-t="newsIgnore">Words to ignore (one per line)</label>
+        <textarea id="n-ignore" rows="4" style="width:100%;max-width:420px"></textarea>
+        <div class="small" data-t="newsIgnoreNote">A headline containing any of these is not announced.</div>
+        <div class="setting"><label for="n-breaking" id="n-breaking-name" data-t="newsBreaking">Breaking news</label><label class="switch"><input type="checkbox" role="switch" id="n-breaking" aria-labelledby="n-breaking-name"><span aria-hidden="true"></span></label></div>
+        <div class="small" data-t="newsBreakingNote">Urgent alerts: strong words or the same story in several sources.</div>
+              </details>
+    </div>
+  </div>
+  </div>
+  </div>
+</div>
+
+<!-- ============ WEATHER ============ -->
+<div class="tab" id="tab-weather" role="tabpanel" aria-labelledby="tabbtn-weather" hidden>
+  <div class="layout">
+    <div class="pairgrid pairrow">
+    <div class="card wide activecard paircard">
+      <div class="pairwrap">
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="checkCard"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span data-t="checkCard">Queue</span></h4><div class="msg lastmsg" id="chk-weather" aria-live="polite">-</div></div>
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="lastMsg"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span data-t="lastMsg">Casted</span></h4><div class="msg lastmsg" id="last-weather" aria-live="polite">-</div></div>
+      </div>
+    </div>
+    <button type="button" class="iconbtn cardgear cardtest" data-tk="weather" data-tt="test"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+    <button type="button" class="iconbtn cardgear" id="weather-set-open" data-tt="weatherSettings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+    <div class="card wide span3">
+      <details class="sec" open>
+        <summary data-t="forecastCard">Forecast</summary>
+        <div id="w-slots"></div>
+        <div class="msg" id="weather-msg" aria-live="polite"></div>
+        <div class="grid">
+          <div>
+            <label class="f" for="w-provider" data-t="weatherProvider">Provider</label>
+            <select id="w-provider"></select>
+          </div>
+          <div>
+            <label class="f" for="w-interval" data-t="interval">Interval (min)</label>
+            <div class="dur" style="margin-top:0"><input type="range" id="w-interval" min="5" max="240" step="5"><b id="w-intervalv"></b></div>
+          </div>
+        </div>
+      </details>
+      <details class="sec">
+        <summary><span data-t="wpTitle">Advance warnings</span></summary>
+        <div class="wphead"><div class="setting"><label for="wp-enabled" id="wp-enabled-name" data-t="wpEnable">Enable</label><label class="switch"><input type="checkbox" role="switch" id="wp-enabled" aria-labelledby="wp-enabled-name"><span aria-hidden="true"></span></label></div><div><label class="f" for="wp-minutes" data-t="wpMinutes">Look ahead</label><select id="wp-minutes"><option value="30">30 min</option><option value="60">60 min</option><option value="120">120 min</option><option value="180">180 min</option></select></div></div>
+        <div class="wprow"><div class="setting"><label for="wp-rain" id="wp-rain-name" data-t="wRain">Rain</label><label class="switch"><input type="checkbox" role="switch" id="wp-rain" aria-labelledby="wp-rain-name"><span aria-hidden="true"></span></label></div><div class="dur"><label for="wp-rainpct" data-t="wpRainPct">Rain %</label><input type="number" id="wp-rainpct" min="0" max="100" step="5"><b></b></div></div>
+        <div class="wprow"><div class="setting"><label for="wp-wind" id="wp-wind-name" data-t="wWind">Wind</label><label class="switch"><input type="checkbox" role="switch" id="wp-wind" aria-labelledby="wp-wind-name"><span aria-hidden="true"></span></label></div><div class="dur"><label for="wp-windkmh" data-t="wpWindKmh">Wind km/h</label><input type="number" id="wp-windkmh" min="10" max="120" step="5"><b></b></div></div>
+        <div class="wprow"><div class="setting"><label for="wp-heat" id="wp-heat-name" data-t="wHeat">Heat</label><label class="switch"><input type="checkbox" role="switch" id="wp-heat" aria-labelledby="wp-heat-name"><span aria-hidden="true"></span></label></div><div class="dur"><label for="wp-heatc" data-t="wpHeatC">Heat &deg;C</label><input type="number" id="wp-heatc" min="20" max="50"><b></b></div></div>
+        <div class="wprow"><div class="setting"><label for="wp-storm" id="wp-storm-name" data-t="wStorm">Thunderstorm</label><label class="switch"><input type="checkbox" role="switch" id="wp-storm" aria-labelledby="wp-storm-name"><span aria-hidden="true"></span></label></div><div class="dur"><label for="wp-stormcode" data-t="wpStormCode">Storm code &ge;</label><input type="number" id="wp-stormcode" min="80" max="99"><b></b></div></div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CIVIL PROTECTION ============ -->
+<div class="tab" id="tab-civ" role="tabpanel" aria-labelledby="tabbtn-civ" hidden>
+  <div class="layout">
+    <div class="pairgrid pairrow">
+    <div class="card wide activecard paircard">
+      <div class="pairwrap">
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="checkCard"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span data-t="checkCard">Queue</span></h4><div class="msg lastmsg" id="chk-civ" aria-live="polite">-</div></div>
+        <div class="pairpart"><h4 class="pairtitle"><svg class="ptic" role="img" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-tt="lastMsg"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span data-t="lastMsg">Casted</span></h4><div class="msg lastmsg" id="last-civ" aria-live="polite">-</div></div>
+      </div>
+    </div>
+    <button type="button" class="iconbtn cardgear cardtest" data-tk="civ" data-tt="test"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+    <button type="button" class="iconbtn cardgear" id="civ-set-open" data-tt="civSettings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+  <div class="appcols">
+  <div class="stack col1">
+    <div class="card wide"><div class="pairpart civnow"><h4 class="pairtitle" data-t="civNow">Active warnings</h4><div id="civ-list"></div><div class="msg" id="civ-status" aria-live="polite"></div></div></div>
+  </div>
+  <div class="stack col2">
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="civSources">Sources and filters</summary>
+        <div class="civcols">
+        <div class="setting"><label for="civ-enabled" id="civ-enabled-name" data-t="enabled">Enabled</label><label class="switch"><input type="checkbox" role="switch" id="civ-enabled" aria-labelledby="civ-enabled-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-alertapt" id="civ-alertapt-name">Alerta Portugal (alertaportugal.pt)</label><label class="switch"><input type="checkbox" role="switch" id="civ-alertapt" aria-labelledby="civ-alertapt-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-fires" id="civ-fires-name" data-t="civFires">Fires (fogos.pt)</label><label class="switch"><input type="checkbox" role="switch" id="civ-fires" aria-labelledby="civ-fires-name"><span aria-hidden="true"></span></label></div>
+        <label class="f" for="civ-district" data-t="district">District (IPMA)</label>
+        <select id="civ-district" style="max-width:160px"></select>
+        <label class="f" for="civ-concelho" data-t="concelho">Municipality (optional)</label>
+        <input type="text" id="civ-concelho" maxlength="60" placeholder="Caldas da Rainha" style="max-width:160px">
+        <div class="setting"><label for="civ-yellow" id="civ-yellow-name" data-t="civYellow">Yellow (discreet)</label><label class="switch"><input type="checkbox" role="switch" id="civ-yellow" aria-labelledby="civ-yellow-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-orange" id="civ-orange-name" data-t="civOrange">Orange</label><label class="switch"><input type="checkbox" role="switch" id="civ-orange" aria-labelledby="civ-orange-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-red" id="civ-red-name" data-t="civRed">Red</label><label class="switch"><input type="checkbox" role="switch" id="civ-red" aria-labelledby="civ-red-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-anepc" id="civ-anepc-name">ANEPC - Aviso &agrave; popula&ccedil;&atilde;o</label><label class="switch"><input type="checkbox" role="switch" id="civ-anepc" aria-labelledby="civ-anepc-name"><span aria-hidden="true"></span></label></div>
+              </div>
+      </details>
+    </div>
+  </div>
+  </div>
+  </div>
+</div>
+
+<!-- ============ SYSTEM ============ -->
+<div class="tab" id="tab-tech" role="tabpanel" aria-labelledby="tabbtn-tech" hidden>
+  <div class="card wide">
+    <details class="sec" open>
+      <summary data-t="techApi">API and examples</summary>
+      <div class="table-wrap"><table class="api"><thead><tr><th data-t="thRoute">Route</th><th data-t="thUse">Use</th></tr></thead><tbody>
+        <tr><td>GET /api/last</td><td data-t="routeLast">Public state, no key</td></tr>
+        <tr><td>POST /api/geocode</td><td>Search a place by name</td></tr>
+        <tr><td>POST /api/test</td><td data-t="routeTest">Send one test banner</td></tr>
+        <tr><td>POST /api/poll</td><td data-t="routePoll">Check one module now</td></tr>
+        <tr><td>POST /api/clearlog</td><td data-t="routeClear">Empty the log</td></tr>
+      </tbody></table></div>
+      <pre id="api-help" class="small"></pre>
+    </details>
+  </div>
+</div>
+
+
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="weather-pop" class="popup" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="weather-pop-title">
+    <div class="dhead"><h2 id="weather-pop-title" data-t="weatherSettings">Weather settings</h2><button type="button" class="g" id="weather-pop-close" data-t="close">Close</button></div>
+          <div class="field"><label for="w-layout" data-t="wxLayout">Weather on the TV</label><select id="w-layout"></select></div>
+          <div class="setting"><label for="w-show-now" id="w-show-now-name" data-t="wxNow">Now</label><label class="switch"><input type="checkbox" role="switch" id="w-show-now" aria-labelledby="w-show-now-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="w-show-tomorrow" id="w-show-tomorrow-name" data-t="wxTomorrow">Tomorrow</label><label class="switch"><input type="checkbox" role="switch" id="w-show-tomorrow" aria-labelledby="w-show-tomorrow-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="w-show-hours" id="w-show-hours-name" data-t="wxHours">Hours of the day</label><label class="switch"><input type="checkbox" role="switch" id="w-show-hours" aria-labelledby="w-show-hours-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="w-show-days" id="w-show-days-name" data-t="wxDays">Next days</label><label class="switch"><input type="checkbox" role="switch" id="w-show-days" aria-labelledby="w-show-days-name"><span aria-hidden="true"></span></label></div>
+          <div class="field"><label data-t="wxTestLbl">Test the bar</label><div><button type="button" class="g" id="w-test-sq" data-t="wxTestSq">Square</button> <button type="button" class="g" id="w-test-h" data-t="wxTestH">Horizontal</button> <button type="button" class="g" id="w-test-v" data-t="wxTestV">Vertical</button></div></div>
+          <div class="field"><label for="w-mode" data-t="mode">Mode</label><select id="w-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="w-seconds" data-t="seconds">Banner (s)</label><input type="range" id="w-seconds" min="0" max="30"><b id="w-secondsv"></b></div>
+          <div class="field"><label for="w-sound" data-t="sound">Sound</label><select id="w-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="w-volume" data-t="volume">Volume</label><input type="range" id="w-volume" min="0" max="100" step="5"><b id="w-volumev"></b></div>
+        
+  </div>
+</div>
+
+<div id="civ-pop" class="popup" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="civ-pop-title">
+    <div class="dhead"><h2 id="civ-pop-title" data-t="civSettings">Civil protection settings</h2><button type="button" class="g" id="civ-pop-close" data-t="close">Close</button></div>
+          <div class="field"><label for="civ-mode" data-t="mode">Mode</label><select id="civ-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="civ-seconds" data-t="seconds">Banner (s)</label><input type="range" id="civ-seconds" min="0" max="60"><b id="civ-secondsv"></b></div>
+          <div class="field"><label for="civ-sound" data-t="sound">Sound</label><select id="civ-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="civ-volume" data-t="volume">Volume</label><input type="range" id="civ-volume" min="0" max="100" step="5"><b id="civ-volumev"></b></div>
+        
+    <div class="dur"><label for="civ-interval" data-t="interval">Interval (min)</label><input type="range" id="civ-interval" min="5" max="240" step="5"><b id="civ-intervalv"></b></div>
+  </div>
+</div>
+
+<div id="news-pop" class="popup" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="news-pop-title">
+    <div class="dhead"><h2 id="news-pop-title" data-t="newsSettings">News settings</h2><button type="button" class="g" id="news-pop-close" data-t="close">Close</button></div>
+<div class="grid">
+        <div>
+          <div class="dur"><label for="n-interval" data-t="interval">Interval (min)</label><input type="range" id="n-interval" min="5" max="240" step="5"><b id="n-intervalv"></b></div>
+          <label class="f" for="n-count" data-t="headlines">Headlines per source</label>
+          <select id="n-count"><option>1</option><option>2</option><option>3</option></select>
+        </div>
+        <div>
+          
+        </div>
+        </div>
+    <h3 class="pophead" data-t="styleCard">Banner style</h3>
+          <div class="field"><label for="n-text-size" data-t="newsTextSize">Headline text</label>
+              <select id="n-text-size">
+                <option value="normal" data-t="textSizeNormal">Normal</option>
+                <option value="large" data-t="textSizeLarge">Larger</option>
+              </select>
+          </div>
+          <div class="field"><label for="n-mode" data-t="mode">Mode</label><select id="n-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="n-seconds" data-t="seconds">Banner (s)</label><input type="range" id="n-seconds" min="0" max="30"><b id="n-secondsv"></b></div>
+          <div class="field"><label for="n-sound" data-t="sound">Sound</label><select id="n-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="dur"><label for="n-volume" data-t="volume">Volume</label><input type="range" id="n-volume" min="0" max="100" step="5"><b id="n-volumev"></b></div>
+        
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+// =============================================================================
+// shared/panel-core.js - the common panel script (part of the shared library).
+//
+// WHAT THIS IS
+//   The browser-side plumbing every Vetro panel needs: the $ helper, the common
+//   EN/PT translation table (T) and tr()/applyText(), the api() fetch wrapper and
+//   act() button feedback, toast()/note()/confirmHere(), the section icons, the
+//   fillSel/fillMode/fillSound/range controls, the header/preview painters and
+//   the top-level tab wiring (switch / previous-next / module visibility).
+//   It is a JS fragment meant to run INSIDE the panel's own IIFE (it shares that
+//   scope with the Shard-specific renderers and wiring).
+//
+//   Each Shard adds its own strings with `T.en.key = ...` / `T.pt.key = ...` and
+//   its own icons with `ICON.key = ...` from its ui.src.html, right after this
+//   fragment. The Shard also declares the `fill`/`body`/`save`/`state` functions
+//   this fragment's `test`/`applyTabVisibility` call.
+//
+// HOW TO COPY IT INTO ANOTHER SHARD
+//   Copy this file next to your panel and inline it at the top of your own
+//   <script> IIFE, before the Shard-specific functions that use these helpers.
+// =============================================================================
+  var $ = function (id) { return document.getElementById(id); };
+  var T = {
+    en: {
+      saveAll:"Save all", tabPrev:"Previous", tabNext:"Next", unsaved:"Unsaved changes", savedAt:"Saved at ",
+      tabWork:"Work", styleCard:"Banner style", tabSettings:"Settings", tabSystem:"System",
+      techApi:"API and examples", noAnswer:"No answer from the Shard: open the panel again",
+      modules:"Modules", seconds:"Banner (s)", mode:"Mode",
+      style:"Style", sound:"Sound", test:"Test", save:"Save",
+      saved:"Saved.", lastMsg:"Casted", lastSentTv:"Casted", checkCard:"Queue", ncCard:"Notification Center", noneyet:"Nothing yet.", checked:"Last check: ",
+      err:"Error: ", sent:"Test sent.", loading:"Loading...",
+      add:"Add", mode_banner:"Samsung", mode_full:"Full screen", mode_overlay:"Bar", mode_ticker:"News ticker", mode_both:"Both", mode_glass:"Glass bar", mode_panel:"Panel",
+      volume:"Volume", ncDefault:"Notification Center default",
+      lead:"Alerts on the TV, sent through the Notification Center.", preview:"Preview",
+      stateTitle:"State", shard:"Shard", stateShardNote:"This panel", stateNcNote:"Banners on the TV", stateLogNote:"Recent events",
+      thRoute:"Route", thUse:"Use", routeLast:"Public state, no key",
+      routeTest:"Send one test banner", routePoll:"Check one module now", routeClear:"Empty the log",
+      close:"Close", del:"Delete", cancel:"Cancel",
+      generalCard:"General", appearanceCard:"Appearance and duration", soundCard:"Sound", backupCard:"Backup",
+      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.",
+      resetCfg:"Reset", resetNote:"Reset discards edits in this panel and reloads what the Shard has saved.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
+      styleInSettings:"Banner style, sound and volume are in Settings.",
+      chipActive:"Alerts active", chipIdle:"No modules on", chipOnline:"Connected", chipRetry:"Try again", chipLoading:"Loading...", depFallback:"NC ?"
+    },
+    pt: {
+      saveAll:"Guardar tudo", tabPrev:"Anterior", tabNext:"Seguinte", unsaved:"Altera\u00E7\u00F5es por guardar", savedAt:"Guardado \u00E0s ",
+      tabWork:"Trabalho", styleCard:"Estilo dos avisos", tabSettings:"Defini\u00E7\u00F5es", tabSystem:"Sistema",
+      techApi:"API e exemplos", noAnswer:"Sem resposta do Shard: abra o painel novamente",
+      modules:"M\u00F3dulos", seconds:"Banner (s)", mode:"Modo",
+      style:"Estilo", sound:"Som", test:"Teste", save:"Guardar",
+      saved:"Guardado.", lastMsg:"Emitido", lastSentTv:"Emitido", checkCard:"Fila", ncCard:"Notification Center", noneyet:"Ainda nada.", checked:"\u00DAltima verifica\u00E7\u00E3o: ",
+      err:"Erro: ", sent:"Teste enviado.", loading:"A carregar...",
+      add:"Adicionar", mode_banner:"Samsung", mode_full:"Ecr\u00E3 inteiro", mode_overlay:"Barra", mode_ticker:"Ticker de notícias", mode_both:"Ambos", mode_glass:"Barra de vidro", mode_panel:"Painel",
+      volume:"Volume", ncDefault:"Predefini\u00E7\u00E3o do Notification Center",
+      lead:"Avisos na TV, enviados pelo Notification Center.", preview:"Pr\u00E9-visualiza\u00E7\u00E3o",
+      stateTitle:"Estado", shard:"Shard", stateShardNote:"Este painel", stateNcNote:"Avisos na TV", stateLogNote:"Eventos recentes",
+      thRoute:"Rota", thUse:"Uso", routeLast:"Estado p\u00FAblico, sem chave",
+      routeTest:"Enviar um aviso de teste", routePoll:"Verificar um m\u00F3dulo agora", routeClear:"Esvaziar o registo",
+      close:"Fechar", del:"Apagar", cancel:"Cancelar",
+      generalCard:"Geral", appearanceCard:"Aspeto e dura\u00E7\u00E3o", soundCard:"Som", backupCard:"C\u00F3pia",
+      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.",
+      resetCfg:"Repor", resetNote:"Repor descarta as altera\u00E7\u00F5es neste painel e recarrega o que o Shard guardou.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
+      styleInSettings:"O estilo do aviso, o som e o volume est\u00E3o em Defini\u00E7\u00F5es.",
+      chipActive:"Avisos ativos", chipIdle:"Sem m\u00F3dulos", chipOnline:"Ligado", chipRetry:"Tentar outra vez", chipLoading:"A carregar...", depFallback:"NC ?"
+    }
+  };
+  var lang = "en", cfg = null, dirty = false, lastSaveAt = 0;
+  var linkOK = false, linkFailed = false;
+  function updateSaveState() {
+    var e = $("save-state");
+    if (!e) { return; }
+    if (dirty) { e.textContent = tr("unsaved"); e.className = "msg err"; }
+    else {
+      e.textContent = lastSaveAt ? (tr("savedAt") + new Date(lastSaveAt).toLocaleTimeString()) : "";
+      e.className = "msg ok";
+    }
+  }
+  // The panel is served at /plugins/<id>/api/ui (or .../s/<session>/api/ui), so the API lives in the
+  // same folder. A relative "api/state" resolved to .../api/api/state and every request 404ed.
+  var BASE = (function () {
+    var p = String((window.location && window.location.pathname) || "").replace(/\/ui\/?$/, "/");
+    return p.slice(-1) === "/" ? p : p + "/";
+  })();
+
+  function tr(k) { return (T[lang] && T[lang][k]) || T.en[k] || k; }
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+  function applyText() {
+    var i, els = document.querySelectorAll("[data-t]");
+    for (i = 0; i < els.length; i++) { els[i].textContent = tr(els[i].getAttribute("data-t")); }
+    $("l-en").className = lang === "en" ? "on" : "";
+    $("l-pt").className = lang === "pt" ? "on" : "";
+    $("l-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    $("l-pt").setAttribute("aria-pressed", lang === "pt" ? "true" : "false");
+  }
+  var toastTimer = null, lastState = null;
+  // Success floats at the bottom for 4 s; an error stays next to the control (Vetro 0.19.0).
+  function toast(msg) {
+    var e = $("toast");
+    if (!e || !msg) { return; }
+    e.textContent = msg; e.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { e.hidden = true; }, 4000);
+  }
+  function note(id, msg, cls) {
+    var e = $(id);
+    if (!e) { return; }
+    if (cls === "ok") { e.textContent = ""; e.className = "msg"; toast(msg); }
+    else { e.textContent = msg || ""; e.className = "msg " + (cls || ""); }
+  }
+  function say(msg, cls) { note("add-msg", msg, cls); }
+
+  // Inline amber confirmation: Cancel has focus and Escape cancels (no centered dialog in the sandbox).
+  function confirmHere(btn, name, run) {
+    var old = document.querySelector(".inline-confirm"), box = document.createElement("div"),
+      p = document.createElement("p"), row = document.createElement("div"),
+      yes = document.createElement("button"), no = document.createElement("button"), host = btn.parentNode;
+    if (old && old.parentNode) { old.parentNode.removeChild(old); }
+    box.className = "inline-confirm"; box.setAttribute("role", "group");
+    p.textContent = tr("del") + " " + name + "?"; p.id = "confirm-q";
+    box.setAttribute("aria-labelledby", p.id);
+    row.className = "row";
+    yes.type = "button"; yes.className = "warnbtn"; yes.textContent = tr("del");
+    no.type = "button"; no.textContent = tr("cancel");
+    function close() { if (box.parentNode) { box.parentNode.removeChild(box); } }
+    function back() { close(); if (btn && btn.focus) { btn.focus(); } }
+    yes.addEventListener("click", function () { close(); run(); });
+    no.addEventListener("click", back);
+    box.addEventListener("keydown", function (e) { if (e.key === "Escape" || e.keyCode === 27) { back(); } });
+    row.appendChild(yes); row.appendChild(no); box.appendChild(p); box.appendChild(row);
+    if (host && host.parentNode) { host.parentNode.insertBefore(box, host.nextSibling); }
+    no.focus();
+  }
+  // The icons follow the dashboard's sectionIcons: 26 px, stroke --accent, translated title in a span.
+  // Shard-specific icons (clubs, sources, wpTitle, civSources) are added by each Shard's ui.src.html.
+  var ICON = {
+    techApi:"<path d=\"M9 7l-5 5 5 5M15 7l5 5-5 5\"/>"
+  };
+  function sectionIcons() {
+    var list = document.querySelectorAll("details.sec > summary"), i, j, key, sum, kids, span;
+    for (i = 0; i < list.length; i++) {
+      sum = list[i];
+      if (sum.getAttribute("data-icon")) { continue; }
+      key = sum.getAttribute("data-t");
+      kids = sum.children;
+      if (!key) {
+        for (j = 0; j < kids.length; j++) { if (kids[j].getAttribute("data-t")) { key = kids[j].getAttribute("data-t"); break; } }
+      }
+      if (!key || !ICON[key]) { continue; }
+      sum.setAttribute("data-icon", key);
+      if (kids.length) { sum.insertAdjacentHTML("afterbegin", '<svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true">' + ICON[key] + "</svg>"); continue; }
+      span = document.createElement("span"); span.setAttribute("data-t", key); span.textContent = sum.textContent;
+      sum.removeAttribute("data-t"); sum.innerHTML = '<svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true">' + ICON[key] + "</svg>";
+      sum.appendChild(span);
+    }
+  }
+  function markGroups() {
+    var cards = document.querySelectorAll(".card"), i, j, kids;
+    for (i = 0; i < cards.length; i++) {
+      kids = cards[i].children;
+      for (j = 0; j < kids.length; j++) {
+        if (kids[j].tagName === "DETAILS" && /\bsec\b/.test(kids[j].className)) { cards[i].className += " groups"; break; }
+      }
+    }
+  }
+  // The only header chip is the version; a connection failure shows a "Try again" chip.
+  function updateHeader() {
+    var e = $("chip-link");
+    if (!e) { return; }
+    e.hidden = !linkFailed;
+    if (linkFailed) { e.textContent = tr("chipRetry"); e.className = "chip bad"; }
+  }
+  function paintPreview() {
+    if (!cfg) { return; }
+    var lm = ["sport", "news", "weather", "civ"], lj, li, lg, le, lx;
+    for (lj = 0; lj < lm.length; lj++) {
+      lx = $("last-" + lm[lj]); if (!lx) { continue; }
+      lg = (lastState && lastState.log) || []; le = null;
+      for (li = 0; li < lg.length; li++) { if (lg[li].mod === lm[lj] && lg[li].kind !== "poll" && lg[li].kind !== "error") { le = lg[li]; break; } }
+      lx.textContent = le ? (new Date(le.at).toLocaleTimeString() + " - " + le.text) : tr("noneyet");
+    }
+    var ck = ["sport", "news", "weather", "civ"], cj, cx, cs;
+    for (cj = 0; cj < ck.length; cj++) {
+      cx = $("chk-" + ck[cj]); if (!cx) { continue; }
+      cs = (lastState && lastState.status && lastState.status[ck[cj]]) || null;
+      cx.textContent = cs && cs.next ? (new Date(cs.next).toLocaleTimeString() + (cs.source ? " - " + cs.source : "")) : tr("noneyet");
+    }
+    updateHeader();
+  }
+  function api(path, body) {
+    var opt = { method: body ? "POST" : "GET", cache: "no-store" };
+    if (body) { opt.headers = { "Content-Type": "application/json" }; opt.body = JSON.stringify(body); }
+    return fetch(BASE + path, opt).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) { throw new Error((j && j.error) || ("HTTP " + r.status)); }
+        return j;
+      });
+    }, function () { throw new Error(tr("noAnswer")); });
+  }
+  function act(btn, promise) {
+    if (!btn || btn.disabled) { return; }
+    var old = btn.textContent;
+    btn.disabled = true; btn.textContent = tr("loading");
+    promise.then(function () { btn.className = btn.className.replace(/ fail| done/g, "") + " done"; })
+      .catch(function (e) { btn.className = btn.className.replace(/ fail| done/g, "") + " fail"; say(tr("err") + e.message, "err"); })
+      .then(function () { btn.disabled = false; btn.textContent = old; });
+  }
+  function fillSel(el, list, value) {
+    el.innerHTML = (list || []).map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name || x.label) + "</option>"; }).join("");
+    if (value) { el.value = value; }
+  }
+  function fillMode(el, value) {
+    // The hub draws "overlay" as the glass bar, so only the glass bar is offered.
+    var list = ((cfg && cfg.modes) || ["banner", "full", "glass"]).filter(function (id) { return id !== "overlay" && id !== "both"; });
+    if (value === "overlay") { value = "glass"; }
+    el.innerHTML = [""].concat(list).map(function (id) {
+      return '<option value="' + id + '">' + (id === "" ? esc(tr("ncDefault")) : esc(tr("mode_" + id))) + "</option>";
+    }).join("");
+    el.value = value || "";
+  }
+  // The hub publishes its sound list in /api/state (cfg.sounds). The first, empty option means
+  // "Notification Center default": the field is then omitted from the config/notify payload.
+  function fillSound(el, value) {
+    var list = (cfg && cfg.sounds) || [];
+    el.innerHTML = [""].concat(list).map(function (id) {
+      return '<option value="' + esc(id) + '">' + (id === "" ? esc(tr("ncDefault")) : esc(id)) + "</option>";
+    }).join("");
+    el.value = value || "";
+  }
+  function range(id, value) { $(id).value = value; $(id + "v").textContent = value === 0 ? tr("ncDefault") : value; }
+
+  // ---- top-level tab wiring (generic; the module switches carry the Shard's own module ids) ----
+  var tabs = document.querySelectorAll(".tabs button");
+  function currentTab() {
+    for (var i = 0; i < tabs.length; i++) { if (tabs[i].className.indexOf("on") >= 0) { return i; } }
+    return 0;
+  }
+  // A module switch hides its tab but never clears its configuration. A name without a matching
+  // module switch (e.g. a Shard that has no such module) is always visible.
+  function worktabEnabled(name) {
+    var el = $("m-" + name);
+    return el ? !!el.checked : true;
+  }
+  function updatePaneState() {
+    var i, name, active = tabs[currentTab()].getAttribute("data-tab"), pane;
+    for (i = 0; i < tabs.length; i++) {
+      name = tabs[i].getAttribute("data-tab");
+      tabs[i].hidden = !worktabEnabled(name);
+      tabs[i].setAttribute("aria-selected", name === active ? "true" : "false");
+      tabs[i].tabIndex = name === active ? 0 : -1;
+      pane = $(tabs[i].getAttribute("aria-controls"));
+      if (pane) { pane.hidden = name !== active; }
+    }
+  }
+  function applyTabVisibility() {
+    var i, active = tabs[currentTab()].getAttribute("data-tab"), firstVisible = -1;
+    for (i = 0; i < tabs.length; i++) {
+      if (worktabEnabled(tabs[i].getAttribute("data-tab")) && firstVisible < 0) { firstVisible = i; }
+    }
+    if (!worktabEnabled(active)) { switchTab(firstVisible < 0 ? 0 : firstVisible); }
+    else { updatePaneState(); }
+  }
+  function stepTab(delta) { switchTab(currentTab() + delta); }
+  function switchTab(idx) {
+    if (idx < 0) { idx = tabs.length - 1; }
+    if (idx >= tabs.length) { idx = 0; }
+    var paneId = tabs[idx].getAttribute("aria-controls"), panes = document.querySelectorAll(".tab"), i;
+    for (i = 0; i < tabs.length; i++) { tabs[i].className = i === idx ? "on" : ""; }
+    for (i = 0; i < panes.length; i++) { panes[i].className = panes[i].id === paneId ? "tab on" : "tab"; }
+    updatePaneState();
+    window.scrollTo(0, 0);
+  }
+  function wireTabs(list, fn) {
+    var i;
+    for (i = 0; i < list.length; i++) {
+      list[i].addEventListener("click", function () {
+        for (var j = 0; j < list.length; j++) { if (list[j] === this) { fn(j); return; } }
+      });
+      list[i].addEventListener("keydown", function (e) {
+        var j, pos = -1;
+        for (j = 0; j < list.length; j++) { if (list[j] === this) { pos = j; } }
+        if (pos < 0) { return; }
+        if (e.key === "ArrowRight" || e.keyCode === 39) { fn((pos + 1) % list.length); }
+        else if (e.key === "ArrowLeft" || e.keyCode === 37) { fn((pos - 1 + list.length) % list.length); }
+      });
+    }
+  }
+  wireTabs(tabs, switchTab);
+
+  // ---- News (Shard B) translations and icons -------------------------------------------------------
+  (function () {
+    var TS = {
+      en: {
+        title:"News", tabNews:"News", tabWeather:"Weather", tabCiv:"Emergency",
+        weather:"Weather", news:"News", weatherSettings:"Weather settings", civSettings:"Civil protection settings", newsSettings:"News settings",
+        weatherCard:"Weather", place:"Place", interval:"Interval (min)",
+        sources:"News sources", sourcesNote:"Pick as many as you like. Each source keeps its own history.",
+        newsLogo:"Show the source logo", newsLogoNote:"Available for RTP, BBC, Sky, CNN and ESPN",
+        newsFilter:"Ignore summaries and opinion", newsIgnore:"Words to ignore (one per line)", newsIgnoreNote:"A headline containing any of these is not announced.",
+        newsBreaking:"Breaking news", newsBreakingNote:"Urgent alerts: strong words or the same story in several sources.",
+        headlines:"Headlines per source", newsTextSize:"Headline text", textSizeNormal:"Normal", textSizeLarge:"Larger",
+        forecastCard:"Forecast",
+        chooseOne:"Pick at least one source.",
+        find:"Find", addPlace:"Add selected", findFirst:"Search for a place first.",
+        noPlaces:"No place found.", found:"Found: ", typePlace:"Type at least 2 letters.",
+        place1:"Place 1", place2:"Place 2", clear:"Clear", noPlace:"No place", placeAdded:"Added", placeRemoved:"Removed",
+        civNow:"Active warnings", civSources:"Sources and filters",
+        enabled:"Enabled", district:"District (IPMA)", civYellow:"Yellow (discreet)", civOrange:"Orange", civRed:"Red",
+        concelho:"Municipality (optional)", civFires:"Fires (fogos.pt)", civOcc:"Occurrence", noCiv:"No active warnings for this district.",
+        civSource:"Source", civUntil:"until", civNotice:"Civil notice",
+        weatherProvider:"Provider", weatherWhen:"When to notify",
+        when_always:"Always", when_morning:"Morning until 10h (today)", when_night:"Night after 18h (tomorrow)", when_both:"Morning until 9:30 and night after 20h",
+        wpTitle:"Advance warnings", wpEnable:"Enable", wpMinutes:"Look ahead", wRain:"Rain", wWind:"Wind", wHeat:"Heat", wStorm:"Thunderstorm",
+        wpRainPct:"Rain %", wpWindKmh:"Wind km/h", wpHeatC:"Heat \u00B0C", wpStormCode:"Storm code \u2265",
+        wxTestLbl:"Test the weather", wxTestSq:"Square", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Weather on the TV", wxNow:"Now", wxTomorrow:"Tomorrow", wxHours:"Hours of the day", wxDays:"Next days", wxl_text:"Text banner", wxl_square:"Square on the right (one block at a time)", wxl_horizontal:"Whole bar on top (horizontal)", wxl_vertical:"Whole bar on the right (vertical)",
+        previewWeather:"The next weather alert will look like this.", previewHelpWeather:"The place and interval chosen here are used by every weather banner; style is in Settings.",
+        previewNews:"New headlines appear as they arrive.", previewHelpNews:"Only headlines newer than the last check are announced, one source at a time.",
+        foundPlaces:"Results"
+      },
+      pt: {
+        title:"News", tabNews:"Not\u00EDcias", tabWeather:"Meteo", tabCiv:"Prote\u00E7\u00E3o Civil",
+        weather:"Tempo", news:"Not\u00EDcias", weatherSettings:"Defini\u00E7\u00F5es da meteo", civSettings:"Defini\u00E7\u00F5es da prote\u00E7\u00E3o civil", newsSettings:"Defini\u00E7\u00F5es de not\u00EDcias",
+        weatherCard:"Tempo", place:"Local", interval:"Intervalo (min)",
+        sources:"Fontes de not\u00EDcias", sourcesNote:"Escolha as que quiser. Cada fonte guarda o seu hist\u00F3rico.",
+        newsLogo:"Mostrar logo da fonte", newsLogoNote:"Dispon\u00EDvel para RTP, BBC, Sky, CNN e ESPN",
+        newsFilter:"Ignorar resumos e opini\u00E3o", newsIgnore:"Palavras a ignorar (uma por linha)", newsIgnoreNote:"Uma manchete com alguma destas n\u00E3o \u00E9 anunciada.",
+        newsBreaking:"\u00DAltima hora", newsBreakingNote:"Avisos urgentes: palavras fortes ou a mesma not\u00EDcia em v\u00E1rias fontes.",
+        headlines:"Manchetes por fonte", newsTextSize:"Tamanho da manchete", textSizeNormal:"Normal", textSizeLarge:"Maior",
+        forecastCard:"Previs\u00E3o",
+        chooseOne:"Escolha pelo menos uma fonte.",
+        find:"Procurar", addPlace:"Adicionar selecionado", findFirst:"Primeiro procura um local.",
+        noPlaces:"Nenhum local encontrado.", found:"Encontrados: ", typePlace:"Escreve pelo menos 2 letras.",
+        place1:"Lugar 1", place2:"Lugar 2", clear:"Limpar", noPlace:"Nenhum", placeAdded:"Adicionado", placeRemoved:"Removido",
+        civNow:"Avisos ativos", civSources:"Fontes e filtros",
+        enabled:"Ativo", district:"Distrito (IPMA)", civYellow:"Amarelo (discreto)", civOrange:"Laranja", civRed:"Vermelho",
+        concelho:"Concelho (opcional)", civFires:"Inc\u00EAndios (fogos.pt)", civOcc:"Ocorr\u00EAncia", noCiv:"Sem avisos ativos neste distrito.",
+        civSource:"Fonte", civUntil:"at\u00E9", civNotice:"Aviso \u00E0 popula\u00E7\u00E3o",
+        weatherProvider:"Fornecedor", weatherWhen:"Quando notificar",
+        when_always:"Sempre", when_morning:"Manh\u00E3 at\u00E9 \u00E0s 10h (de hoje)", when_night:"Noite depois das 18h (de amanh\u00E3)", when_both:"Manh\u00E3 at\u00E9 \u00E0s 9:30 e noite depois das 20h",
+        wpTitle:"Avisos antecipados", wpEnable:"Ativar", wpMinutes:"Anteced\u00EAncia", wRain:"Chuva", wWind:"Vento", wHeat:"Calor", wStorm:"Trovoada",
+        wpRainPct:"Chuva %", wpWindKmh:"Vento km/h", wpHeatC:"Calor \u00B0C", wpStormCode:"C\u00F3digo trovoada \u2265",
+        wxTestLbl:"Testar a meteo", wxTestSq:"Quadrado", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Meteo na TV", wxNow:"Agora", wxTomorrow:"Amanh\u00E3", wxHours:"Horas do dia", wxDays:"Pr\u00F3ximos dias", wxl_text:"Banner de texto", wxl_square:"Quadrado \u00E0 direita (um bloco de cada vez)", wxl_horizontal:"Barra total no topo (horizontal)", wxl_vertical:"Barra total \u00E0 direita (vertical)",
+        previewWeather:"O pr\u00F3ximo aviso de tempo ter\u00E1 este aspeto.", previewHelpWeather:"O local e o intervalo escolhidos aqui s\u00E3o usados em todos os avisos de tempo; o estilo est\u00E1 em Defini\u00E7\u00F5es.",
+        previewNews:"As manchetes novas aparecem \u00E0 medida que chegam.", previewHelpNews:"S\u00F3 s\u00E3o anunciadas manchetes mais recentes do que a \u00FAltima verifica\u00E7\u00E3o, uma fonte de cada vez.",
+        foundPlaces:"Resultados"
+      }
+    };
+    var k;
+    for (k in TS.en) { if (TS.en.hasOwnProperty(k)) { T.en[k] = TS.en[k]; } }
+    for (k in TS.pt) { if (TS.pt.hasOwnProperty(k)) { T.pt[k] = TS.pt[k]; } }
+  })();
+  ICON.sources = "<path d=\"M4 5h16v14H4z\"/><path d=\"M7 9h10M7 13h10M7 17h6\"/>";
+  ICON.wpTitle = "<path d=\"M12 3v10\"/><path d=\"M7 15l5-3 5 3\"/><path d=\"M5 19h14\"/>";
+  ICON.civSources = "<path d=\"M4 6h16M4 12h16M4 18h16\"/><circle cx=\"9\" cy=\"6\" r=\"2\"/><circle cx=\"15\" cy=\"12\" r=\"2\"/>";
+
+  var feeds = [];
+  function renderFeeds() {
+    $("feeds").innerHTML = cfg.feeds.map(function (f) {
+      return '<div class="setting"><label for="feed-' + esc(f.id) + '" id="feed-' + esc(f.id) + '-name">' + esc(f.name) + '</label>' +
+        '<label class="switch"><input type="checkbox" role="switch" id="feed-' + esc(f.id) + '" data-feed="' + esc(f.id) + '" aria-labelledby="feed-' + esc(f.id) + '-name"' +
+        (feeds.indexOf(f.id) >= 0 ? " checked" : "") + '><span aria-hidden="true"></span></label></div>';
+    }).join("");
+  }
+  function wmsg(s, cls) { note("weather-msg", s, cls); }
+  var weatherPlaces = [], geoResults = [];
+  function placeObject(id) {
+    var list = (cfg && cfg.places) || [], i;
+    for (i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+    return null;
+  }
+  // Two fixed place slots, like the football club slots: each one searches a place by name on top
+  // and shows Place / When to notify in the same row.
+  function renderPlaces() {
+    var box = $("w-slots"), html = "", i, slot, name;
+    if (!box) { return; }
+    for (i = 0; i < 2; i++) {
+      slot = weatherPlaces[i] || null;
+      name = slot ? slot.name : tr("noPlace");
+      html += '<div class="wslot">' +
+        '<div class="wslot-head"><h4>' + esc(tr(i ? "place2" : "place1")) + '</h4>' +
+        '<span class="tag" id="wp-name-' + i + '">' + esc(name) + '</span>' +
+        '<button type="button" class="x" data-act="wslot-clear" data-slot="' + i + '"' + (slot ? '' : ' disabled') + '>' + esc(tr("clear")) + '</button>' +
+        '</div>' +
+        '<div class="row"><input type="text" id="w-search-' + i + '" placeholder="Caldas da Rainha" autocomplete="off">' +
+        '<button type="button" class="g" data-act="wslot-find" data-slot="' + i + '">' + esc(tr("find")) + '</button></div>' +
+        '<label class="f" for="w-results-' + i + '">' + esc(tr("foundPlaces")) + '</label>' +
+        '<select id="w-results-' + i + '" class="hidden"></select>' +
+        '<div class="row"><button type="button" class="g" data-act="wslot-add" data-slot="' + i + '">' + esc(tr("addPlace")) + '</button></div>' +
+        '<div class="wslot-row">' +
+        '<div><label class="f" for="wp-place-' + i + '">' + esc(tr("place")) + '</label><select id="wp-place-' + i + '"></select></div>' +
+        '<div><label class="f" for="wp-when-' + i + '">' + esc(tr("weatherWhen")) + '</label><select id="wp-when-' + i + '"></select></div>' +
+        '</div></div>';
+    }
+    box.innerHTML = html;
+    for (i = 0; i < 2; i++) {
+      slot = weatherPlaces[i] || null;
+      fillSel($("wp-place-" + i), [{ id: "", name: tr("noPlace") }].concat(cfg.places || []), slot ? slot.id : "");
+      fillSel($("wp-when-" + i), (cfg.weatherWhen || []).map(function (x) { return { id: x.id, name: tr("when_" + x.id) }; }), slot ? slot.when : "always");
+    }
+  }
+  function setSlotPlace(slot, p) {
+    var prev = slot < weatherPlaces.length ? weatherPlaces[slot] : null;
+    var obj = { id: p.id, name: p.name, lat: p.lat, lon: p.lon,
+      when: (prev && prev.when) || "always" };
+    if (prev) { weatherPlaces[slot] = obj; }
+    else { weatherPlaces.push(obj); }
+  }
+
+  // ---- fill -----------------------------------------------------------------------------------------------------------------
+  function fill() {
+    var c = cfg;
+    $("ver").textContent = c.version ? "v" + c.version : "";
+    $("m-weather").checked = !!c.modules.weather;
+    $("m-news").checked = !!c.modules.news;
+    fillSel($("w-provider"), (c.weatherProviders || []).map(function (p) {
+      return { id: p.id, name: p.id === 'ipma' ? 'IPMA' : 'Open-Meteo' };
+    }), c.weather.provider);
+    fillSel($("w-layout"), (c.weatherLayouts || ["text", "square", "horizontal", "vertical"]).map(function (id) {
+      return { id: id, name: tr("wxl_" + id) };
+    }), c.weather.layout);
+    var wsh = c.weather.show || {};
+    $("w-show-now").checked = wsh.now !== false; $("w-show-tomorrow").checked = wsh.tomorrow !== false;
+    $("w-show-hours").checked = wsh.hours !== false; $("w-show-days").checked = wsh.days !== false;
+    weatherPlaces = JSON.parse(JSON.stringify(c.weather.places || []));
+    geoResults = [];
+    renderPlaces();
+    range("w-interval", c.weather.interval); range("w-seconds", c.weather.seconds); range("w-volume", c.weather.volume);
+    fillSound($("w-sound"), c.weather.sound);
+    fillMode($("w-mode"), c.weather.mode);
+
+    range("n-interval", c.news.interval); range("n-seconds", c.news.seconds); range("n-volume", c.news.volume);
+    $("n-count").value = String(c.news.count);
+    $("n-text-size").value = c.news.textSize === "large" ? "large" : "normal";
+    $("n-logo").checked = c.news.logo !== false;
+    $("n-filter").checked = c.news.filter !== false;
+    $("n-breaking").checked = c.news.breaking !== false;
+    $("n-ignore").value = (c.news.ignore || []).join("\n");
+    fillSound($("n-sound"), c.news.sound);
+    fillMode($("n-mode"), c.news.mode);
+
+    feeds = (c.news.feeds || []).slice(0);
+    renderFeeds();
+
+    var cv = c.civ || {}, clv = cv.levels || {};
+    var wp = (c.weather && c.weather.proactive) || {};
+    $("wp-enabled").checked = !!wp.enabled;
+    $("wp-minutes").value = String(wp.minutes || 60);
+    $("wp-rain").checked = wp.rain !== false; $("wp-wind").checked = wp.wind !== false;
+    $("wp-heat").checked = wp.heat !== false; $("wp-storm").checked = wp.storm !== false;
+    $("wp-rainpct").value = wp.rainPct || 60; $("wp-windkmh").value = wp.windKmh || 50;
+    $("wp-heatc").value = wp.heatC || 35; $("wp-stormcode").value = wp.stormCode || 95;
+
+    $("civ-enabled").checked = !!cv.enabled;
+    $("m-civ").checked = !!cv.enabled;
+    fillSel($("civ-district"), c.civAreas || [], cv.district);
+    $("civ-yellow").checked = !!clv.yellow; $("civ-orange").checked = !!clv.orange; $("civ-red").checked = !!clv.red;
+    $("civ-anepc").checked = !!cv.anepc;
+    $("civ-fires").checked = !!cv.fires; $("civ-alertapt").checked = !!cv.alertapt; $("civ-concelho").value = cv.concelho || "";
+    fillMode($("civ-mode"), cv.mode);
+    fillSound($("civ-sound"), cv.sound);
+    range("civ-interval", cv.interval); range("civ-seconds", cv.seconds); range("civ-volume", cv.volume);
+
+    applyTabVisibility();
+    dirty = false;
+  }
+  // ---- save -----------------------------------------------------------------------------------------------------------------
+  function body() {
+    return {
+      modules: { weather: $("m-weather").checked, news: $("m-news").checked },
+      civ: {
+        enabled: $("civ-enabled").checked, district: $("civ-district").value, concelho: $("civ-concelho").value,
+        fires: $("civ-fires").checked, alertapt: $("civ-alertapt").checked,
+        levels: { yellow: $("civ-yellow").checked, orange: $("civ-orange").checked, red: $("civ-red").checked },
+        anepc: $("civ-anepc").checked,
+        interval: parseInt($("civ-interval").value, 10), seconds: parseInt($("civ-seconds").value, 10),
+        sound: $("civ-sound").value, mode: $("civ-mode").value, volume: parseInt($("civ-volume").value, 10)
+      },
+      weather: {
+        places: weatherPlaces.slice(0),
+        provider: $("w-provider").value, layout: $("w-layout").value,
+        show: { now: $("w-show-now").checked, tomorrow: $("w-show-tomorrow").checked, hours: $("w-show-hours").checked, days: $("w-show-days").checked },
+        interval: parseInt($("w-interval").value, 10), seconds: parseInt($("w-seconds").value, 10),
+        sound: $("w-sound").value, mode: $("w-mode").value,
+        volume: parseInt($("w-volume").value, 10),
+        proactive: {
+          enabled: $("wp-enabled").checked, minutes: parseInt($("wp-minutes").value, 10),
+          rain: $("wp-rain").checked, wind: $("wp-wind").checked,
+          heat: $("wp-heat").checked, storm: $("wp-storm").checked,
+          rainPct: parseInt($("wp-rainpct").value, 10), windKmh: parseInt($("wp-windkmh").value, 10),
+          heatC: parseInt($("wp-heatc").value, 10), stormCode: parseInt($("wp-stormcode").value, 10)
+        }
+      },
+      news: {
+        feeds: feeds.slice(0), interval: parseInt($("n-interval").value, 10), seconds: parseInt($("n-seconds").value, 10),
+        count: parseInt($("n-count").value, 10), sound: $("n-sound").value, mode: $("n-mode").value,
+        volume: parseInt($("n-volume").value, 10), textSize: $("n-text-size").value,
+        logo: $("n-logo").checked,
+        filter: $("n-filter").checked,
+        breaking: $("n-breaking").checked,
+        ignore: $("n-ignore").value.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; })
+      }
+    };
+  }
+  // `forTest` lets the test buttons work even with every news source unticked: the payload just
+  // omits the list and the backend keeps the sources it already has.
+  function save(forTest) {
+    var b = body();
+    if (!feeds.length) {
+      if (!forTest) { say(tr("chooseOne"), "err"); return Promise.reject(new Error(tr("chooseOne"))); }
+      delete b.news.feeds;
+    }
+    return api("config", b).then(function () {
+      dirty = false; lastSaveAt = Date.now(); updateSaveState(); return state();
+    });
+  }
+  function saveOnly(btn) {
+    act(btn, save().then(function () { btn.className = btn.className.replace(/ fail| done/g, "") + " done"; say(tr("saved"), "ok"); }));
+  }
+  // Test sends what is on screen: save first, otherwise a style just picked is ignored.
+  function test(kind) {
+    return save(true).then(function () {
+      return api("test", { kind: kind });
+    }).then(function () {
+      return new Promise(function (r) { setTimeout(r, 900); }).then(state);
+    });
+  }
+  function state() {
+    return api("state").then(function (d) {
+      var first = !cfg;
+      cfg = d.config; lastState = d; linkOK = true; linkFailed = false;
+      if (cfg.version) { $("ver").textContent = "v" + cfg.version; }
+      if (first && cfg.lang && cfg.lang !== lang) { lang = cfg.lang; document.documentElement.lang = lang; applyText(); }
+      if (first || !dirty) { fill(); }
+      var cl = d.civ || [], ch = "", ci, a, lv;
+      if (!cl.length) {
+        $("civ-list").innerHTML = '<div class="msg">' + esc(tr("noCiv")) + "</div>";
+      } else {
+        for (ci = 0; ci < cl.length && ci < 8; ci++) {
+          a = cl[ci];
+          lv = a.level === "red" ? tr("civRed") : (a.level === "orange" ? tr("civOrange") :
+            (a.level === "yellow" ? tr("civYellow") : (a.source === "Fogos.pt" || a.source === "Alerta Portugal") ? tr("civOcc") : tr("civNotice")));
+          ch += '<div class="club"><div class="club-head"><b>' + esc(a.title) + '</b><span class="tag">' + esc(lv) + "</span></div>";
+          ch += '<div class="small">' + esc(a.source) + (a.area ? " \u00B7 " + esc(a.area) : "") +
+            (a.endsAt ? " \u00B7 " + esc(tr("civUntil")) + " " + esc(String(a.endsAt).slice(0, 16)) : "") + "</div>";
+          if (a.message) { ch += '<div class="msg">' + esc(a.message) + "</div>"; }
+          if (a.url && /^https?:/.test(a.url)) {
+            ch += '<a href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(tr("civSource")) + "</a>";
+          }
+          ch += "</div>";
+        }
+        $("civ-list").innerHTML = ch;
+      }
+      $("civ-status").textContent = (d.status.civ && d.status.civ.at) ?
+        (tr("checked") + new Date(d.status.civ.at).toLocaleTimeString()) : "";
+      $("api-help").textContent = lang === "pt"
+        ? "Estado publico (sem chaves):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRotas:\n  GET  /api/state     estado completo (painel)\n  GET  /api/last      vista publica\n  POST /api/geocode   procura um local {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  esvazia o registo\n\nNota: o Vetro recusa pedidos com Origin de outro site; use um script na TV ou localhost."
+        : "Public state (no keys):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRoutes:\n  GET  /api/state     full state (panel only)\n  GET  /api/last      public read-only view\n  POST /api/geocode   search a place {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  empties the log\n\nNote: Vetro refuses requests with an Origin from another site; use a script on the TV or localhost.";
+      paintPreview();
+      updateSaveState();
+    });
+  }
+
+  // ---- language --------------------------------------------------------------------------------------------------------------
+  function setLang(l) {
+    lang = l; document.documentElement.lang = l; applyText();
+    updateSaveState();
+    if (!dirty) { fill(); }
+    api("config", { lang: l }).catch(function () {});
+  }
+  $("l-en").addEventListener("click", function () { setLang("en"); });
+  $("l-pt").addEventListener("click", function () { setLang("pt"); });
+
+  // Any edit marks the form dirty so the 20 s refresh does not overwrite it.
+  document.body.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") && t.id !== "club-search") {
+      dirty = true; updateSaveState();
+      if (t.id && t.id.indexOf("v") < 0 && $(t.id + "v")) {
+        $(t.id + "v").textContent = t.value === "0" ? tr("ncDefault") : t.value;
+      }
+    }
+  }, true);
+  document.body.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT")) { dirty = true; updateSaveState(); }
+    if (t && (t.id === "m-civ" || t.id === "civ-enabled")) {
+      $("m-civ").checked = t.checked; $("civ-enabled").checked = t.checked;
+      applyTabVisibility();
+    } else if (t && /^m-(weather|news)$/.test(t.id)) {
+      applyTabVisibility();
+    }
+    if (t && t.getAttribute("data-feed")) {
+      var id = t.getAttribute("data-feed"), i = feeds.indexOf(id);
+      if (t.checked && i < 0) { feeds.push(id); }
+      if (!t.checked && i >= 0) { feeds.splice(i, 1); }
+      
+      save().catch(function (err) { say(tr("err") + err.message, "err"); });
+    }
+  }, true);
+
+  // ---- two weather place slots ----------------------------------------------------------------------------------------------
+  function wslotFind(slot, btn) {
+    var input = $("w-search-" + slot);
+    var name = input.value.replace(/^\s+|\s+$/g, "");
+    if (name.length < 2) { wmsg(tr("typePlace"), "err"); return; }
+    act(btn, api("geocode", { name: name }).then(function (d) {
+      geoResults = d.places || [];
+      if (!geoResults.length) {
+        $("w-results-" + slot).innerHTML = "";
+        $("w-results-" + slot).className = "hidden";
+        wmsg(tr("noPlaces"), "err");
+        return;
+      }
+      fillSel($("w-results-" + slot), geoResults.map(function (p, i) { return { id: String(i), name: p.name }; }), "0");
+      $("w-results-" + slot).className = "";
+      wmsg(tr("found") + geoResults.length, "ok");
+    }).catch(function (e) { wmsg(tr("err") + e.message, "err"); }));
+  }
+  function wslotAdd(slot, btn) {
+    var p = geoResults[parseInt($("w-results-" + slot).value, 10)];
+    if (!p) { wmsg(tr("findFirst"), "err"); return; }
+    setSlotPlace(slot, p);
+    act(btn, save(true).then(function () {
+      renderPlaces();
+      wmsg(tr("placeAdded") + ": " + p.name, "ok");
+    }));
+  }
+  document.body.addEventListener("click", function (e) {
+    var t = e.target, slot;
+    while (t && t !== document.body && !(t.getAttribute && t.getAttribute("data-act"))) { t = t.parentNode; }
+    if (!t || t === document.body || !t.getAttribute) { return; }
+    var a = t.getAttribute("data-act");
+    if (a === "wslot-find") { wslotFind(parseInt(t.getAttribute("data-slot"), 10), t); }
+    else if (a === "wslot-add") { wslotAdd(parseInt(t.getAttribute("data-slot"), 10), t); }
+    else if (a === "wslot-clear") {
+      slot = parseInt(t.getAttribute("data-slot"), 10);
+      if (!weatherPlaces[slot]) { return; }
+      weatherPlaces.splice(slot, 1);
+      save(true).then(function () { renderPlaces(); wmsg(tr("placeRemoved"), "ok"); }, function (er) { wmsg(tr("err") + er.message, "err"); });
+    }
+  });
+  document.body.addEventListener("change", function (e) {
+    var t = e.target, m, slot, field, p;
+    if (t && t.id && (m = /^wp-(place|when)-(\d)$/.exec(t.id))) {
+      slot = parseInt(m[2], 10); field = m[1];
+      if (field === "place") {
+        if (!t.value) { weatherPlaces.splice(slot, 1); }
+        else { p = placeObject(t.value); if (p) { setSlotPlace(slot, p); } }
+      } else if (slot < weatherPlaces.length) {
+        weatherPlaces[slot][field] = t.value;
+      }
+    }
+  }, true);
+  document.body.addEventListener("keydown", function (e) {
+    var t = e.target, m;
+    if (t && t.id && (m = /^w-search-(\d)$/.exec(t.id)) && (e.key === "Enter" || e.keyCode === 13)) {
+      e.preventDefault();
+      wslotFind(parseInt(m[1], 10), document.querySelector('[data-act="wslot-find"][data-slot="' + m[1] + '"]'));
+    }
+  });
+
+  var setTimer = null;
+  $("tab-setup").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
+  $("tab-civ").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
+  $("tab-weather").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
+  (function () { var ib = document.querySelectorAll("[data-tt]"), q; for (q = 0; q < ib.length; q++) { ib[q].setAttribute("title", tr(ib[q].getAttribute("data-tt"))); ib[q].setAttribute("aria-label", tr(ib[q].getAttribute("data-tt"))); } }());
+
+  $("news-set-open").addEventListener("click", function () { $("news-pop").hidden = false; $("news-pop-close").focus(); });
+  function closeNewsPop() { $("news-pop").hidden = true; $("news-set-open").focus(); }
+  $("news-pop-close").addEventListener("click", closeNewsPop);
+  $("news-pop").addEventListener("click", function (e) { if (e.target === this) { closeNewsPop(); } });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("news-pop").hidden) { closeNewsPop(); } });
+  (function () { var P = [["weather"], ["civ"]], q; function wire(p) { var pop = $(p + "-pop"), op = $(p + "-set-open"), cl = $(p + "-pop-close"), t = null; function close() { pop.hidden = true; op.focus(); } op.addEventListener("click", function () { pop.hidden = false; cl.focus(); }); cl.addEventListener("click", close); pop.addEventListener("click", function (e) { if (e.target === pop) { close(); } }); document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !pop.hidden) { close(); } }); pop.addEventListener("change", function () { clearTimeout(t); t = setTimeout(function () { save().then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); }); } for (q = 0; q < P.length; q++) { wire(P[q][0]); } }());
+
+  var newsTimer = null;
+  function newsAuto() { clearTimeout(newsTimer); newsTimer = setTimeout(function () { save().then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); }
+  $("tab-news").addEventListener("change", newsAuto);
+  $("news-pop").addEventListener("change", newsAuto);
+
+  // One click runs every module's test in order; the Shard spaces banners 1 s apart.
+  [["sq", "square"], ["h", "horizontal"], ["v", "vertical"]].forEach(function (p) {
+    $("w-test-" + p[0]).addEventListener("click", function () {
+      act(this, save(true).then(function () { return api("test", { kind: "weather", layout: p[1] }); }).then(function () { say(tr("sent"), "ok"); }));
+    });
+  });
+
+  document.body.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== document.body && !(t.className && String(t.className).indexOf("cardtest") >= 0)) { t = t.parentNode; }
+    if (!t || t === document.body || t.disabled) { return; }
+    t.disabled = true; t.style.opacity = ".5";
+    test(t.getAttribute("data-tk")).then(function () { t.className += " done"; }, function (er) { say(tr("err") + er.message, "err"); })
+      .then(function () { t.disabled = false; t.style.opacity = ""; });
+  });
+
+  sectionIcons();
+  markGroups();
+  applyText();
+  updateSaveState();
+  state().catch(function (e) {
+    linkOK = false; linkFailed = true; updateHeader(); say(tr("err") + e.message, "err");
+  });
+  setInterval(function () {
+    state().catch(function () { linkOK = false; linkFailed = true; updateHeader(); });
+  }, 20000);
+})();
+</script>
+</body>
+</html>

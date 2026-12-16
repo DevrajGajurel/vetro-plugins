@@ -133,7 +133,18 @@ module.exports = function (ctx) {
         st.pages += page && page.count > 0 ? page.count : 1;
         lastPageUnix = page && page.unix > 0 ? page.unix : Math.floor(Date.now() / 1000);
         st.lastPage = new Date(lastPageUnix * 1000).toISOString().slice(11, 19);
+        saveConfig({ lastPage: { unix: lastPageUnix, key: pageKey() } });
     }
+    // The last page is also kept in config.json, with the script version and the address the app was pointed at. Without it, every
+    // restart of Vetro (an update, a crash) forgot it, and the next press of the YouTube tile closed and started again the patched
+    // YouTube the user was watching (Q80A, 2026-12-13). It counts again after a restart only when the script and the address are
+    // the same: a new script or another address still gets a fresh start, as before.
+    function pageKey() { return scriptLib.VERSION + '|' + proxyHost() + ':' + proxy.port(); }
+    function rememberedPage() {
+        var p = ctx.config.get().lastPage;
+        return p && typeof p === 'object' && typeof p.unix === 'number' && p.unix > 0 && p.key === pageKey() ? Math.floor(p.unix) : 0;
+    }
+    function forgetPage() { lastPageUnix = 0; saveConfig({ lastPage: null }); }
     // The .NET engine was tested on 127.0.0.2 only: on a TV that needs the network address (see address.js) it is not offered.
     var dotnet = MODE === 'loopback' ? dotnetLib.create({ port: DOTNET_PORT, exec: exec, log: log, onPage: onPage }) : {
         port: DOTNET_PORT,
@@ -321,7 +332,7 @@ module.exports = function (ctx) {
         exec(setup.checkScript(), 10000).then(function (r) {
             var out = String((r && r.stdout) || '');
             if (!/^relaunch$/m.test(out)) {
-                if (/^bg$/m.test(out)) watcher.pending();
+                if (/^(bg|unknown)$/m.test(out)) watcher.pending();
                 if (out !== lastOut) log('watch: ' + (out.trim() || 'YouTube not running'));
                 lastOut = out;
                 return null;
@@ -385,6 +396,8 @@ module.exports = function (ctx) {
         // A first run does nothing until the page asks.
         start: function () {
             alive = true;
+            lastPageUnix = rememberedPage();
+            if (lastPageUnix) { st.lastPage = new Date(lastPageUnix * 1000).toISOString().slice(11, 19); log('last page remembered (' + st.lastPage + ')'); }
             restoreTries = 0;
             bootTries = 0;
             if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
@@ -453,7 +466,7 @@ module.exports = function (ctx) {
                 return true;
             }
             if (sub === 'close') {
-                lastPageUnix = 0;
+                forgetPage();
                 ctx.execute(setup.closeScript(), 15000).then(function () { json(res, 200, { ok: true }); }, function (e) { json(res, 200, { ok: false, error: e.message }); });
                 return true;
             }
@@ -470,7 +483,7 @@ module.exports = function (ctx) {
             }
             if (sub === 'cleanup') {
                 // The row first, in line with every other change to it: it points at files that are about to go.
-                lastPageUnix = 0;
+                forgetPage();
                 tileOn = false; saveConfig({ tile: false });
                 serial(function () {
                     return tile.restore(exec).then(function (state) {

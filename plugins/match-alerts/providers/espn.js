@@ -4,12 +4,11 @@
 // getJson/clean/addLog/fmtKick and owns the local HTTP client and the notify path.
 module.exports = function (env) {
     var getJson = env.getJson, clean = env.clean, addLog = env.addLog;
-    var fmtKick = env.fmtKick, OTHER = env.OTHER;
+    var fmtKick = env.fmtKick;
     var compCache = {};            // "soccer/por.1" -> { at, nextAt, events }
     var sumCache = {};             // event id -> { at, events } (summary: scorer, cards, subs)
     var sumPending = {}, sumWait = {}; // one in-flight summary per match, shared by all my clubs in it
     var dayCache = {};             // "soccer/<comp>|YYYYMMDD" -> { at, events }, shared by every club
-    var seasonCache = {};          // "racing/f1|2026" -> { at, nextAt, events } for the season picker
     var nextHint = {};             // watch key -> { date: YYYYMMDD } of the last found fixture
 
     function espnSide(c) {
@@ -56,7 +55,8 @@ module.exports = function (env) {
             minute: (d.clock && d.clock.displayValue) || '',
             player: player,
             detail: String(q.displayName || q.fullName || q.shortName || ''),
-            text: String(d.text || typ)
+            text: String(d.text || typ),
+            at: String(d.wallclock || '')          // when it happened (summary key events only)
         };
     }
     function espnEvents(items) {
@@ -78,28 +78,8 @@ module.exports = function (env) {
             home: home, away: away, events: espnEvents(comp.details || [])
         };
     }
-    // Racing has no home/away: competitors are drivers with an `order` (the position). Only the
-    // leader and the runner-up are kept, which is all a banner needs.
-    function espnRaceNorm(e) {
-        var comp = (e.competitions && e.competitions[0]) || {}, cs = comp.competitors || [], i, list = [];
-        for (i = 0; i < cs.length; i++) {
-            var t = cs[i].athlete || cs[i].team || {};
-            var name = String(t.displayName || t.fullName || t.name || '');
-            if (name) { list.push({ order: parseInt(cs[i].order, 10) || 99, id: String(t.id || ''), name: name }); }
-        }
-        if (!list.length) { return null; }
-        list.sort(function (a, b) { return a.order - b.order; });
-        var st = (e.status && e.status.type) || {};
-        return {
-            id: 'espn-' + e.id, state: st.state || '', desc: String(e.name || st.description || ''),
-            clock: '', date: e.date, race: true,
-            home: { id: list[0].id, name: list[0].name, short: list[0].name, score: 0 },
-            away: { id: list[1] ? list[1].id : '', name: list[1] ? list[1].name : '', short: list[1] ? list[1].name : '', score: 0 },
-            events: []
-        };
-    }
     function espnTeams(sport, league, cb) {
-        var p = sport === 'soccer' ? 'soccer/' + league : ((OTHER[sport] || OTHER.basketball).espn);
+        var p = 'soccer/' + league;
         getJson('site.api.espn.com', '/apis/site/v2/sports/' + p + '/teams', {}, function (err, d) {
             if (err) { return cb(err); }
             var list = [];
@@ -134,50 +114,8 @@ module.exports = function (env) {
             cb(null, evs);
         });
     }
-    // The plain scoreboard only carries the current race. ESPN accepts one ?dates=YYYY per request
-    // and answers with every event of that season, which is what the F1 picker needs.
-    function seasonRaces(sportPath, cb) {
-        var year = String(new Date().getFullYear()), key = sportPath + '|' + year, hit = seasonCache[key];
-        if (hit && Date.now() < hit.nextAt) { return cb(null, hit.events); }
-        getJson('site.api.espn.com', '/apis/site/v2/sports/' + sportPath + '/scoreboard?dates=' + year, {}, function (err, data) {
-            if (err) { return cb(err); }
-            var evs = (data && data.events) || [];
-            if (!evs.length) { return cb('empty season'); }
-            seasonCache[key] = { at: Date.now(), events: evs, nextAt: Date.now() + 21600000 }; // 6 h
-            cb(null, evs);
-        });
-    }
-    // Compare a race label with an ESPN event name ignoring common words and punctuation.
-    function raceKey(s) {
-        return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')
-            .replace(/\b(grand|prix|formula|f1|1|race|the|of|20\d\d)\b/g, ' ')
-            .replace(/\s+/g, ' ').trim();
-    }
     function findMatch(evs, sport, teamId, name) {
-        var i, j, m, want, label, ev = null;
-        if (sport === 'f1') {
-            // A race pick carries the ESPN event id in `teamId`; older configs had only a label.
-            // Match the id first, then a distinctive name. Never fall back to evs[0] for an explicit
-            // pick: a stale id/name would silently follow a different Grand Prix and announce its
-            // winner. Only the legacy generic pick (no id, no distinctive name) uses evs[0].
-            if (teamId) {
-                for (i = 0; i < evs.length; i++) {
-                    if (String(evs[i].id) === String(teamId)) { ev = evs[i]; break; }
-                }
-            }
-            want = raceKey(name);
-            if (!ev && want.length >= 3) {
-                for (i = 0; i < evs.length && !ev; i++) {
-                    label = raceKey(evs[i].name || evs[i].shortName || evs[i].shortDisplayName || evs[i].displayName || '');
-                    if (label.length >= 3 && (label === want || label.indexOf(want) > -1 || want.indexOf(label) > -1)) { ev = evs[i]; }
-                }
-            }
-            if (!ev) {
-                if (teamId || want.length >= 3) { return null; }
-                ev = evs[0];
-            }
-            return ev ? { m: espnRaceNorm(ev), raw: ev } : null;
-        }
+        var i, j, m;
         for (i = 0; i < evs.length; i++) {
             var cs = ((evs[i].competitions || [])[0] || {}).competitors || [];
             for (j = 0; j < cs.length; j++) {
@@ -192,7 +130,7 @@ module.exports = function (env) {
     // The summary adds scorer and substitutions. It is kept after the final whistle too: going back
     // to the scoreboard details at "post" made the last goal look new and repeat.
     function withSummary(sportPath, raw, m, cb) {
-        if (m.race || m.state === 'pre' || sportPath.indexOf('soccer') !== 0) { return cb(); }
+        if (m.state === 'pre' || sportPath.indexOf('soccer') !== 0) { return cb(); }
         var id = raw.id, hit = sumCache[id], ttl = m.state === 'post' ? 600000 : 60000;
         if (hit && Date.now() - hit.at < ttl) { m.events = hit.events; return cb(); }
         function finish() { if (sumCache[id]) { m.events = sumCache[id].events; } cb(); }
@@ -291,24 +229,21 @@ module.exports = function (env) {
         nextDay();
     }
     function sportPath(w, comp) {
-        if (w.kind === 'club') { return 'soccer/' + comp; }
-        return (OTHER[w.sport] || OTHER.basketball).espn;
+        return 'soccer/' + comp;
     }
-    // ESPN serves team crests as PNGs. Verify with a HEAD request before using a new sport path:
-    // soccer/nba/nhl/nfl work; mlb/500/<id>.png is 404 for some ids, so it is simply left empty.
+    // ESPN serves club crests as PNGs.
     function logoFor(kind, provider, sport, teamId) {
         if (!teamId || !/^\d{1,8}$/.test(String(teamId))) { return ''; }
         if (kind === 'club') {
             return provider === 'espn' ? 'https://a.espncdn.com/i/teamlogos/soccer/500/' + teamId + '.png' : '';
         }
-        var map = { basketball: 'nba', baseball: 'mlb', hockey: 'nhl', nfl: 'nfl' };
-        return map[sport] ? 'https://a.espncdn.com/i/teamlogos/' + map[sport] + '/500/' + teamId + '.png' : '';
+        return '';
     }
 
     return {
         espnSide: espnSide, espnEvent: espnEvent, espnEvents: espnEvents,
-        espnNorm: espnNorm, espnRaceNorm: espnRaceNorm, espnTeams: espnTeams,
-        compEvents: compEvents, seasonRaces: seasonRaces, findMatch: findMatch, withSummary: withSummary,
+        espnNorm: espnNorm, espnTeams: espnTeams,
+        compEvents: compEvents, findMatch: findMatch, withSummary: withSummary,
         ymd: ymd, dayEvents: dayEvents, scanNext: scanNext,
         sportPath: sportPath, logoFor: logoFor,
         cache: function (path) { return compCache[path]; },

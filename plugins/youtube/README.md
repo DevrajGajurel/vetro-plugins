@@ -131,6 +131,10 @@ until Samsung brings it back. While **Samsung's YouTube button opens this** is o
 started without its proxy flags and, if so, closes it and starts it again through the proxy (at most 3 times in 2 minutes).
 At boot it also retries the first jobs every 3 seconds until Vetro's root agent has connected. Nothing is installed.
 
+It never relaunches YouTube over live TV or another app. The root check asks which app is on screen (`buxton2ctl`, then
+`vconftool`; if `vconftool` prints an error instead of an app, as on some Tizen 8 sets, `aul_test getallappstatus`). When none
+of them can tell, the check answers `unknown`, nothing is relaunched and it asks again a minute later.
+
 The watch costs almost no root commands while nothing happens:
 
 - Every 3 seconds it lists the TV's processes from inside Vetro, without root. A new process it can read is looked at directly:
@@ -169,10 +173,14 @@ takes it out again. The rules:
 - Every root command is passed via `base64 -d | sh`; `launch` and `check` also use `base64`, `grep`, `awk`, `tr`, and `stat` to inspect `/proc/<pid>/cmdline` tokens and process start times on Tizen 6 and 9, and `usleep` (200 ms poll) while waiting for an existing YouTube instance to exit.
 - Open: `openssl` (make or renew the authority and the youtube.com certificate), `cp -R` of the YouTube app's content folder
   (about 3 MB), `app_launcher -t` (and `-k` if it does not exit) and `app_launcher -s` for `com.samsung.tv.cobalt-yt`.
+- During a forced restart, if a YouTube process is still waiting in state `D` in `/proc/<pid>/stat`,
+  `app_launcher -r` checks whether Samsung still considers the app running. Only the exact reply “result: not running”
+  (exit code 0 or 1: Tizen 6.0 answers it with 1) skips the wait for that process. Other active processes still count.
 - Close: `app_launcher -t com.samsung.tv.cobalt-yt`.
 - The Home tile switch: `sqlite3` on that database (read the one row, compare-and-swap update), then `chown` of the database back to its owner.
 - Remove certificate and files: puts the row back, closes YouTube and runs `rm -rf <DIR>`.
-- With **Samsung's YouTube button opens this** on, also without a button: the watch's `pgrep` and `vconftool` check (see *After a boot*) and,
+- With **Samsung's YouTube button opens this** on, also without a button: the watch's check (see *After a boot*: `pgrep`,
+  `buxton2ctl get`, `vconftool get` and `aul_test getallappstatus`, all read-only) and,
   once a minute, a read of the row.
 - Only with the **.NET** engine: `mkdir`, `cp`, `sha256sum`, `chown`, `chmod`, `mv` and `base64 -d` to put `VetroYouTubeProxy.dll` and its
   runtimeconfig in `<DIR>/proxy`; `systemctl is-active` / `reset-failed` and `systemd-run --unit=vetro-youtube-proxy --collect -p User=owner

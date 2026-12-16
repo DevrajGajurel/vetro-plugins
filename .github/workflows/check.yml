@@ -142,9 +142,23 @@ jobs:
       # SDK 8.0.100: compare the rebuilt DLL with the one in audio-helper.json, the bundle and the README.
       # No TV access or signing secret is available to this job.
       - run: node scripts/build-lumen-helper.cjs --check
+  ir-helper:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with: {dotnet-version: 8.0.100}
+      # SDK 8.0.100: rebuild irtool, check its platform guard, compare the rebuilt, embedded, bundled and pinned SHA-256.
+      # No TV access or signing secret is available to this job.
+      - run: node scripts/build-ir-helper.cjs --check
   check:
     if: always()
-    needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper]
+    needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper, ir-helper]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -157,8 +171,10 @@ jobs:
           ANYNET_HELPER: ${{ needs.anynet-helper.result }}
           YOUTUBE_PROXY_HELPER: ${{ needs.youtube-proxy-helper.result }}
           LUMEN_HELPER: ${{ needs.lumen-helper.result }}
+          IR_HELPER: ${{ needs.ir-helper.result }}
         run: >-
           test "$VALIDATION" = success && test "$RUNTIME" = success && test "$HELPERS" = success &&
           test "$GUIDE_HELPER" = success && test "$KEYBOARD_HELPER" = success &&
           test "$WLED_HELPER" = success && test "$ANYNET_HELPER" = success &&
-          test "$YOUTUBE_PROXY_HELPER" = success && test "$LUMEN_HELPER" = success
+          test "$YOUTUBE_PROXY_HELPER" = success && test "$LUMEN_HELPER" = success &&
+          test "$IR_HELPER" = success

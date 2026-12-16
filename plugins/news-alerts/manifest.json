@@ -1,0 +1,12 @@
+{
+  "id": "news-alerts",
+  "apiVersion": 1,
+  "name": "News",
+  "version": "1.0.0",
+  "description": "News, weather and civil-protection (IPMA/ANEPC/Fogos.pt) alerts as banners and scenes on Samsung TVs via the Notification Center.",
+  "author": "mclaudiopt",
+  "permissions": [],
+  "main": "index.js",
+  "ui": { "label": "News" },
+  "controlCenter": { "label": "News" }
+}
