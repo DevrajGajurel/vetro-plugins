@@ -56,5 +56,6 @@ exit 3. The debug lines go to stderr only when `UEP_LOADER_DEBUG=1`.
 On a TV that refuses `/dev/shm/nordtv.d/nordtv`, this is the path the Shard selects after the
 direct `version` probe returns 126. It was first verified on a Q60B (Tizen 6.5) with a split
 WireGuard profile; the firmware families in vetro-plugins#49 and #70 (QN85F, QN85D, S90H,
-S99H) have not been tested with it yet. The S99H report in #70 was made against catalog VPN
-1.1.1, which predates this fallback and still executes `nordtv` directly.
+S99H) have not been tested with it yet; treat them as unsupported until a report confirms it
+there. Catalog VPN releases through 1.1.1 execute `nordtv` directly and do not run on that
+firmware; the S99H report in #70 was made against 1.1.1 and predates this fallback.

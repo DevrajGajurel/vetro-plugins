@@ -262,9 +262,16 @@ Only on one TV: Samsung QE43Q60BAUXXN (Q60B, 2022, firmware T-NKLBDEUC-1720.7), 
 Vetro 0.5.0 for the earlier runs and Vetro 0.7.4 for the loader runs, the Shard installed from a file. **Other models
 and Tizen versions are untested.**
 
-**Earlier 1.1.2 did not run** on the QN85F, QN85D (Tizen 8) and S90H (Tizen 10) reported above: their firmware
-refuses unsigned programs. 1.1.3 tries the in-memory loader there, but **those models have not been tested with it
-yet**; the loader was verified on the Q60B (below).
+**Firmware that refuses unsigned programs is not supported by catalog releases through 1.1.1.** `nordtv` does not
+run there: the reports are the **QN85F (2025)** in [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
+[vetro#364](https://github.com/andrearicci93/vetro/issues/364), a **QN85D on Tizen 8** and a Tizen 9 report from
+@BennoGAP ([comment](https://github.com/andrearicci93/vetro-plugins/issues/49#issuecomment-7272069017)) in the same
+issue, and the S90H / S99H on Tizen 10 in [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) and
+[#70](https://github.com/andrearicci93/vetro-plugins/issues/70). Their firmware logs that the file is not signed and
+refuses direct execution with *Operation not permitted*. **1.1.2 adds no workaround**: it reports that refusal
+instead of failing silently. **1.1.3 tries the in-memory loader there, but none of those models has been tested with
+it yet**; the loader was verified only on the Q60B (below). Until a report confirms it on such firmware, treat those
+models as unsupported with 1.1.3 as well.
 
 **NordVPN**, on that TV:
 
