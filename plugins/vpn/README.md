@@ -21,9 +21,11 @@ install; the VPN program stays.
 > has no unsigned file to execute. The loader is installed automatically and only runs the program whose SHA-256 the
 > Shard pins. It was verified on the Q60B (Tizen 6.5) with a split profile; the firmware in the reports — a QN85F
 > (2025) in [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
-> [vetro#364](https://github.com/andrearicci93/vetro/issues/364), a QN85D on Tizen 8 in the same issue, and an S90H
-> on Tizen 10 in [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) — has **not been tested with the
-> loader**. If both paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a
+> [vetro#364](https://github.com/andrearicci93/vetro/issues/364), a QN85D on Tizen 8 in the same issue, an S90H
+> on Tizen 10 in [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1), and an S99H on Tizen 10 in
+> [#70](https://github.com/andrearicci93/vetro-plugins/issues/70) — has **not been tested with the
+> loader**. Report #70 was made with catalog VPN 1.1.1, which predates the loader fallback and still runs `nordtv`
+> directly. If both paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a
 > kernel patch or a general UEP disable.
 
 ## What changed in 1.1.3
@@ -37,8 +39,9 @@ install; the VPN program stays.
   cleans up on failure. Before the first install it reports **preparing**, not refused.
 - **Tested only on my Q60B (Tizen 6.5)**, with a split WireGuard profile and with a `noexec` tmpfs over
   `/dev/shm/nordtv.d` to force the 126 path; the loader installed from the bundle and was selected automatically.
-  **It has not been tested on a QN85F, QN85D (Tizen 8) or S90H (Tizen 10).** Those are exactly the reports that
-  motivated the fallback; if the loader is refused there too, the tab says so and the Shard stops.
+  **It has not been tested on a QN85F, QN85D (Tizen 8), S90H or S99H (Tizen 10).** Those are exactly the reports
+  that motivated the fallback; if the loader is refused there too, the tab says so and the Shard stops. The S99H
+  report in #70 is against the published 1.1.1 bundle, so it does not tell us whether this fallback works there.
 
 ## Full tunnel or split
 
