@@ -9,17 +9,18 @@
 //    start, from the page, and again every 2 minutes while it has not succeeded (an update waiting for the Wi-Fi),
 //    never on every call, so a slow download cannot hold Vetro's command queue.
 //  - Before each command it is copied to /dev/shm/nordtv.d, a root-only folder in memory where older TVs let it run
-//    (also after every boot); the binary keeps its lock and pid files there too. If executing that copy is refused
-//    with exit 126, the Shard installs the small in-memory loader (loader-data.js, source in helpers/uep-loader) and
-//    runs the same pinned program through the signed /usr/bin/dotnet: the loader maps anonymous executable memory,
-//    so UEP has no unsigned file to execute.
+//    (also after every boot); the binary keeps its lock and pid files there too. If executing that copy does not
+//    print the pinned version, the Shard installs the small in-memory loader (loader-data.js, source in
+//    helpers/uep-loader) and runs the same pinned program through the signed /usr/bin/dotnet: the loader maps
+//    anonymous executable memory, so UEP has no unsigned file to execute. The exit status alone is not enough:
+//    some Tizen shells return 0 even when UEP refuses the exec with "Operation not permitted".
 // State lives in the binary's own files (/opt/nordtv/config, token, log); the same commands work from a shell.
 // The token and the profiles' .conf text never go on a command line, where every process on the TV could read them
 // in /proc (the root agent runs each command as `sh -c TEXT`): they are written to a file of their own in this
 // Shard's folder (handoff), which the command reads and deletes. They are never read back: the binary's state lists
 // a profile's endpoint, address, AllowedIPs and DNS, never its keys. Plain ES5: older TVs run Node 4.4.
 var fs = require('fs'), path = require('path'), crypto = require('crypto');
-var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6', elfSha256: 'd76b31d08b6cc4796f7fb94d462aef374708b6318c91d6b5f9ad717a5bd167f9' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI; elfSha256 is the program inside it
+var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6', elfSha256: 'd76b31d08b6cc4796f7fb94d462aef374708b6318c91d6b5f9ad717a5bd167f9', version: '1.1.3' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI; elfSha256 is the program inside it
 var LOADER = require('./loader-data.js');   // the in-memory fallback for firmware that refuses unsigned programs
 var DIR = '/opt/nordtv', RUNDIR = '/dev/shm/nordtv.d', RUN = RUNDIR + '/nordtv';
 var DOTNET = '/usr/bin/dotnet', LOADER_DIR = DIR + '/uep-loader', LOADER_DLL = LOADER_DIR + '/uep-loader.dll', LOADER_CFG = LOADER_DIR + '/uep-loader.runtimeconfig.json', LOADER_MARK = RUNDIR + '/loader';
@@ -32,25 +33,30 @@ var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, AGENT_TICK_MS = 1
 // the same time never sees it non-executable. The running copy goes to RUNDIR: /dev/shm is writable by everyone,
 // so RUNDIR is used only as a real folder owned by root (anything else there is removed first), and the copy is
 // made inside it.
-// Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro#364, piecifra/nordtv#1) runs only programs
-// Samsung signed: every exec of nordtv fails with "Operation not permitted" (exit 126) and the kernel logs "is not signed".
-// A fresh copy is run once (`nordtv version`) before anything else. If that is refused, the Shard falls back to the
-// loader installed from loader-data.js: the signed /usr/bin/dotnet reads nordtv as data, maps anonymous executable
-// memory and jumps to it, so there is no unsigned file for UEP to check. The first success leaves LOADER_MARK; every
-// command then goes through the loader. If both fail, REFUSED_FILE stops the retry loop and the tab explains it.
+// Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro#70, vetro#364, piecifra/nordtv#1) runs only
+// programs Samsung signed: every exec of nordtv fails with "Operation not permitted" and the kernel logs "is not signed".
+// A fresh copy is run once (`nordtv version`) before anything else. That probe requires the pinned version on stdout;
+// its exit status is not reliable, because some Tizen shells return 0 for the refused exec (#49, #70). If the direct
+// probe fails, the Shard falls back to the loader installed from loader-data.js: the signed /usr/bin/dotnet reads
+// nordtv as data, maps anonymous executable memory and jumps to it, so there is no unsigned file for UEP to check.
+// The first verified version leaves LOADER_MARK; every command then goes through the loader. The loader's own probe
+// must also exit 0 and print the pinned version. If both fail, REFUSED_FILE stops the retry loop and the tab explains it.
 // RUNDIR is in memory, so a restart starts over.
 var REFUSED_FILE = RUNDIR + '/refused';
 var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
     '  rm -f ' + LOADER_MARK + '\n' +
-    '  ' + RUN + ' version >/dev/null 2>&1; rc=$?\n' +
-    '  if [ $rc = 126 ]; then\n' +
+    '  out=$(' + RUN + ' version 2>/dev/null); rc=$?\n' +
+    '  if [ $rc = 0 ] && [ "$out" = ' + BINARY.version + ' ]; then\n' +
+    '    rm -f ' + REFUSED_FILE + '\n' +
+    '  else\n' +
     '    if [ ! -s ' + LOADER_DLL + ' ] || [ ! -s ' + LOADER_CFG + ' ]; then echo __PREPARING__; exit 0; fi\n' +
-    '    if ' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv version >/dev/null 2>&1; then\n' +
+    '    out=$(' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv version 2>/dev/null); rc=$?\n' +
+    '    if [ $rc = 0 ] && [ "$out" = ' + BINARY.version + ' ]; then\n' +
     '      : > ' + LOADER_MARK + '; rm -f ' + REFUSED_FILE + '\n' +
     '    else\n' +
     '      : > ' + REFUSED_FILE + '; echo __REFUSED__; exit 0\n' +
     '    fi\n' +
-    '  else\n    rm -f ' + REFUSED_FILE + '\n  fi\n' +
+    '  fi\n' +
     'fi\n';
 var REFUSED = 'This TV refused to run the VPN program, directly and from memory: its firmware runs only programs ' +
     'signed by Samsung, as some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';

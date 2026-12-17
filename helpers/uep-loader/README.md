@@ -53,9 +53,14 @@ UEP_LOADER_DEBUG=1 /usr/bin/dotnet /opt/nordtv/uep-loader/uep-loader.dll \
 `version` and `state` do not change the tunnel. A wrong hash must print `sha256 mismatch` and
 exit 3. The debug lines go to stderr only when `UEP_LOADER_DEBUG=1`.
 
-On a TV that refuses `/dev/shm/nordtv.d/nordtv`, this is the path the Shard selects after the
-direct `version` probe returns 126. It was first verified on a Q60B (Tizen 6.5) with a split
-WireGuard profile; the firmware families in vetro-plugins#49 and #70 (QN85F, QN85D, S90H,
-S99H) have not been tested with it yet; treat them as unsupported until a report confirms it
-there. Catalog VPN releases through 1.1.1 execute `nordtv` directly and do not run on that
-firmware; the S99H report in #70 was made against 1.1.1 and predates this fallback.
+On a TV that refuses `/dev/shm/nordtv.d/nordtv`, the Shard selects this path when the direct
+`nordtv version` probe does not exit 0 and print the pinned version (`1.1.3`). Check the
+version, not only the exit status: on Tizen 9 and Tizen 10 TVs the refused direct exec still
+returned 0 in the shell (vetro-plugins#49, #70). The loader's own `version` probe must also
+print `1.1.3` and exit 0 before its marker is written.
+
+The loader was first verified end to end on a Q60B (Tizen 6.5) with a split WireGuard profile.
+Reporters also ran its `version` command successfully on a Tizen 9 TV (#49) and an S99H on
+Tizen 10 (#70), both firmware that refuses unsigned executables. Automatic selection on those
+TVs and the QN85F, QN85D (Tizen 8) and S90H are not yet confirmed. Catalog VPN releases through
+1.1.1 execute `nordtv` directly and do not run on that firmware.

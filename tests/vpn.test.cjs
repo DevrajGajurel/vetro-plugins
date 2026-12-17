@@ -122,9 +122,11 @@ test('secrets go through a handoff file, never through the command', async () =>
     await assert.rejects(new vpn.Vpn(a.execute).setToken(TOKEN), /No folder/);
 });
 
-// 1.1.2/1.1.3: some firmware refuses unsigned programs (vetro-plugins#49, vetro#364, piecifra/nordtv#1). The probe
-// runs a fresh copy once; exit 126 without an installed loader says preparing, with a failing loader says refused.
-test('probe: exit 126 without the loader says preparing; a program that runs clears the markers', () => {
+// 1.1.2/1.1.3: some firmware refuses unsigned programs (vetro-plugins#49, vetro#70, vetro#364, piecifra/nordtv#1).
+// The probe runs a fresh copy once and requires the pinned version on stdout. A refused exec without an installed
+// loader says preparing; with a failing loader says refused. The exit status alone is not enough: on the TVs in #49
+// and #70 the shell returned 0 for the refused exec.
+test('probe: a refused direct exec without the loader says preparing; a program that prints its version clears the markers', () => {
     const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-probe-'));
     const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir);
@@ -165,14 +167,14 @@ test('a refused program: shown in the state, no start, no automatic start, no se
     assert.ok(!a.seen.some(s => / start\b| set /.test(s)));
 });
 
-test('probe: a direct 126 falls back to the loader and leaves the loader marker', () => {
+test('probe: a direct 126 falls back to the loader that prints the pinned version and leaves the loader marker', () => {
     const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-loader-probe-'));
     const bin = path.join(dir, 'nordtv'), loader = path.join(dir, 'uep-loader.dll'), cfg = path.join(dir, 'uep-loader.runtimeconfig.json'), dotnet = path.join(dir, 'dotnet');
     fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o700 });
     fs.writeFileSync(loader, 'x', { mode: 0o600 });
     fs.writeFileSync(cfg, 'x', { mode: 0o600 });
-    fs.writeFileSync(dotnet, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    fs.writeFileSync(dotnet, '#!/bin/sh\necho 1.1.3\n', { mode: 0o700 });
     const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir)
         .split('/opt/nordtv/uep-loader/uep-loader.dll').join(loader)
         .split('/opt/nordtv/uep-loader/uep-loader.runtimeconfig.json').join(cfg)
@@ -182,6 +184,48 @@ test('probe: a direct 126 falls back to the loader and leaves the loader marker'
     assert.equal(out.trim(), '__AFTER__');
     assert.ok(fs.existsSync(path.join(dir, 'loader')));
     assert.ok(!fs.existsSync(path.join(dir, 'refused')));
+    fs.rmSync(dir, { recursive: true });
+});
+
+// Regression from #49 (Tizen 9) and #70 (S99H, Tizen 10): the shell gave exit status 0 with no stdout when UEP
+// refused the direct exec. Requiring the pinned version, not only a zero status, selects the loader there.
+test('probe: exit 0 with no version from the direct exec still falls back to the loader', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-loader-zero-status-'));
+    const bin = path.join(dir, 'nordtv'), loader = path.join(dir, 'uep-loader.dll'), cfg = path.join(dir, 'uep-loader.runtimeconfig.json'), dotnet = path.join(dir, 'dotnet');
+    fs.writeFileSync(bin, '#!/bin/sh\nprintf "%s\\n" "bash: line 1: /dev/shm/nordtv.d/nordtv: Operation not permitted" >&2\nexit 0\n', { mode: 0o700 });
+    fs.writeFileSync(loader, 'x', { mode: 0o600 });
+    fs.writeFileSync(cfg, 'x', { mode: 0o600 });
+    fs.writeFileSync(dotnet, '#!/bin/sh\nprintf "1.1.3\\n"\n', { mode: 0o700 });
+    const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir)
+        .split('/opt/nordtv/uep-loader/uep-loader.dll').join(loader)
+        .split('/opt/nordtv/uep-loader/uep-loader.runtimeconfig.json').join(cfg)
+        .split('/usr/bin/dotnet').join(dotnet)
+        .split('/opt/nordtv/nordtv').join(bin);
+    const out = execFileSync('sh', ['-c', 'fresh=1\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
+    assert.equal(out.trim(), '__AFTER__');
+    assert.ok(fs.existsSync(path.join(dir, 'loader')), 'the loader was selected despite the direct status 0');
+    assert.ok(!fs.existsSync(path.join(dir, 'refused')));
+    fs.rmSync(dir, { recursive: true });
+});
+
+test('probe: a loader that exits 0 without printing the pinned version is refused', () => {
+    const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-loader-zero-output-'));
+    const bin = path.join(dir, 'nordtv'), loader = path.join(dir, 'uep-loader.dll'), cfg = path.join(dir, 'uep-loader.runtimeconfig.json'), dotnet = path.join(dir, 'dotnet');
+    fs.writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    fs.writeFileSync(loader, 'x', { mode: 0o600 });
+    fs.writeFileSync(cfg, 'x', { mode: 0o600 });
+    fs.writeFileSync(dotnet, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const probe = vpn.PROBE.split('/dev/shm/nordtv.d').join(dir)
+        .split('/opt/nordtv/uep-loader/uep-loader.dll').join(loader)
+        .split('/opt/nordtv/uep-loader/uep-loader.runtimeconfig.json').join(cfg)
+        .split('/usr/bin/dotnet').join(dotnet)
+        .split('/opt/nordtv/nordtv').join(bin);
+    const out = execFileSync('sh', ['-c', 'fresh=1\n' + probe + 'echo __AFTER__'], { encoding: 'utf8' });
+    assert.equal(out.trim(), '__REFUSED__');
+    assert.ok(!fs.existsSync(path.join(dir, 'loader')));
+    assert.ok(fs.existsSync(path.join(dir, 'refused')));
     fs.rmSync(dir, { recursive: true });
 });
 
