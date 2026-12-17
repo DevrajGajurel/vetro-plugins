@@ -230,3 +230,58 @@ test('a CEC device the TV already names as active: <Request Active Source> goes 
         shard.stop();
     } finally { Object.assign(fs, real); }
 });
+
+test('a CEC device\'s address is learned when the TV names it as the active device for the first time since the last read', () => {
+    const {parseList, learnAddr} = internals;
+    const l = parseList('A\tis 0 "SHIELD"\nV\tdb/hdmicec_service/second_depth_address, value = 49 48 (String)\nC\tmemory/system/source_type, value = 15 (Int32)\n');
+    assert.deepEqual([l.active, l.saved], ['SHIELD', '3.1.3.0']);
+    assert.equal(parseList('V\tError: no such key\n').saved, null);
+    const fresh = () => ({'cec:SHIELD': {name: 'SHIELD', port: 3}, 'cec:PlayStation 5': {name: 'PlayStation 5', port: 3, addr: '3.1.3.0'}});
+    let known = fresh();
+    assert.equal(learnAddr(known, {active: 'PlayStation 5', saved: '3.1.2.0'}, l), true);
+    assert.deepEqual(known, {'cec:SHIELD': {name: 'SHIELD', port: 3, addr: '3.1.3.0'}, 'cec:PlayStation 5': {name: 'PlayStation 5', port: 3}},
+        'learned, and taken from the device that had it by mistake');
+    const no = (prev, now, why) => { known = fresh(); assert.equal(learnAddr(known, prev, now), false, why); assert.equal(known['cec:SHIELD'].addr, undefined); };
+    no(null, l, 'the first read has nothing to compare with');
+    no({active: 'SHIELD', saved: '3.1.2.0'}, l, 'only the address changed: the TV called another device, which may not have answered');
+    known = fresh();
+    assert.equal(learnAddr(known, {active: 'PlayStation 5', saved: '3.1.3.0'}, l), true, 'the TV saved the address when it called the device, a read before it answered');
+    assert.equal(known['cec:SHIELD'].addr, '3.1.3.0');
+    no({active: 'PlayStation 5', saved: '3.1.2.0'}, {active: 'SHIELD', saved: '4.1.0.0'}, 'another HDMI port than the device\'s');
+    no({active: 'PlayStation 5', saved: '3.1.2.0'}, {active: 'SHIELD', saved: '3.0.0.0'}, 'the port itself is no address worth keeping');
+    no({active: 'PlayStation 5', saved: '3.1.2.0'}, {active: 'Other', saved: '3.1.3.0'}, 'a device the Shard does not remember');
+    no({active: 'PlayStation 5', saved: '3.1.2.0'}, {active: null, saved: '3.1.0.0'}, 'nothing is active');
+});
+
+test('a CEC device with a learned address: <Set Stream Path> to it when the TV refuses or sends nothing', async () => {
+    const fs = require('fs');
+    const factory = require(path.join(__dirname, '../plugins/anynet/index.js'));
+    const real = {openSync: fs.openSync, writeSync: fs.writeSync, closeSync: fs.closeSync};
+    let written = [], commands = [], answer = 'i -1\n';
+    fs.openSync = function (file) { return file === '/dev/micom-cec' ? 987654 : real.openSync.apply(fs, arguments); };
+    fs.writeSync = function (fd, data) { if (fd === 987654) { written.push(Array.from(data)); return data.length; } return real.writeSync.apply(fs, arguments); };
+    fs.closeSync = function (fd) { if (fd !== 987654) return real.closeSync.apply(fs, arguments); };
+    try {
+        // the Shield sleeps: the TV does not list it, the Shard remembers it with its address
+        let config = {known: {'cec:SHIELD': {name: 'SHIELD', type: 'PLAYBACK_DEVICE2', port: 3, at: 1, addr: '3.1.3.0'}}};
+        const list = 'A\tis 0 ""\nC\tmemory/system/source_type, value = 15\n';
+        const shard = factory({id: 'anynet', dir: '/nonexistent', config: {get: () => config, set: c => { config = c; }},
+            execute: cmd => {
+                const script = Buffer.from(cmd.split(' ')[1], 'base64').toString();
+                commands.push(script);
+                return Promise.resolve({stdout: /ConnectToDevice/.test(script) ? answer : /input_keyevent/.test(script) ? 'rc=0\n' : list});
+            }});
+        shard.start();
+        let card = await shard.card();
+        assert.deepEqual(card.rows.map(r => [r.label, r.value]), [['SHIELD', 'not seen']]);
+        assert.deepEqual(await shard.cardSelect(card.rows[0].id), {ok: true});
+        assert.deepEqual(written, [[4, 0x0F, 0x86, 0x31, 0x30], [4, 0x0F, 0x86, 0x31, 0x30]], 'refused: <Set Stream Path> to its address, twice');
+        assert.ok(!commands.some(c => /input_keyevent/.test(c)), 'the TV is on HDMI 3 already (fresh read): no key');
+        // the TV says it is the active one already: the same frame instead of <Request Active Source>
+        written = []; answer = 'i 0\n';
+        card = await shard.card();
+        assert.deepEqual(await shard.cardSelect(card.rows[0].id), {ok: true});
+        assert.deepEqual(written, [[4, 0x0F, 0x86, 0x31, 0x30], [4, 0x0F, 0x86, 0x31, 0x30]]);
+        shard.stop();
+    } finally { Object.assign(fs, real); }
+});

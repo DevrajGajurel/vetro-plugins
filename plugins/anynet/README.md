@@ -17,8 +17,8 @@ Vetro dashboard sets the card up and has an **HDMI-CEC log** and a **frame sende
 
 | Row | The row shows | OK |
 | --- | --- | --- |
-| a CEC device from the TV's list (`PlayStation 5`, `SHIELD`) | its HDMI port, or `active` when it is the active source | `ConnectToDevice(name)`: the TV sends `<Set Stream Path>`, the device wakes up and becomes the active source, a CEC-aware switch on the way follows, the TV changes to its input. When the TV answers that the device is the active one already and sends nothing (after a device added by hand, when the switch is on the other input), the Shard sends `<Request Active Source>`: the device says `<Active Source>` again and the switch follows it |
-| a remembered CEC device the TV does not list now (it slept through the TV's start) | `not seen` | the same; when the TV refuses and the fallback is on, the device's HDMI port is selected instead |
+| a CEC device from the TV's list (`PlayStation 5`, `SHIELD`) | its HDMI port, or `active` when it is the active source | `ConnectToDevice(name)`: the TV sends `<Set Stream Path>`, the device wakes up and becomes the active source, a CEC-aware switch on the way follows, the TV changes to its input. When the TV answers that the device is the active one already and sends nothing (after a device added by hand, when the switch is on the other input), the Shard sends `<Set Stream Path>` to the device's address if it has learned it, otherwise `<Request Active Source>`: the device says `<Active Source>` again and the switch follows it |
+| a remembered CEC device the TV does not list now (it slept through the TV's start) | `not seen` | the same; when the TV refuses: `<Set Stream Path>` to the device's address if the Shard has learned it (the device wakes up and a switch on the way follows), otherwise, with the fallback on, the device's HDMI port |
 | an HDMI port with something plugged in and no CEC device | its name, `active` when shown | the port's source key (`XF86DiscretHDMI<n>`), as Vetro does for inputs |
 | a device added by hand (a PC behind a CEC switch), with its physical address | its HDMI port, or `active` after its OK while the TV stays on that port and no other CEC device becomes the active source | the source key of the address's HDMI port (skipped when a read from the last 4 s shows the TV on it already), then 2 s later `<Set Stream Path>` from the TV to the address, sent twice 1.5 s apart, so a switch or soundbar on the way selects that input |
 | `TV` (option) | `active` when the tuner is shown | the TV source key |
@@ -38,6 +38,14 @@ behind it. The switch's numbers are the ones it uses in CEC, which are not alway
 on the same switch shows its own address in the log (`Report Physical Address`), and only the switch's digit differs.
 It works only when the switch follows `<Set Stream Path>`; one that ignores CEC stays where it is, and the row then only
 selects the TV's HDMI port. Without CEC the TV cannot tell when such a device is shown, and it goes on naming the CEC device that was the active source before. So the card marks the device added by hand `active` after its own OK, and takes the mark off that earlier CEC device, while the TV stays on that HDMI port and names no other CEC device. It cannot see the earlier device taking the input back by itself (the TV's answer does not change): the mark then stays until the next OK.
+
+**Addresses of CEC devices.** Samsung's API gives a device's name and HDMI port, not its physical address, and the TV
+keeps its device list in memory only. It does save one address: that of the device behind a soundbar or receiver that
+became the active source last. The Shard reads it with the list, and when the TV names another device as the active one
+than at the read before, it keeps that address with the remembered device (the page shows it under
+**Where**; **Forget** drops it). So a device gets its address the first time it becomes the active source while the Shard
+is on, and from then on the card can reach it when the TV cannot: asleep and missing from the TV's list, or behind a
+switch that is on another input. A device plugged straight into the TV needs none.
 
 **Limit:** the TV does not poll for CEC devices. It adds one when the device announces itself, so a device that slept
 through the TV's start is missing from its list (and from Samsung's own Anynet+ menu) until it speaks.
@@ -76,6 +84,7 @@ through the TV's start is missing from its list (and from Samsung's own Anynet+ 
 | `busctl --timeout=2 call org.tizen.tv.hdmicec /org/tizen/tv/hdmicec org.tizen.tv.HdmiCec GetDeviceCount / GetDeviceName / GetDeviceType / GetDevicePortNum / GetActiveDeviceName / GetDeviceInfoByHdmiPort` | read the TV's CEC device list (the card, the page) |
 | `head -c 262144 /opt/usr/home/owner/apps_rw/com.samsung.tv.csfs/data/.sourceCache` (or `com.samsung.tv.home.media`) | read which HDMI ports have something plugged in, as Vetro does |
 | `vconftool get memory/system/source_type` | which input is shown |
+| `vconftool get db/hdmicec_service/second_depth_address` | the address Samsung's CEC service saved for the device behind a soundbar or receiver that became the active source last (read with the list) |
 | `busctl … ConnectToDevice s <name>` | OK on a CEC row |
 | `/usr/bin/input_keyevent XF86DiscretHDMI<n>` / `XF86DiscretSourceTV` | OK on a port row, the TV row or a device added by hand, and the fallback |
 | `ps -eo args` | whether the log helper already runs |
@@ -113,7 +122,7 @@ runs, read only. No other host.
 ## Data it keeps
 
 In the Shard's folder on the TV: `config.json` (row names, hidden rows, order, options, the sniffer address, and the
-remembered CEC devices: name, type, HDMI port; the devices added by hand: name, physical address), `cec.log` (the log, cut at 2 MB), `cec.keepalive`, and `tool/cecspy.dll`
+remembered CEC devices: name, type, HDMI port and, once learned, physical address; the devices added by hand: name, physical address), `cec.log` (the log, cut at 2 MB), `cec.keepalive`, and `tool/cecspy.dll`
 with its runtime config. Removing the Shard in Vetro deletes them.
 
 ## Tested
@@ -157,10 +166,17 @@ Shield and a PS5 behind an HDMI switch behind a Samsung soundbar on HDMI 3:
   after each step (it answers `<Set Stream Path>` 3.1.0.0 with `<Routing Information>`):
   - PS5 active, OK on the PC: the switch reported 3.1.1.0 and the card ticked the PC and no longer the PS5, which the TV
     still named as the active device (0.8.2 ticked the PS5).
-  - OK on the PS5 after that: `ConnectToDevice` answered `i 0` and the TV sent nothing (0.8.2 left the switch on the PC);
-    the Shard sent `0F:85`, the PS5 said `<Active Source>` 0.2 s later and the switch reported 3.1.2.0. Twice each way.
+  - OK on the PS5 after that, before the Shard had its address: `ConnectToDevice` answered `i 0` and the TV sent nothing
+    (0.8.2 left the switch on the PC); the Shard sent `0F:85`, the PS5 said `<Active Source>` 0.2 s later and the switch reported 3.1.2.0. Twice each way.
   - **Start log** showed no frames of earlier runs; the report of a frame nobody acknowledged (`9A`) read
     "not acknowledged" instead of Raw; a query with a stray `%` answered 200 and left the Shard's error count at 0
     (0.8.2: 500, and three in a row switch a Shard off); a 20 KB body answered 400 (0.8.2: no answer).
+  - Addresses: after OK on the PS5 and on the Shield, the Shard had kept 3.1.2.0 and 3.1.3.0 for them (the TV's saved
+    address read `49 32`, then `49 48`). From the PC back to the PS5 then went by `0F:86:31:20`, and the switch reported
+    3.1.2.0.
+  - A sleeping device: the Shield asleep and gone from the TV's list after the TV's standby (`not seen`), OK on its row:
+    `ConnectToDevice` refused, the Shard sent `0F:86:31:30` twice, the Shield reported its address 1.5 s after the
+    first frame and became the active source, the switch reported 3.1.3.0 and the card ticked the Shield. With 0.8.2
+    that OK only pressed the HDMI 3 key.
   - Not seen on the TV with 0.8.3: a 16-byte received frame (the soundbar sent none during the run); the test uses a
     line captured with 0.8.2, where it showed as Raw.

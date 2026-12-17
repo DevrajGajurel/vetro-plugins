@@ -12,8 +12,8 @@
         "exec"
       ],
       "url": "dist/anynet-0.8.3.vplugin",
-      "sha256": "d4c439623f54c51a3fc2e59e5bf092322d74bee48cfd2d19a97430460ebc690b",
-      "size": 109125,
+      "sha256": "8913bb7140379205f52b76ca0ee3d5073d6734314cbcec050684b77436d63736",
+      "size": 114334,
       "controlCenter": {
         "label": "Inputs"
       }

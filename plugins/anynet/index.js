@@ -26,6 +26,9 @@ var BUSCTL = 'busctl --timeout=2 call org.tizen.tv.hdmicec /org/tizen/tv/hdmicec
 var CACHE = '/opt/usr/home/owner/apps_rw/com.samsung.tv.csfs/data/.sourceCache';
 var CACHE_ALT = '/opt/usr/home/owner/apps_rw/com.samsung.tv.home.media/data/.sourceCache';
 var MICOM_CEC = '/dev/micom-cec';
+// Samsung's CEC service keeps here the physical address (two bytes, in decimal) of the device behind a soundbar or
+// receiver that became the active source last. Its API gives names and ports only, so this is where addresses come from.
+var SAVED_ADDR = 'db/hdmicec_service/second_depth_address';
 var MAX_DEVICES = 10;
 var MAX_KNOWN = 20;          // remembered CEC devices; the one learned or changed longest ago goes first
 var CARD_BUDGET_MS = 2500;   // Vetro gives card() 3 s
@@ -61,6 +64,7 @@ function clock() { var d = new Date(); return pad(d.getHours(), 2) + ':' + pad(d
 //   P <tab> port <tab> GetDeviceInfoByHdmiPort reply                     (HDMI 1-4)
 //   S <tab> base64 of Samsung's source cache
 //   C <tab> current source type
+//   V <tab> the address the TV saved for the device behind a soundbar or receiver it showed last
 function listScript() {
     return [
         'B="' + BUSCTL + '"',
@@ -76,6 +80,7 @@ function listScript() {
         'f=' + shq(CACHE) + '; [ -r "$f" ] || f=' + shq(CACHE_ALT),
         '[ -r "$f" ] && printf "S\\t%s\\n" "$(head -c 262144 "$f" | base64 | tr -d \'\\n\')"',
         'printf "C\\t%s\\n" "$(vconftool get memory/system/source_type 2>/dev/null)"',
+        'printf "V\\t%s\\n" "$(vconftool get ' + SAVED_ADDR + ' 2>/dev/null)"',
         'true'
     ].join('\n');
 }
@@ -96,7 +101,7 @@ function parseSiii(s) {
 }
 
 function parseList(out) {
-    var r = { devices: [], active: null, ports: {}, cache: null, current: null };
+    var r = { devices: [], active: null, ports: {}, cache: null, current: null, saved: null };
     String(out || '').split('\n').forEach(function (line) {
         var f = line.split('\t');
         if (f[0] === 'D' && f.length >= 5) {
@@ -112,6 +117,9 @@ function parseList(out) {
         } else if (f[0] === 'C') {
             var m = /value = (-?\d+)/.exec(f[1] || '');
             r.current = m ? +m[1] : null;
+        } else if (f[0] === 'V') {
+            var v = /value = (\d{1,3}) (\d{1,3}) /.exec(f[1] || '');
+            r.saved = v && +v[1] < 256 && +v[2] < 256 ? (+v[1] >> 4) + '.' + (+v[1] & 15) + '.' + (+v[2] >> 4) + '.' + (+v[2] & 15) : null;
         }
     });
     return r;
@@ -204,6 +212,21 @@ function onPortNow(list, port, now) {
     return !!list && now - list.at < FRESH_MS && list.current === 12 + port;
 }
 
+// Learns a CEC device's physical address from two reads in a row. The TV saves an address (SAVED_ADDR) when it calls a
+// device (ConnectToDevice, at once) and when a device says <Active Source>; the device it names as active changes only
+// on <Active Source>. So when that name has changed since the read before, the saved address is that device's. A
+// changed address alone is not: the TV may have called a device that did not answer. The address must lie on the
+// device's HDMI port and be deeper than the port itself (3.1.2.0, not 3.0.0.0: a device on the port needs no address).
+// An address belongs to one device. Returns whether known changed.
+function learnAddr(known, prev, l) {
+    if (!prev || !l.active || !l.saved || prev.active === l.active) return false;
+    var key = 'cec:' + l.active, d = known[key], pa = physAddr(l.saved);
+    if (!d || !pa || pa.port !== d.port || !pa.bytes[1] && !(pa.bytes[0] & 15) || d.addr === pa.text) return false;
+    Object.keys(known).forEach(function (k) { if (known[k] && known[k].addr === pa.text) delete known[k].addr; });
+    d.addr = pa.text;
+    return true;
+}
+
 // A device added by hand has no CEC: the TV never names it as the active device, and it goes on naming the CEC device
 // that was active before, because nobody tells it. m is the device OK opened last: { key, port, at, stale } (key null:
 // none). Only a read asked for after that OK counts. The TV on another input forgets m. The name the TV gives on the
@@ -225,6 +248,7 @@ module.exports = function (ctx) {
     var VALUE_MODES = ['port', 'active', 'none'];
     var cfg = { audio: false, hide: [], labels: {}, bus: DEFAULT_BUS, order: [], value: 'port', tvRow: false, unplugged: false, remember: true, fallback: true, known: {}, manual: [] };
     var cache = null;          // last parsed read, with .at
+    var pair = null;           // { active, saved } of the read before, for learnAddr
     var reading = null;        // shared in-flight read
     var rowAction = {};        // row id -> { kind: 'cec', name } | { kind: 'hdmi', port }
     var last = { at: 0, ok: null, note: '' };
@@ -270,7 +294,10 @@ module.exports = function (ctx) {
             if (/^TV\b/.test(d.type)) return;
             var k = 'cec:' + d.name, old = known[k];
             if (!old || old.type !== d.type || old.port !== d.port) { known[k] = { name: d.name, type: d.type, port: d.port, at: now }; changed = true; }
+            else if (old.addr) known[k] = { name: old.name, type: old.type, port: old.port, at: old.at, addr: old.addr };   // a copy: learnAddr writes to it
         });
+        if (learnAddr(known, pair, l)) changed = true;
+        pair = { active: l.active, saved: l.saved };
         if (!changed) return;
         known = keepNewest(known, MAX_KNOWN);
         var c = ctx.config.get() || {};
@@ -307,14 +334,14 @@ module.exports = function (ctx) {
             if (d.port) cecPorts[d.port] = true;
             if (!cfg.audio && /AUDIO_SYSTEM/.test(d.type)) return;
             seen['cec:' + d.name] = true;
-            list.push({ key: 'cec:' + d.name, kind: 'cec', name: d.name, type: d.type, port: d.port, active: d.name === l.active && !(shown && d.name === man.stale), present: true });
+            list.push({ key: 'cec:' + d.name, kind: 'cec', name: d.name, type: d.type, port: d.port, addr: (cfg.known['cec:' + d.name] || {}).addr || null, active: d.name === l.active && !(shown && d.name === man.stale), present: true });
         });
         if (cfg.remember) Object.keys(cfg.known).forEach(function (k) {
             var d = cfg.known[k];
             if (!d || seen[k] || typeof d.name !== 'string') return;
             if (d.port) cecPorts[d.port] = true;
             if (!cfg.audio && /AUDIO_SYSTEM/.test(d.type)) return;
-            list.push({ key: k, kind: 'cec', name: d.name, type: d.type || '', port: d.port || null, active: false, present: false });
+            list.push({ key: k, kind: 'cec', name: d.name, type: d.type || '', port: d.port || null, addr: d.addr || null, active: false, present: false });
         });
         cfg.manual.forEach(function (m) {
             var port = physAddr(m.addr).port, key = 'man:' + m.addr;
@@ -376,18 +403,25 @@ module.exports = function (ctx) {
     }
 
     // ConnectToDevice: i 1 = the TV sent <Set Stream Path>, i 0 = it already names the device as active and sent nothing,
-    // anything else = refused (it does not know the device now): then, with fallback on, the device's HDMI port.
+    // anything else = refused (it does not know the device now): then <Set Stream Path> to the address learned for the
+    // device, or without one, with fallback on, the device's HDMI port.
     function connect(name, label, port) {
         return exec(BUSCTL + ' ConnectToDevice s ' + shq(name) + ' 2>&1', 10000).then(function (out) {
             var o = out.trim();
+            var kd = cfg.known['cec:' + name], addr = kd && kd.addr && physAddr(kd.addr) && physAddr(kd.addr).port === port ? kd.addr : null;
             if (/^i 0$/.test(o)) {
                 // The TV names this device as the active one already and sends nothing. After a device added by hand that is
-                // stale: the switch is on the other input. <Request Active Source> makes the device say <Active Source>
-                // again, and a CEC switch follows that. Harmless when the device really is the one shown.
+                // stale: the switch is on the other input. With the device's address, <Set Stream Path> to it; without,
+                // <Request Active Source> makes the device say <Active Source> again. A CEC switch follows either.
+                // Harmless when the device really is the one shown.
+                if (addr) return streamPath(addr, label || name, false);
                 try { sendFrame([0x0F, 0x85]); } catch (e) { return done(false, label || name, String(e.message || e).slice(0, 40)); }
                 return done(true, label || name);
             }
-            if (/^i 1$/.test(o) || !cfg.fallback || !(port >= 1 && port <= 4)) return done(/^i 1$/.test(o), label || name, o.slice(0, 40));
+            if (/^i 1$/.test(o)) return done(true, label || name);
+            // Refused: the TV does not know the device now (it slept through the TV's start). Its address still reaches it.
+            if (addr) return streamPath(addr, label || name, false);
+            if (!cfg.fallback || !(port >= 1 && port <= 4)) return done(false, label || name, o.slice(0, 40));
             return openPort(port, (label || name) + ' (HDMI ' + port + ', the TV does not see it now)');
         });
     }
@@ -411,7 +445,11 @@ module.exports = function (ctx) {
 
     // A device added by hand: the TV to its HDMI port (unless it is there already), then <Set Stream Path> from the TV
     // to the device's address, twice, so a CEC switch (or soundbar) on the way selects that input.
-    function openManual(addr, label) {
+    function openManual(addr, label) { return streamPath(addr, label, true); }
+
+    // byHand false: a CEC device the TV does not answer for, opened by the address learned earlier (it wakes up on
+    // <Set Stream Path> and says who it is, so the card needs no mark of its own).
+    function streamPath(addr, label, byHand) {
         var pa = physAddr(addr);
         if (!pa) return Promise.resolve({ ok: false, note: 'Bad address' });
         var frame = [0x0F, 0x86].concat(pa.bytes);
@@ -425,7 +463,7 @@ module.exports = function (ctx) {
                 return wait(RESEND_MS);
             }).then(function () {
                 sendFrame(frame);
-                man = { key: 'man:' + pa.text, port: pa.port, at: Date.now(), stale: undefined };
+                if (byHand) man = { key: 'man:' + pa.text, port: pa.port, at: Date.now(), stale: undefined };
                 return done(true, label + ' (' + pa.text + ')');
             });
         }).catch(function (e) { return done(false, label, String(e.message || e).slice(0, 40)); });
@@ -668,7 +706,7 @@ module.exports = function (ctx) {
         'function collect(){[].forEach.call(document.querySelectorAll("input[data-k]"),function(b){var k=L[+b.getAttribute("data-k")].key,i=C.hide.indexOf(k);if(!b.checked&&i<0)C.hide.push(k);if(b.checked&&i>=0)C.hide.splice(i,1)});' +
         '[].forEach.call(document.querySelectorAll("input[data-l]"),function(b){var k=L[+b.getAttribute("data-l")].key,v=b.value.trim();if(v)C.labels[k]=v;else delete C.labels[k]})}' +
         'function state(x){if(x.active)return "active";if(!x.present)return x.kind==="hdmi"?"unplugged":"not seen (remembered)";return ""}' +
-        'function where(x){if(x.kind==="manual")return "by hand, "+x.addr;return x.kind==="tv"?"TV tuner":(x.kind==="hdmi"?"direct":"CEC")+(x.port?", HDMI "+x.port:"")}' +
+        'function where(x){if(x.kind==="manual")return "by hand, "+x.addr;return x.kind==="tv"?"TV tuner":(x.kind==="hdmi"?"direct":"CEC")+(x.port?", HDMI "+x.port:"")+(x.kind==="cec"&&x.addr?", "+x.addr:"")}' +
         'function render(){var h="<tr><th>On card</th><th>Order</th><th>Input</th><th>Name on the card</th><th>Where</th><th></th></tr>";' +
         'L.forEach(function(x,k){var hid=C.hide.indexOf(x.key)>=0||C.hide.indexOf(x.name)>=0;h+="<tr><td><input type=checkbox role=switch aria-label=\\"On the card\\" data-k="+k+(hid?"":" checked")+"></td>"+' +
         '"<td><button class=small aria-label=Up data-u="+k+(k?"":" disabled")+">\\u2191</button> <button class=small aria-label=Down data-d="+k+(k<L.length-1?"":" disabled")+">\\u2193</button></td>"+' +
@@ -875,5 +913,5 @@ module.exports = function (ctx) {
 
 // Pure helpers, for tests/anynet.test.cjs.
 module.exports.internals = { parseIs: parseIs, parseIi: parseIi, parseSiii: parseSiii, parseList: parseList, directPorts: directPorts,
-    parseFrame: parseFrame, snifferAddress: snifferAddress, manualShown: manualShown, keepNewest: keepNewest, physAddr: physAddr, manualList: manualList,
+    parseFrame: parseFrame, snifferAddress: snifferAddress, manualShown: manualShown, learnAddr: learnAddr, keepNewest: keepNewest, physAddr: physAddr, manualList: manualList,
     onPortNow: onPortNow };
