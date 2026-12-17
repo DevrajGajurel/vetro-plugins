@@ -34,7 +34,7 @@ table{width:100%;border-collapse:collapse;margin-top:8px}td{padding:8px 4px;bord
 <div class="panel" id="tokenPanel"><h2>NordVPN access token</h2><p id="token" class="note"></p>
 <label class="field"><span>Access token</span><input id="tok" type="password" autocomplete="off" placeholder="Paste a new token"></label>
 <div class="row"><button id="saveTok" class="primary">Save and check token</button></div>
-<p class="note" style="margin-top:12px">Create one in Nord Account → NordVPN → Set up NordVPN manually → Generate new token. It is kept on the TV only (/opt/nordtv/token) and never shown again.</p></div>
+<p class="note" style="margin-top:12px">Create one in Nord Account → NordVPN → Set up NordVPN manually → Generate new token. It is kept on the TV only (/opt/vpn/token) and never shown again.</p></div>
 
 <div class="panel" id="wgPanel" hidden><h2>WireGuard profiles</h2>
 <p class="note">A profile is a WireGuard config file (.conf) from your provider's website (Mullvad, Proton VPN, Surfshark, IVPN, AirVPN…) or from your own server (wg-easy, a router, a NAS). One server per profile; IPv4 only.</p>
@@ -43,7 +43,7 @@ table{width:100%;border-collapse:collapse;margin-top:8px}td{padding:8px 4px;bord
 <label class="field"><span>Name (letters, digits, - and _)</span><input id="pname" type="text" maxlength="32" autocomplete="off" placeholder="home"></label>
 <label class="field wide"><span>Config</span><textarea id="pconf" spellcheck="false" autocomplete="off" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 10.0.0.2/32&#10;DNS = 10.0.0.1&#10;&#10;[Peer]&#10;PublicKey = …&#10;AllowedIPs = 0.0.0.0/0&#10;Endpoint = vpn.example.com:51820"></textarea></label>
 <div class="row"><input id="pfile" type="file" accept=".conf,text/plain" hidden><button id="pick">Load a .conf file</button><button id="padd" class="primary">Save profile</button></div>
-<p class="note" style="margin-top:12px"><b>AllowedIPs = 0.0.0.0/0</b>: everything goes through the VPN, DNS included (the config's DNS, or Quad9 if it has none), and the kill switch applies. <b>Narrower AllowedIPs</b> (split): only those addresses go through the VPN, the rest uses your normal connection, and the kill switch is not used. Your home network stays reachable either way. The config, keys included, is kept on the TV only (/opt/nordtv/profiles) and never shown again; saving a name again replaces it.</p></div>
+<p class="note" style="margin-top:12px"><b>AllowedIPs = 0.0.0.0/0</b>: everything goes through the VPN, DNS included (the config's DNS, or Quad9 if it has none), and the kill switch applies. <b>Narrower AllowedIPs</b> (split): only those addresses go through the VPN, the rest uses your normal connection, and the kill switch is not used. Your home network stays reachable either way. The config, keys included, is kept on the TV only (/opt/vpn/profiles) and never shown again; saving a name again replaces it.</p></div>
 
 <div class="panel" id="resetPanel"><h2>Reset</h2>
 <p class="note">Turns the VPN off and deletes the NordVPN token, every WireGuard profile, the settings and the log from the TV, as after a fresh install. The VPN program stays.</p>
@@ -75,7 +75,7 @@ function showProfiles(d){var s=$('profile'),t=$('profiles'),list=d.profiles||[];
 function show(d){data=d;var ok=d.installed!==false&&!d.refused;$('missing').hidden=d.installed!==false;ids.forEach(function(id){$(id).disabled=!ok||busy});
  if(d.refused){$('status').textContent=d.error||'This TV refused to run the VPN program.';$('status').className='bad';$('detail').textContent='';$('token').textContent='';return}
  if(!ok){$('status').textContent='The VPN program is not installed.';$('status').className='bad';$('detail').textContent='';$('token').textContent='';
-  var li=d.lastInstall&&d.lastInstall.result;$('missingText').textContent=!d.canDownload?'No download is configured in this Shard version. Install nordtv into /opt/nordtv by hand (see the Shard README).':'nordtv is downloaded from the address pinned in this Shard and installed only if its SHA-256 matches.'+(li&&li!=='installed'&&li!=='current'?' Last attempt: '+li+'.':'');$('install').hidden=!d.canDownload;return}
+  var li=d.lastInstall&&d.lastInstall.result;$('missingText').textContent=!d.canDownload?'No download is configured in this Shard version. Install vpn into /opt/vpn by hand (see the Shard README).':'vpn is downloaded from the address pinned in this Shard and installed only if its SHA-256 matches.'+(li&&li!=='installed'&&li!=='current'?' Last attempt: '+li+'.':'');$('install').hidden=!d.canDownload;return}
  $('provider').value=d.provider==='wireguard'?'wireguard':'nordvpn';showProfiles(d);
  $('on').checked=!!(d.running||d.connecting);$('ks').checked=!!d.killswitch;$('auto').checked=!!d.autostart;setCountry(d.country);layout();
  var nord=$('provider').value==='nordvpn',where=[d.city,d.ipCountry].filter(Boolean).join(', '),ip=d.publicIp?d.publicIp+(where?' · '+where:''):'';

@@ -1,44 +1,47 @@
 'use strict';
-// A VPN on the TV through nordtv, the WireGuard client whose source is in nordtv/ (from github.com/piecifra/nordtv):
-// NordVPN (NordLynx, through its API) or saved WireGuard configs (profiles) for any other provider or a server of
-// your own. A bundle is text only and at most 512 KiB, so the 3 MB binary is not inside it: it sits next to the
-// Shards in the catalog repository (helpers/), whose CI rebuilds it from nordtv/ and checks it byte for byte.
-//  - /opt/nordtv/nordtv is used when it is there (installed by hand, or by an earlier version).
+// A VPN on the TV through vpn (formerly nordtv), the WireGuard client whose source is in core/ (from
+// github.com/piecifra/vpn-for-vetro): NordVPN (NordLynx, through its API) or saved WireGuard configs (profiles) for
+// any other provider or a server of your own. A bundle is text only and at most 512 KiB, so the 3 MB binary is not
+// inside it: it sits next to the Shards in the catalog repository (helpers/), whose CI rebuilds it from core/ and
+// checks it byte for byte.
+//  - /opt/vpn/vpn is used when it is there (installed by hand, or by this or an earlier VPN version).
 //  - When it is missing, or was installed by an older plugin version, the plugin downloads BINARY.url, refuses it
-//    unless its SHA-256 is BINARY.sha256, unpacks it and records the checksum in /opt/nordtv/.source. This runs at
+//    unless its SHA-256 is BINARY.sha256, unpacks it and records the checksum in /opt/vpn/.source. This runs at
 //    start, from the page, and again every 2 minutes while it has not succeeded (an update waiting for the Wi-Fi),
 //    never on every call, so a slow download cannot hold Vetro's command queue.
-//  - Before each command it is copied to /dev/shm/nordtv.d, a root-only folder in memory where older TVs let it run
+//  - Before each command it is copied to /dev/shm/vpn.d, a root-only folder in memory where older TVs let it run
 //    (also after every boot); the binary keeps its lock and pid files there too. If executing that copy does not
 //    print the pinned version, the Shard installs the small in-memory loader (loader-data.js, source in
 //    helpers/uep-loader) and runs the same pinned program through the signed /usr/bin/dotnet: the loader maps
 //    anonymous executable memory, so UEP has no unsigned file to execute. The exit status alone is not enough:
 //    some Tizen shells return 0 even when UEP refuses the exec with "Operation not permitted".
-// State lives in the binary's own files (/opt/nordtv/config, token, log); the same commands work from a shell.
+// State lives in the binary's own files (/opt/vpn/config, token, log); the same commands work from a shell.
 // The token and the profiles' .conf text never go on a command line, where every process on the TV could read them
 // in /proc (the root agent runs each command as `sh -c TEXT`): they are written to a file of their own in this
 // Shard's folder (handoff), which the command reads and deletes. They are never read back: the binary's state lists
 // a profile's endpoint, address, AllowedIPs and DNS, never its keys. Plain ES5: older TVs run Node 4.4.
 var fs = require('fs'), path = require('path'), crypto = require('crypto');
-var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz', sha256: '8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6', elfSha256: 'd76b31d08b6cc4796f7fb94d462aef374708b6318c91d6b5f9ad717a5bd167f9', version: '1.1.3' };   // helpers/nordtv-1.1.3.gz in the catalog, rebuilt from nordtv/ by its CI; elfSha256 is the program inside it
+var BINARY = { url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/vpn-1.2.0.gz', sha256: 'd16088ef23ffa3a8065c9dfe63ad627c186d853682e971464da7f91b39e41aea', elfSha256: '8c407bf1e129e14c01ce306f7e313b766a4f8df1a18a20acb3753d77e44f8901', version: '1.2.0' };   // helpers/vpn-1.2.0.gz in the catalog, rebuilt from core/ by its CI; elfSha256 is the program inside it
 var LOADER = require('./loader-data.js');   // the in-memory fallback for firmware that refuses unsigned programs
-var DIR = '/opt/nordtv', RUNDIR = '/dev/shm/nordtv.d', RUN = RUNDIR + '/nordtv';
+var DIR = '/opt/vpn', RUNDIR = '/dev/shm/vpn.d', RUN = RUNDIR + '/vpn';
+// vpn 1.2.0 replaces nordtv 1.1.x. The old names are kept only to stop an old process and import its settings once.
+var LEGACY_DIR = '/opt/nordtv', LEGACY_RUNDIR = '/dev/shm/nordtv.d', LEGACY_RUN = LEGACY_RUNDIR + '/nordtv';
 var DOTNET = '/usr/bin/dotnet', LOADER_DIR = DIR + '/uep-loader', LOADER_DLL = LOADER_DIR + '/uep-loader.dll', LOADER_CFG = LOADER_DIR + '/uep-loader.runtimeconfig.json', LOADER_MARK = RUNDIR + '/loader';
 var COUNTRY = /^[A-Z]{2}$/, PROFILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/, PROVIDERS = ['nordvpn', 'wireguard'], MAX_CONF = 8192, TOKEN = /^[A-Za-z0-9_-]{16,256}$/, SHA = /^[0-9a-f]{64}$/, URL_RE = /^https:\/\/[A-Za-z0-9.\/_~%+-]+$/;
 var RETRY_MS = 120000, TICK_MS = 60000, FIRST_TICK_MS = 15000, AGENT_TICK_MS = 1000, MAX_BODY = 16384;
 
-// /opt/nordtv holds a binary that runs as root, the account token and the profiles: root only. Folders 0700, files
+// /opt/vpn holds a binary that runs as root, the account token and the profiles: root only. Folders 0700, files
 // 0600, the binary 0700 (the TV's default umask had left the folder 0777). Vetro reaches it only through the root
-// agent. The binary, and one being unpacked (nordtv.new.*), are left out of the 0600 loop, so a command running at
+// agent. The binary, and one being unpacked (vpn.new.*), are left out of the 0600 loop, so a command running at
 // the same time never sees it non-executable. The running copy goes to RUNDIR: /dev/shm is writable by everyone,
 // so RUNDIR is used only as a real folder owned by root (anything else there is removed first), and the copy is
 // made inside it.
-// Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro#70, vetro#364, piecifra/nordtv#1) runs only
-// programs Samsung signed: every exec of nordtv fails with "Operation not permitted" and the kernel logs "is not signed".
-// A fresh copy is run once (`nordtv version`) before anything else. That probe requires the pinned version on stdout;
+// Some firmware (reported on Tizen 8, 9 and 10: vetro-plugins#49, vetro-plugins#70, vetro#364, piecifra/nordtv#1) runs only
+// programs Samsung signed: every exec of vpn fails with "Operation not permitted" and the kernel logs "is not signed".
+// A fresh copy is run once (`vpn version`) before anything else. That probe requires the pinned version on stdout;
 // its exit status is not reliable, because some Tizen shells return 0 for the refused exec (#49, #70). If the direct
 // probe fails, the Shard falls back to the loader installed from loader-data.js: the signed /usr/bin/dotnet reads
-// nordtv as data, maps anonymous executable memory and jumps to it, so there is no unsigned file for UEP to check.
+// vpn as data, maps anonymous executable memory and jumps to it, so there is no unsigned file for UEP to check.
 // The first verified version leaves LOADER_MARK; every command then goes through the loader. The loader's own probe
 // must also exit 0 and print the pinned version. If both fail, REFUSED_FILE stops the retry loop and the tab explains it.
 // RUNDIR is in memory, so a restart starts over.
@@ -50,7 +53,7 @@ var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
     '    rm -f ' + REFUSED_FILE + '\n' +
     '  else\n' +
     '    if [ ! -s ' + LOADER_DLL + ' ] || [ ! -s ' + LOADER_CFG + ' ]; then echo __PREPARING__; exit 0; fi\n' +
-    '    out=$(' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv version 2>/dev/null); rc=$?\n' +
+    '    out=$(' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/vpn version 2>/dev/null); rc=$?\n' +
     '    if [ $rc = 0 ] && [ "$out" = ' + BINARY.version + ' ]; then\n' +
     '      : > ' + LOADER_MARK + '; rm -f ' + REFUSED_FILE + '\n' +
     '    else\n' +
@@ -61,25 +64,25 @@ var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
 var REFUSED = 'This TV refused to run the VPN program, directly and from memory: its firmware runs only programs ' +
     'signed by Samsung, as some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';
 // The root agent's PATH can omit the system administration directories (reported on Tizen 10, vetro-plugins#70:
-// /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games). nordtv runs ip, iptables and ip6tables by name, and
+// /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games). vpn runs ip, iptables and ip6tables by name, and
 // the cleanup below uses them too, so every staged command starts with sbin directories on PATH. The exported
-// value is inherited by nordtv directly, through the loader, and by a daemon started with setsid.
+// value is inherited by vpn directly, through the loader, and by a daemon started with setsid.
 var STAGE ='PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH\n' +
     'umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
-    'for f in ' + DIR + '/*; do case "$f" in ' + DIR + '/nordtv|' + DIR + '/nordtv.new*) ;; *) [ -f "$f" ] && chmod 600 "$f";; esac; done\n' +
-    'chmod 700 ' + DIR + '/nordtv ' + DIR + '/profiles 2>/dev/null\n' +
-    '[ -x ' + DIR + '/nordtv ] || { echo __NOBIN__; exit 0; }\n' +
+    'for f in ' + DIR + '/*; do case "$f" in ' + DIR + '/vpn|' + DIR + '/vpn.new*) ;; *) [ -f "$f" ] && chmod 600 "$f";; esac; done\n' +
+    'chmod 700 ' + DIR + '/vpn ' + DIR + '/profiles 2>/dev/null\n' +
+    '[ -x ' + DIR + '/vpn ] || { echo __NOBIN__; exit 0; }\n' +
     'if [ -L ' + RUNDIR + ' ] || [ ! -d ' + RUNDIR + ' ] || [ "$(stat -c %u ' + RUNDIR + ')" != 0 ]; then rm -rf ' + RUNDIR + '; mkdir -m 700 ' + RUNDIR + ' || { echo __NORUNDIR__; exit 1; }; fi\n' +
     'chmod 700 ' + RUNDIR + '\nchmod 600 ' + LOADER_DLL + ' ' + LOADER_CFG + ' 2>/dev/null\n' +
     'if [ -e ' + LOADER_MARK + ' ] && { [ ! -s ' + LOADER_DLL + ' ] || [ ! -s ' + LOADER_CFG + ' ]; }; then rm -f ' + LOADER_MARK + '; fi\n' +
-    'a=$(md5sum < ' + DIR + '/nordtv); b=$(md5sum 2>/dev/null < ' + RUN + '); fresh=0\n' +
-    'if [ "$a" != "$b" ]; then cp ' + DIR + '/nordtv ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fresh=1; rm -f ' + LOADER_MARK + '; fi\nchmod 700 ' + RUN + '\n' +
-    'vpnrun() { if [ -e ' + LOADER_MARK + ' ]; then ' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv "$@"; else ' + RUN + ' "$@"; fi; }\n' +
+    'a=$(md5sum < ' + DIR + '/vpn); b=$(md5sum 2>/dev/null < ' + RUN + '); fresh=0\n' +
+    'if [ "$a" != "$b" ]; then cp ' + DIR + '/vpn ' + RUN + '.new && chmod 700 ' + RUN + '.new && mv -f ' + RUN + '.new ' + RUN + '; fresh=1; rm -f ' + LOADER_MARK + '; fi\nchmod 700 ' + RUN + '\n' +
+    'vpnrun() { if [ -e ' + LOADER_MARK + ' ]; then ' + DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/vpn "$@"; else ' + RUN + ' "$@"; fi; }\n' +
     PROBE + 'cd /\n';
 
 // Node 4.4 has a Buffer.from inherited from Uint8Array that does not take a string; Node 5.10+ has the real one.
 function bytes(s) { return Buffer.from && Buffer.from !== Uint8Array.from ? Buffer.from(s) : new Buffer(s); }
-// The loader is two small files under /opt/nordtv/uep-loader, installed before the binary so a TV that refuses
+// The loader is two small files under /opt/vpn/uep-loader, installed before the binary so a TV that refuses
 // unsigned programs has the fallback ready. Both are checked against the SHA-256 pinned in loader-data.js; a failed
 // write leaves the old pair in place and is reported as __LOADER_FAILED__, and the timer tries again.
 function loaderInstallScript() {
@@ -96,27 +99,46 @@ function loaderInstallScript() {
         '  if [ $ok = 1 ]; then echo __LOADER_INSTALLED__; else echo __LOADER_FAILED__; fi\n' +
         'fi\n';
 }
+// vpn 1.2.0 replaces nordtv 1.1.x. One-time, idempotent import of the old root-only state from /opt/nordtv into
+// /opt/vpn: config, token, profiles and log are copied only where the new file does not exist yet. A running old
+// engine (direct, through the loader, or a pre-1.1.2 copy in /dev/shm) is stopped first so it restores its routes
+// and firewall rules before the new version takes over. The old folder is left untouched for a downgrade.
+function migrateLegacyScript() {
+    return 'if [ -d ' + LEGACY_DIR + ' ]; then\n' +
+        '  pids=""\n' +
+        '  for p in /proc/[0-9]*; do\n' +
+        '    cmd=$(tr "\\000" " " < "$p/cmdline" 2>/dev/null) || continue\n' +
+        '    case "$cmd" in\n' +
+        '      "' + LEGACY_RUN + ' up"*|"/dev/shm/nordtv up"*|"' + LEGACY_DIR + '/nordtv up"*|"' + DOTNET + '"*"uep-loader.dll "*"' + LEGACY_DIR + '/nordtv up"*) kill -TERM "${p##*/}" 2>/dev/null && pids="$pids ${p##*/}" ;;\n' +
+        '    esac\n' +
+        '  done\n' +
+        '  if [ -n "$pids" ]; then sleep 3; for p in $pids; do kill -KILL "$p" 2>/dev/null; done; fi\n' +
+        '  for f in config token log; do if [ -f ' + LEGACY_DIR + '/$f ] && [ ! -e ' + DIR + '/$f ]; then cp -p ' + LEGACY_DIR + '/$f ' + DIR + '/$f && chmod 600 ' + DIR + '/$f 2>/dev/null; fi; done\n' +
+        '  if [ -d ' + LEGACY_DIR + '/profiles ] && [ ! -e ' + DIR + '/profiles ]; then cp -Rp ' + LEGACY_DIR + '/profiles ' + DIR + '/profiles && chmod 700 ' + DIR + '/profiles 2>/dev/null && chmod 600 ' + DIR + '/profiles/* 2>/dev/null; fi\n' +
+        'fi\n';
+}
 // Downloads into a file of its own (mktemp), checks that file's SHA-256 and unpacks that same file into another
 // one of its own, so nothing else can swap the download between the check and gunzip. Runs under lock(), like
 // every change. Leftovers of an install that was cut off (older than 5 minutes) are removed first.
 function installScript(bin) {
     if (!bin || !URL_RE.test(bin.url || '') || !SHA.test(bin.sha256 || '')) return null;
     return 'umask 077\nmkdir -p ' + DIR + ' && chmod 700 ' + DIR + '\n' +
+        migrateLegacyScript() +
         loaderInstallScript() +
-        'if [ -x ' + DIR + '/nordtv ] && [ "$(cat ' + DIR + '/.source 2>/dev/null)" = ' + bin.sha256 + ' ]; then echo __CURRENT__; exit 0; fi\n' +
-        'find ' + DIR + ' -maxdepth 1 -type f \\( -name "nordtv.gz.*" -o -name "nordtv.new.*" \\) -mmin +5 -exec rm -f {} + 2>/dev/null\n' +
-        'gz=$(mktemp ' + DIR + '/nordtv.gz.XXXXXX) && new=$(mktemp ' + DIR + '/nordtv.new.XXXXXX) || { echo __NO_TEMP__; exit 0; }\n' +
+        'if [ -x ' + DIR + '/vpn ] && [ "$(cat ' + DIR + '/.source 2>/dev/null)" = ' + bin.sha256 + ' ]; then echo __CURRENT__; exit 0; fi\n' +
+        'find ' + DIR + ' -maxdepth 1 -type f \\( -name "vpn.gz.*" -o -name "vpn.new.*" \\) -mmin +5 -exec rm -f {} + 2>/dev/null\n' +
+        'gz=$(mktemp ' + DIR + '/vpn.gz.XXXXXX) && new=$(mktemp ' + DIR + '/vpn.new.XXXXXX) || { echo __NO_TEMP__; exit 0; }\n' +
         'trap \'rm -f "$gz" "$new"\' EXIT\n' +
         'curl -fsSL --max-time 90 -o "$gz" \'' + bin.url + '\' || { echo __DOWNLOAD_FAILED__; exit 0; }\n' +
         'if [ "$(sha256sum < "$gz" | cut -d" " -f1)" != ' + bin.sha256 + ' ]; then echo __CHECKSUM_MISMATCH__; exit 0; fi\n' +
-        'gunzip -c < "$gz" > "$new" && chmod 700 "$new" && mv -f "$new" ' + DIR + '/nordtv && echo ' + bin.sha256 + ' > ' + DIR + '/.source && echo __INSTALLED__\n';
+        'gunzip -c < "$gz" > "$new" && chmod 700 "$new" && mv -f "$new" ' + DIR + '/vpn && echo ' + bin.sha256 + ' > ' + DIR + '/.source && echo __INSTALLED__\n';
 }
 
-// After a crash of nordtv (the process gone, its rules still there) nothing reconnects when "VPN on" or "Keep
+// After a crash of vpn (the process gone, its rules still there) nothing reconnects when "VPN on" or "Keep
 // connected" is off, and a kill switch left behind would keep the TV off the internet. When such rules exist and no
-// `nordtv up` is starting, `nordtv down` removes them. Only the rules nordtv makes: its chains and table 51820.
+// `vpn up` is starting, `vpn down` removes them. Only the rules vpn makes: its chains and table 51820.
 var LEFTOVER = 'if iptables -n -L NORDTV >/dev/null 2>&1 || iptables -t nat -n -L NORDTV_DNS >/dev/null 2>&1 || ip6tables -n -L NORDTV >/dev/null 2>&1 || ip rule | grep -q -e "lookup 51820" -e "lookup 0xca6c"; then\n' +
-    '  for p in /proc/[0-9]*; do tr "\\000" " " < $p/cmdline 2>/dev/null | grep -q -e "^' + RUN + ' up" -e "^/dev/shm/nordtv up" -e "^' + DOTNET + ' .*uep-loader[.]dll .*nordtv up" && { echo __STARTING__; exit 0; }; done\n' +
+    '  for p in /proc/[0-9]*; do tr "\\000" " " < $p/cmdline 2>/dev/null | grep -q -e "^' + RUN + ' up" -e "^' + LEGACY_RUN + ' up" -e "^/dev/shm/nordtv up" -e "^' + DOTNET + ' .*uep-loader[.]dll .*vpn up" -e "^' + DOTNET + ' .*uep-loader[.]dll .*nordtv up" && { echo __STARTING__; exit 0; }; done\n' +
     '  vpnrun down >/dev/null 2>&1; echo __CLEANED__\nfi\n';
 function wrap(s) { return 'echo ' + bytes(s).toString('base64') + ' | base64 -d | sh'; }
 function lastJson(out) {
@@ -126,10 +148,10 @@ function lastJson(out) {
 }
 function failure(r, fallback) {
     var text = String(r && (r.stderr || r.stdout) || '').trim().split('\n').filter(function (l) { return l && l.indexOf('sendmmsg') < 0; }).slice(-3).join(' · ');
-    if (/nordtv: Operation not permitted/.test(text)) return new Error(REFUSED);   // refused after the check (see PROBE)
+    if (/vpn: Operation not permitted/.test(text)) return new Error(REFUSED);   // refused after the check (see PROBE)
     return new Error(text || fallback);
 }
-// A staged script stops before running nordtv when it is missing (__NOBIN__) or the TV refuses to run it
+// A staged script stops before running vpn when it is missing (__NOBIN__) or the TV refuses to run it
 // (__REFUSED__); either way the command did nothing, so the caller must not read its output as a result.
 function ran(self, r) {
     var out = r && r.stdout || '';
@@ -156,9 +178,9 @@ function settingsScript(o) {
     return s;
 }
 
-// `nordtv start` re-execs os.Executable(), which under the loader is /usr/bin/dotnet, so on the loader path the
+// `vpn start` re-execs os.Executable(), which under the loader is /usr/bin/dotnet, so on the loader path the
 // Shard starts `up` itself: same saved/requested settings, same log file, setsid, and the same ENABLED=1 the binary
-// writes. It waits for the pid file, which nordtv writes only once the tunnel is up; on failure it removes what the
+// writes. It waits for the pid file, which vpn writes only once the tunnel is up; on failure it removes what the
 // up set up and shows the last log lines.
 function loaderStartScript(o, s) {
     var provider = o.provider !== undefined ? o.provider : s.provider;
@@ -169,7 +191,7 @@ function loaderStartScript(o, s) {
     if (provider === 'wireguard') args += ' -conf ' + DIR + '/profiles/' + profile + '.conf';
     else if (country) args += ' -country ' + country;
     if (killswitch) args += ' -killswitch';
-    var cmd = DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/nordtv ' + args;
+    var cmd = DOTNET + ' ' + LOADER_DLL + ' --sha256 ' + BINARY.elfSha256 + ' ' + DIR + '/vpn ' + args;
     return 'umask 077\n' +
         'touch ' + DIR + '/config\n' +
         'sed -i "/^ENABLED=/d" ' + DIR + '/config\n' +
@@ -395,7 +417,7 @@ Vpn.prototype.agentBack = function () {
     if (this.lastInstall && this.lastInstall.result === 'failed') this.lastInstall.at = 0;
 };
 
-// Removes what a crashed nordtv left behind (see LEFTOVER). Resolves true when it did.
+// Removes what a crashed vpn left behind (see LEFTOVER). Resolves true when it did.
 Vpn.prototype.clearLeftovers = function () {
     var self = this;
     return this.execute(wrap(STAGE + LEFTOVER), 20000).then(function (r) {
@@ -407,7 +429,7 @@ Vpn.prototype.clearLeftovers = function () {
 
 // Starts the tunnel only when it was left on (enabled) with "keep connected" (autostart) and what the provider needs
 // (a token, or a valid chosen profile). Never stops a running one. When it will not start it, it removes the rules
-// a crashed nordtv left behind, so a kill switch cannot keep the TV offline (`nordtv up` does the same when it starts).
+// a crashed vpn left behind, so a kill switch cannot keep the TV offline (`vpn up` does the same when it starts).
 Vpn.prototype.supervise = function () {
     var self = this;
     if (this.busy || Date.now() - this.autoFailedAt < RETRY_MS) return Promise.resolve({ started: false });
@@ -461,10 +483,10 @@ module.exports = function (ctx) {
             timer = setInterval(tick, TICK_MS);
             if (timer.unref) timer.unref();
         },
-        // Switching the Shard off takes the VPN down with it: `nordtv down` stops the tunnel and removes every route,
+        // Switching the Shard off takes the VPN down with it: `vpn down` stops the tunnel and removes every route,
         // rule, firewall chain and the nordtun interface it made, but keeps "VPN on" saved. Switching the Shard on
         // again, or Vetro restarting, brings it back when "Keep connected" is on. Only the page's VPN switch
-        // (`nordtv stop`) turns it off for good. The promise lets Vetro 0.7.1 and later wait for the `down` before it
+        // (`vpn stop`) turns it off for good. The promise lets Vetro 0.7.1 and later wait for the `down` before it
         // starts the Shard again (switched off and on at once) or exits (up to 4 s); it never rejects.
         stop: function () {
             stopped = true; clearTimeout(first); clearTimeout(soon); clearInterval(timer); page = null;
@@ -514,3 +536,6 @@ module.exports.LOADER_DLL = LOADER_DLL;
 module.exports.LOADER_MARK = LOADER_MARK;
 module.exports.loaderInstallScript = loaderInstallScript;
 module.exports.loaderStartScript = loaderStartScript;
+module.exports.migrateLegacyScript = migrateLegacyScript;
+module.exports.LEGACY_DIR = LEGACY_DIR;
+module.exports.LEGACY_RUN = LEGACY_RUN;

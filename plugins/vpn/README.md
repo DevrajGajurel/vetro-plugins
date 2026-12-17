@@ -16,41 +16,59 @@ install; the VPN program stays.
 > [!NOTE]
 > **Some firmware runs only programs signed by Samsung (UEP/SFD).** The VPN program is not signed, so on those TVs
 > the kernel logs `file … is not signed` and a direct start fails with *Operation not permitted*. The Shard first
-> tries it from `/dev/shm`; if that probe does not exit 0 and print the pinned version (`1.1.3`), it falls back to
+> tries it from `/dev/shm`; if that probe does not exit 0 and print the pinned version (`1.2.0`), it falls back to
 > the in-memory loader: the TV's signed `/usr/bin/dotnet` reads the same pinned program as data, maps anonymous
 > executable memory and jumps to it, so UEP has no unsigned file to execute. The Shard checks the version printed,
 > not only the exit status: on the TVs in [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
 > [#70](https://github.com/andrearicci93/vetro-plugins/issues/70) an interactive shell returned 0 for the refused
 > direct exec. The loader is installed automatically and only runs the program whose SHA-256 the Shard pins.
 >
-> It was verified end to end on the Q60B (Tizen 6.5) with a split profile. On reporters' firmware, a Tizen 9 TV in
-> #49 and an S99H on Tizen 10 in #70 ran the loader's `version` command successfully (exit 0, `1.1.3`). With the
-> version-based probe, the S99H selected the loader automatically and got past the refusal to interface setup; that
-> run then found the missing sbin `PATH` described below, and the end-to-end retest is pending. The reports were made
-> with catalog VPN 1.1.1, which predates the fallback. The QN85F (2025) in #49 and [vetro#364](https://github.com/andrearicci93/vetro/issues/364),
-> the QN85D on Tizen 8 in the same issue and the S90H on Tizen 10 in
-> [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have **not been tested with the loader**. If both
-> paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a kernel patch or a
-> general UEP disable.
+> It was verified end to end on the Q60B (Tizen 6.5) with a split profile. **It was then validated on firmware that
+> enforces signatures:** a reporter's Tizen 9 TV in #49 ran the loader, and an S99H on Tizen 10 in #70 selected it
+> automatically and **connected through a WireGuard profile** with the final 1.1.3 test build (then still named
+> `nordtv`). Catalog VPN 1.1.3 has the probe and PATH fixes. Version 1.2.0 is the neutral-name release: same loader,
+> new executable and state paths. Its signature-enforcement path has not yet been field-tested under the new name.
+> The QN85F (2025) in #49 and [vetro#364](https://github.com/andrearicci93/vetro/issues/364), the QN85D on Tizen 8 in
+> the same issue and the S90H on Tizen 10 in [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have
+> **not been confirmed end to end**. If both paths are refused, the tab says so and the Shard stops trying to
+> connect. The loader is not a kernel patch or a general UEP disable.
 
-## What changed in 1.1.3
+## What changed in 1.2.0
+
+- **Neutral names.** The engine executable is now `vpn` instead of `nordtv`: `/opt/vpn/vpn` persistently and
+  `/dev/shm/vpn.d/vpn` at runtime. The loader lives in `/opt/vpn/uep-loader`, the source in `plugins/vpn/core/`, the
+  Go module is `github.com/piecifra/vpn-for-vetro`, status output starts with `vpn:`, and the pinned helper is
+  `helpers/vpn-1.2.0.gz`. The `vpn` executable reports version `1.2.0`.
+- **State migration.** On the first install of this version, the Shard stops a running `nordtv` engine (direct or
+  loaded; also the pre-1.1.2 `/dev/shm/nordtv` form) and imports `/opt/nordtv/{config,token,log,profiles}` into
+  `/opt/vpn` without overwriting anything already there. The old folder is left untouched so going back to a 1.1.x
+  Shard still finds its settings. Tokens and WireGuard profiles need not be entered again. The legacy `/tmp/nordtv.*`
+  markers of versions through 1.1.1 remain recognised for cleanup.
+- **Compatibility names kept internally.** The TUN interface is still `nordtun`, the firewall chains
+  `NORDTV`/`NORDTV_DNS` and the routing table/fwmark unchanged. Those names are not user-visible; keeping them lets
+  `vpn down` remove rules left by older releases. The in-memory loader's private `NORDTV_LOADER*` environment markers
+  also remain.
+- The loader selection, `/sbin` PATH fix, and all earlier tunnel behaviour are unchanged from the validated 1.1.3
+  build described next.
+
+## What changed in 1.1.3 (as nordtv)
 
 - The Shard now installs a small in-memory loader (`helpers/uep-loader`, embedded in `loader-data.js`) and uses it
-  when a direct `nordtv version` probe fails to exit 0 and print `1.1.3`. The loader runs the same pinned `nordtv`
+  when a direct `vpn version` probe fails to exit 0 and print `1.1.3`. The loader runs the same pinned `vpn`
   through the TV's signed `/usr/bin/dotnet`, maps anonymous executable memory and jumps to it; it is not a kernel
   patch and only runs the SHA-256 pinned program. Both probes require the pinned version on stdout: the refusal can
   return exit status 0 in some Tizen shells (#49, #70), so the status alone is not a reliable test.
-- Under the loader the Shard starts `up` itself, because `nordtv start` re-execs `/proc/self/exe` (which is `dotnet`
+- Under the loader the Shard starts `up` itself, because `vpn start` re-execs `/proc/self/exe` (which is `dotnet`
   in that case). It applies the same settings, writes `ENABLED=1`, redirects the log, waits for the pid file and
   cleans up on failure. Before the first install it reports **preparing**, not refused.
 - **Every staged command exports `PATH` with `/usr/local/sbin:/usr/sbin:/sbin` first.** Some root agents, reported on
-  Tizen 10 in #70, provide only `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`. `nordtv` calls `ip`,
+  Tizen 10 in #70, provide only `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`. `vpn` calls `ip`,
   `iptables` and `ip6tables` by name, and the Shard's leftover check does too. With the in-memory loader working,
   the S99H then reached interface setup and failed with `exec: "ip": executable file not found in $PATH`; `/sbin/ip`
-  and `/usr/sbin/ip` were present. The exported value is inherited by a direct `nordtv`, through the loader into the
+  and `/usr/sbin/ip` were present. The exported value is inherited by a direct `vpn`, through the loader into the
   Go process, and by a daemon started with `setsid`. The original variables are kept after the sbin directories.
 - **End-to-end tested only on my Q60B (Tizen 6.5)**, with a split WireGuard profile and with a `noexec` tmpfs over
-  `/dev/shm/nordtv.d` to force the fallback; the loader installed from the bundle and was selected automatically.
+  `/dev/shm/vpn.d` to force the fallback; the loader installed from the bundle and was selected automatically.
   On firmware that really enforces signatures, reporters ran the loader's `version` command by hand and it printed
   `1.1.3` and exited 0 on a **Tizen 9 TV (#49)** and an **S99H on Tizen 10 (#70)**. The first 1.1.3 test bundle
   still showed "refused": the Shard had checked the direct probe's exit status, which those shells reported as 0.
@@ -76,13 +94,13 @@ Either way the home network (LAN) stays reachable, Vetro included: its own route
 Limits: IPv4 only (IPv6 addresses, DNS servers and `AllowedIPs` in a config are skipped, and IPv6 is blocked while
 the VPN is on; a server reachable only over IPv6 is refused), and one `[Peer]` per config. `PresharedKey`, `MTU`,
 `PersistentKeepalive` and a host-name `Endpoint` are supported (next section for when its address changes). With
-`PersistentKeepalive = 0` (or none), `nordtv` still sends keepalives until the first handshake, then stops.
+`PersistentKeepalive = 0` (or none), `vpn` still sends keepalives until the first handshake, then stops.
 
 ## When the connection stops working
 
-`nordtv` watches the WireGuard handshake, which a working tunnel renews every 2 minutes while it sends. The tunnel
+`vpn` watches the WireGuard handshake, which a working tunnel renews every 2 minutes while it sends. The tunnel
 counts as **stalled** when something was sent and no session answered it; the times below count from then. An
-idle tunnel is never stalled: with `PersistentKeepalive = 0` nothing is sent while nothing is used, and `nordtv`
+idle tunnel is never stalled: with `PersistentKeepalive = 0` nothing is sent while nothing is used, and `vpn`
 does not restart it. (When something is sent and gets no answer, it sends keepalives again until the tunnel
 answers, so a server coming back, or one that stays away, is seen.)
 
@@ -112,39 +130,39 @@ This Shard replaces **NordVPN** (id `nordvpn` 1.0.0), which is no longer in the 
 - **The id changes** from `nordvpn` to `vpn`, so Vetro sees a new Shard and does not update the old one.
 - **Switch NordVPN off, then remove it from the dashboard**, then install VPN. Do not run both: each would start the
   VPN.
-- **Your settings are kept:** the token, country, kill switch, "VPN on" and "Keep connected" live in `/opt/nordtv`,
+- **Your settings are kept:** the token, country, kill switch, "VPN on" and "Keep connected" live in `/opt/vpn`,
   not in the Shard, so VPN finds them and nothing has to be entered again. The first time, VPN replaces the old
   program (nordtv 1.0.0) with 1.1.3 (see below). If that download fails (for example the Wi-Fi is not up yet),
   VPN keeps using 1.0.0, shows **Update pending** in the tab, and tries again every 2 minutes until it works.
 - **Going back:** switching NordVPN on again puts nordtv 1.0.0 back (it installs the program it pins), so the fixes
   and the WireGuard profiles of 1.1 are gone until VPN installs 1.1.3 again.
-- **The old kill switch and DNS rules are removed:** switching NordVPN off runs `nordtv down`, which deletes them.
+- **The old kill switch and DNS rules are removed:** switching NordVPN off runs `vpn down`, which deletes them.
   If something was left anyway (for example the old program had crashed), VPN removes it within a minute or two of
-  starting, and `nordtv up` removes it before connecting (next section). To check by hand from the Shell Shard,
+  starting, and `vpn up` removes it before connecting (next section). To check by hand from the Shell Shard,
   with the VPN off: `iptables -n -L NORDTV`, `iptables -t nat -n -L NORDTV_DNS` and `ip6tables -n -L NORDTV` say
-  "No chain/target/match by that name", and `ip rule` has no line with `51820` (or `0xca6c`). `/opt/nordtv/nordtv
+  "No chain/target/match by that name", and `ip rule` has no line with `51820` (or `0xca6c`). `/opt/vpn/vpn
   down` removes anything that is left.
 
 ## If the VPN program crashes
 
-The kill switch is a set of firewall rules, so it outlives `nordtv` if the program dies. The TV cannot be left
+The kill switch is a set of firewall rules, so it outlives `vpn` if the program dies. The TV cannot be left
 without internet for long:
 
 - The **home network keeps working** in every case, so the dashboard can always reach Vetro and switch the VPN off.
 - **VPN on and Keep connected:** the Shard notices within a minute or two (it checks every 60 s) and runs
-  `nordtv start`. Since 1.1.1 `nordtv up`
+  `vpn start`. Since 1.1.1 `vpn up`
   first removes every rule left behind, then connects, so the API call and the server's DNS lookup are not blocked
   by the old kill switch. If connecting fails, nothing of it stays (no kill switch, normal internet), and the Shard
   tries again every 2 minutes.
-- **A start that does not connect is stopped, not left trying.** Since 1.1.2 `nordtv up` takes a lock
-  (`/dev/shm/nordtv.d/lock`) before anything else. So `nordtv down`, **VPN off** and **Reset** stop it even while it
+- **A start that does not connect is stopped, not left trying.** Since 1.1.2 `vpn up` takes a lock
+  (`/dev/shm/vpn.d/lock`) before anything else. So `vpn down`, **VPN off** and **Reset** stop it even while it
   is still waiting for the API or the server's address, and a second `up` refuses to start while one runs. One
-  started by `nordtv start` also gives up by itself after 40 s, removing what it set up. It never connects later,
+  started by `vpn start` also gives up by itself after 40 s, removing what it set up. It never connects later,
   kill switch included, after the VPN was switched off or the start reported a failure, even if `start` itself was
   killed.
 - **Keep connected off, or the VPN switched off:** nothing reconnects, so the Shard removes the leftover rules
-  itself (`nordtv down`) within a minute or two, and the TV is back on its normal connection.
-- **VPN off** in the tab and **switching the Shard off** both run `nordtv stop` / `down`, which remove every rule
+  itself (`vpn down`) within a minute or two, and the TV is back on its normal connection.
+- **VPN off** in the tab and **switching the Shard off** both run `vpn stop` / `down`, which remove every rule
   even when the program is not running.
 - The rules are kept in memory only, never saved: a full restart of the TV clears them too.
 
@@ -152,52 +170,52 @@ without internet for long:
 
 `exec`: creating a network interface, routes and firewall rules needs root, and so does running the VPN program.
 
-## The VPN program (`nordtv`)
+## The VPN program (`vpn`)
 
-Node cannot drive `/dev/net/tun` without native code, so the VPN itself is a separate program, `nordtv`, written
-in Go on userspace [wireguard-go](https://git.zx2c4.com/wireguard-go). Its full source is in [`nordtv/`](nordtv)
+Node cannot drive `/dev/net/tun` without native code, so the VPN itself is a separate program, `vpn`, written
+in Go on userspace [wireguard-go](https://git.zx2c4.com/wireguard-go). Its full source is in [`core/`](core)
 (also at [piecifra/nordtv](https://github.com/piecifra/nordtv)).
 
 - **Why it is not in the bundle:** the TV accepts bundles of text only, at most 512 KiB; the program is 3 MB
-  compressed. It is kept in this catalog instead, as [`helpers/nordtv-1.1.3.gz`](../../helpers), next to its source.
-  The file of an earlier build stays there for as long as a published version of this Shard pins it.
-- **Checked by CI:** on every pull request and push, the catalog's CI runs `go test` in `nordtv/`, builds it with
+  compressed. It is kept in this catalog instead, as [`helpers/vpn-1.2.0.gz`](../../helpers), next to its source.
+  Earlier `nordtv-1.1.2.gz` and `nordtv-1.1.3.gz` stay because published 1.1.x Shards pin them.
+- **Checked by CI:** on every pull request and push, the catalog's CI runs `go test` in `core/`, builds it with
   the command below (Go 1.26.0, set up with `actions/setup-go`), and fails unless the result is byte for byte the
-  binary inside `helpers/nordtv-1.1.3.gz` and that file's SHA-256 is the one pinned in `index.js` and written here.
+  binary inside `helpers/vpn-1.2.0.gz` and that file's SHA-256 is the one pinned in `index.js` and written here.
 - **The loader source:** in [`helpers/uep-loader`](../../helpers/uep-loader); `./build.sh` prints the DLL and
   runtimeconfig hashes and the two base64 strings, which go into `plugins/vpn/loader-data.js`. The catalog CI does
   not rebuild the embedded loader yet; rebuild it when changing `Program.cs` or `thunk.c`.
-- **Where the TV gets it:** if `/opt/nordtv/nordtv` is missing, or was installed from another build (for example
-  1.0.0 by the NordVPN Shard), the Shard downloads
-  `https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/nordtv-1.1.3.gz` and installs it
-  **only if its SHA-256 is `8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6`**, pinned in
+- **Where the TV gets it:** if `/opt/vpn/vpn` is missing, or was installed from another build, the Shard first
+  imports the old `nordtv` state (see 1.2.0 above), then downloads
+  `https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/vpn-1.2.0.gz` and installs it
+  **only if its SHA-256 is `d16088ef23ffa3a8065c9dfe63ad627c186d853682e971464da7f91b39e41aea`**, pinned in
   `index.js`. A file with any other hash is deleted and nothing is installed.
 - **Rebuild it yourself:** Go 1.26.0 (any Go 1.21 or later fetches it by itself through `GOTOOLCHAIN`), from
-  `nordtv/`:
+  `core/`:
 
   ```sh
   GOTOOLCHAIN=go1.26.0 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOFLAGS=-mod=readonly \
-    go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /tmp/nordtv-armv7 .
-  shasum -a 256 /tmp/nordtv-armv7                       # d76b31d08b6cc4796f7fb94d462aef374708b6318c91d6b5f9ad717a5bd167f9
-  gzip -9 -n -c /tmp/nordtv-armv7 | shasum -a 256       # 8a14776732998247fe9f9bfcb061c637a257110e5c537ad39eeaab3a0f5a01e6
+    go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /tmp/vpn-armv7 .
+  shasum -a 256 /tmp/vpn-armv7                          # 8c407bf1e129e14c01ce306f7e313b766a4f8df1a18a20acb3753d77e44f8901
+  gzip -9 -n -c /tmp/vpn-armv7 | shasum -a 256          # d16088ef23ffa3a8065c9dfe63ad627c186d853682e971464da7f91b39e41aea
   ```
 
   The first hash is the program itself. The second depends on the gzip in use as well (it was made with the one
   in macOS); CI compares the program and checks the `.gz` against the pinned hash.
-- **How it runs:** the Shard keeps it in `/opt/nordtv` and first copies it to `/dev/shm/nordtv.d/nordtv`, because
-  older TVs run it from there. `/dev/shm` is writable by everyone, so `/dev/shm/nordtv.d` is used only as a real
+- **How it runs:** the Shard keeps it in `/opt/vpn` and first copies it to `/dev/shm/vpn.d/vpn`, because
+  older TVs run it from there. `/dev/shm` is writable by everyone, so `/dev/shm/vpn.d` is used only as a real
   folder owned by root with mode `0700`: anything else found there (a file, a link, a folder of another user) is
-  removed and the folder made again. The copy is made inside it, and the lock and pid files of `nordtv` live there
+  removed and the folder made again. The copy is made inside it, and the lock and pid files of `vpn` live there
   too (up to 1.1.1: a fixed `/dev/shm/nordtv.new` and `/tmp/nordtv.pid`). If that copy's `version` probe does not
-  exit 0 with `1.1.3` on stdout, the Shard uses the in-memory loader described next. The exit status alone is not
+  exit 0 with `1.2.0` on stdout, the Shard uses the in-memory loader described next. The exit status alone is not
   enough: some Tizen shells return 0 for the refused exec.
 - **The in-memory fallback:** `helpers/uep-loader` (source) builds the two small files that the bundle carries as
   `loader-data.js` (gzip+base64, about 10 KiB): `uep-loader.dll`, a managed assembly, and its runtimeconfig. The
-  Shard installs them under `/opt/nordtv/uep-loader`, checks both SHA-256 values, and uses them only when the direct
+  Shard installs them under `/opt/vpn/uep-loader`, checks both SHA-256 values, and uses them only when the direct
   probe does not report the pinned version. The loader is accepted only when its own `version` probe exits 0 and
-  prints the pinned version as well. The signed `/usr/bin/dotnet` loads the assembly; it reads `/opt/nordtv/nordtv` as
+  prints the pinned version as well. The signed `/usr/bin/dotnet` loads the assembly; it reads `/opt/vpn/vpn` as
   data, checks the pinned program SHA-256, maps anonymous executable memory at the ELF's link base, copies the image
-  and jumps to its entry point. The Go program keeps its own `/dev/shm/nordtv.d` lock and pid files. `/dev/shm/nordtv.d/loader`
+  and jumps to its entry point. The Go program keeps its own `/dev/shm/vpn.d` lock and pid files. `/dev/shm/vpn.d/loader`
   marks the choice for the current boot. The loader needs .NET 3.1 or later (the TV's root agent already uses .NET
   3.1; the runtimeconfig rolls forward to a newer major version).
 - Any change to the binary gets a new file in `helpers/`, a new hash and a new version of this Shard.
@@ -208,18 +226,18 @@ All through `ctx.execute`, as root.
 
 | When | Command | Why |
 | --- | --- | --- |
-| before every command below | `PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH`; `umask 077`; `chmod 700 /opt/nordtv`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/nordtv/nordtv` and `/opt/nordtv/profiles`; `stat -c %u /dev/shm/nordtv.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/nordtv/nordtv` and `/dev/shm/nordtv.d/nordtv`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/nordtv.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/nordtv.d/loader` exists, `dotnet /opt/nordtv/uep-loader/uep-loader.dll --sha256 <program hash> /opt/nordtv/nordtv`; after a new copy, or while `/dev/shm/nordtv.d/refused` exists, `nordtv version` once directly and requires exit 0 with `1.1.3` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | put the system administration directories first so `nordtv`, the loader and the Shard's `iptables` / `ip` checks find networking tools even when the root agent's `PATH` omits them (#70); keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
-| 15 s after the Shard starts, then every 2 minutes while it has not worked, and on **Download and install**; one at a time, never during another change | `mkdir -p /opt/nordtv/uep-loader`; unless `uep-loader.dll` and `uep-loader.runtimeconfig.json` match their pinned SHA-256: `base64 -d \| gunzip` the embedded DLL into a new file, `base64 -d` the config, check both SHA-256s, `chmod 600`, `mv`; remove the `loader` and `refused` markers; `mkdir -p /opt/nordtv`; if the binary or its pinned hash is missing: `find` removes leftovers of an interrupted install older than 5 minutes; `mktemp` twice in `/opt/nordtv`, `curl -fsSL --max-time 90` the URL above into the first, `sha256sum` check of that file, `gunzip` of that same file into the second, `chmod 700`, `mv` to `/opt/nordtv/nordtv`, write the hash to `/opt/nordtv/.source` | install the in-memory fallback, then the pinned binary (nothing is downloaded when it is already there) |
-| page opens, **Refresh**, every 60 s | `cat /opt/nordtv/.source`, `vpnrun state` (page: `vpnrun status -json`) | read the state and the profiles (never their keys), and whether the pinned binary is the one installed; `status` also asks NordVPN for the public IP |
+| before every command below | `PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH`; `umask 077`; `chmod 700 /opt/vpn`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/vpn/vpn` and `/opt/vpn/profiles`; `stat -c %u /dev/shm/vpn.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/vpn/vpn` and `/dev/shm/vpn.d/vpn`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/vpn.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/vpn.d/loader` exists, `dotnet /opt/vpn/uep-loader/uep-loader.dll --sha256 <program hash> /opt/vpn/vpn`; after a new copy, or while `/dev/shm/vpn.d/refused` exists, `vpn version` once directly and requires exit 0 with `1.1.3` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | put the system administration directories first so `vpn`, the loader and the Shard's `iptables` / `ip` checks find networking tools even when the root agent's `PATH` omits them (#70); keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
+| 15 s after the Shard starts, then every 2 minutes while it has not worked, and on **Download and install**; one at a time, never during another change | `mkdir -p /opt/vpn/uep-loader`; unless `uep-loader.dll` and `uep-loader.runtimeconfig.json` match their pinned SHA-256: `base64 -d \| gunzip` the embedded DLL into a new file, `base64 -d` the config, check both SHA-256s, `chmod 600`, `mv`; remove the `loader` and `refused` markers; `mkdir -p /opt/vpn`; if the binary or its pinned hash is missing: `find` removes leftovers of an interrupted install older than 5 minutes; `mktemp` twice in `/opt/vpn`, `curl -fsSL --max-time 90` the URL above into the first, `sha256sum` check of that file, `gunzip` of that same file into the second, `chmod 700`, `mv` to `/opt/vpn/vpn`, write the hash to `/opt/vpn/.source` | install the in-memory fallback, then the pinned binary (nothing is downloaded when it is already there) |
+| page opens, **Refresh**, every 60 s | `cat /opt/vpn/.source`, `vpnrun state` (page: `vpnrun status -json`) | read the state and the profiles (never their keys), and whether the pinned binary is the one installed; `status` also asks NordVPN for the public IP |
 | country list (NordVPN only) | `vpnrun countries` | names for the country picker |
 | a setting changes | `vpnrun set provider nordvpn\|wireguard` / `set profile NAME` / `set country CC` / `set killswitch on\|off` / `set autostart on\|off`, then the start of **VPN on** when the VPN is on | apply the setting; provider, profile, country and kill switch reconnect |
-| **VPN on** / **VPN off** | direct: `nordtv start` / `nordtv stop`. Loader: `touch` and `sed` set `ENABLED=1`, `setsid dotnet /opt/nordtv/uep-loader/uep-loader.dll --sha256 <program hash> /opt/nordtv/nordtv up -deadline 40s ... > /opt/nordtv/log 2>&1 &`, wait up to 45 s for `/dev/shm/nordtv.d/pid`; on failure `nordtv down` and `tail` the log / `nordtv stop` | `stop` also saves "VPN off". Under the loader, `nordtv start` cannot re-exec itself (`/proc/self/exe` is `dotnet`), so the Shard starts `up` with the same settings |
-| **Save and check token** | `cat HANDOFF > /opt/nordtv/token.new`, `mv` to `/opt/nordtv/token`, `rm -f HANDOFF`, `vpnrun verify` | store the token and check it with NordVPN |
-| **Save profile** | `vpnrun profile add NAME < HANDOFF`, `rm -f HANDOFF` | `nordtv` checks the config and saves it as `/opt/nordtv/profiles/NAME.conf` |
+| **VPN on** / **VPN off** | direct: `vpn start` / `vpn stop`. Loader: `touch` and `sed` set `ENABLED=1`, `setsid dotnet /opt/vpn/uep-loader/uep-loader.dll --sha256 <program hash> /opt/vpn/vpn up -deadline 40s ... > /opt/vpn/log 2>&1 &`, wait up to 45 s for `/dev/shm/vpn.d/pid`; on failure `vpn down` and `tail` the log / `vpn stop` | `stop` also saves "VPN off". Under the loader, `vpn start` cannot re-exec itself (`/proc/self/exe` is `dotnet`), so the Shard starts `up` with the same settings |
+| **Save and check token** | `cat HANDOFF > /opt/vpn/token.new`, `mv` to `/opt/vpn/token`, `rm -f HANDOFF`, `vpnrun verify` | store the token and check it with NordVPN |
+| **Save profile** | `vpnrun profile add NAME < HANDOFF`, `rm -f HANDOFF` | `vpn` checks the config and saves it as `/opt/vpn/profiles/NAME.conf` |
 | **Remove** (a profile) | `vpnrun profile remove NAME` | delete it; the profile in use while connected cannot be removed |
-| **Reset VPN** | `vpnrun stop`, then `rm -f /opt/nordtv/token /opt/nordtv/token.new /opt/nordtv/config /opt/nordtv/log` and `rm -rf /opt/nordtv/profiles` | back to a fresh install; the binary and `.source` stay, so nothing is downloaded again |
+| **Reset VPN** | `vpnrun stop`, then `rm -f /opt/vpn/token /opt/vpn/token.new /opt/vpn/config /opt/vpn/log` and `rm -rf /opt/vpn/profiles` | back to a fresh install; the binary and `.source` stay, so nothing is downloaded again |
 | every 60 s, only when "VPN on" and "Keep connected" are saved, the provider has what it needs (a token, or a valid chosen profile) and the tunnel is down and not connecting | the start of **VPN on** | reconnect after a restart or a drop; a failed start waits 2 minutes |
-| every 60 s, when it will not reconnect (VPN off, Keep connected off, or nothing to connect with) and the tunnel is down and not connecting | `iptables -n -L NORDTV`, `iptables -t nat -n -L NORDTV_DNS`, `ip6tables -n -L NORDTV`, `ip rule`; only if one of them shows nordtv's rules and no `nordtv up` is starting (`/proc/*/cmdline`, direct or loader): `vpnrun down` | remove what a crashed `nordtv` left, so its kill switch cannot keep the TV offline |
+| every 60 s, when it will not reconnect (VPN off, Keep connected off, or nothing to connect with) and the tunnel is down and not connecting | `iptables -n -L NORDTV`, `iptables -t nat -n -L NORDTV_DNS`, `ip6tables -n -L NORDTV`, `ip rule`; only if one of them shows vpn's rules and no `vpn up` is starting (`/proc/*/cmdline`, direct or loader): `vpnrun down` | remove what a crashed `vpn` left, so its kill switch cannot keep the TV offline |
 | the Shard is switched off | `vpnrun down` | stop the VPN and remove everything it created, keeping "VPN on" saved so it comes back with the Shard; Vetro 0.7.1 and later wait for it before starting the Shard again |
 | the root agent connects (Vetro 0.7.1 and later tell the Shard) | the check of the 60 s row, 1 s later | reconnect soon after a restart of the TV, without waiting for the next minute |
 
@@ -228,13 +246,13 @@ command line.** Every command above reaches the root agent as `sh -c TEXT`, and 
 that text in `/proc` while it runs (the base64 around it in VPN 1.1.0 only encoded it). So the Shard writes them to
 `HANDOFF`, a new file in its own folder (`handoff-` and 32 random hex digits, mode 600, created only if it does not
 exist), and the command reads and deletes it; the Shard deletes it again when the command returns, and removes any
-left by a crash when it starts. Inside `nordtv`, the commands that change the
+left by a crash when it starts. Inside `vpn`, the commands that change the
 system are only `ip addr/link/route/rule`, `iptables` and `ip6tables` (next section). Nothing else on the TV is
 changed: no system DNS setting or file, only the redirect rules below.
 
 ## What it changes on the TV
 
-All of it is done as root by `nordtv`, and all of it is in memory. While the VPN runs:
+All of it is done as root by `vpn`, and all of it is in memory. While the VPN runs:
 
 - a `nordtun` interface and policy routing like `wg-quick`: `ip rule` entries at priority 31000/31001, fwmark
   51820, and in table 51820 a default route (full tunnel) or the profile's `AllowedIPs` (split). The home network
@@ -248,7 +266,7 @@ All of it is done as root by `nordtv`, and all of it is in memory. While the VPN
   the tunnel is rejected, so nothing leaks if the tunnel drops. **While the VPN is down but still on, the TV has no
   internet until it reconnects**; the LAN keeps working. Switch it off in the tab; a crash is covered above.
 
-`nordtv down` / `stop` (and switching the Shard off) remove all of it: on the tested TV, `ip rule`, table 51820, the
+`vpn down` / `stop` (and switching the Shard off) remove all of it: on the tested TV, `ip rule`, table 51820, the
 interfaces and the `iptables` / `ip6tables` rules were byte-for-byte identical to before the VPN started.
 
 ## Network
@@ -265,13 +283,13 @@ Nothing is sent anywhere else, and nothing about the TV, the user or the network
 
 ## Data it keeps
 
-`/opt/nordtv`, root only (folders `0700`, files `0600`, binary `0700`): `config` (provider, profile, country, kill
+`/opt/vpn`, root only (folders `0700`, files `0600`, binary `0700`): `config` (provider, profile, country, kill
 switch, "VPN on", "Keep connected"), `token` (the NordVPN access token), `profiles/NAME.conf` (the WireGuard
-configs, keys included), `log`, `.source` (hash of the installed `.gz`), `nordtv`; `/opt/nordtv/uep-loader` (root only,
-folder `0700`, files `0600`): `uep-loader.dll` and `uep-loader.runtimeconfig.json`. `/dev/shm/nordtv.d`, root only,
-in memory: `nordtv` (the running copy), `lock`, `pid`, `server`, `mode`, `loader` while the in-memory path is
+configs, keys included), `log`, `.source` (hash of the installed `.gz`), `vpn`; `/opt/vpn/uep-loader` (root only,
+folder `0700`, files `0600`): `uep-loader.dll` and `uep-loader.runtimeconfig.json`. `/dev/shm/vpn.d`, root only,
+in memory: `vpn` (the running copy), `lock`, `pid`, `server`, `mode`, `loader` while the in-memory path is
 selected, and `refused` while both paths are refused. The Shard does not use `ctx.config`. Removing the Shard leaves
-`/opt/nordtv`: use **Reset VPN** first to delete the token and the profiles, or `rm -rf /opt/nordtv` to remove
+`/opt/vpn`: use **Reset VPN** first to delete the token and the profiles, or `rm -rf /opt/vpn` to remove
 everything.
 
 ## Tested
@@ -281,7 +299,7 @@ ARMv7, Vetro 0.5.0 for the earlier runs and Vetro 0.7.4 for the loader runs, the
 models and Tizen versions are untested end to end**; the field checks on firmware that enforces signatures are listed
 below.
 
-**Firmware that refuses unsigned programs is not supported by catalog releases through 1.1.1.** `nordtv` does not
+**Firmware that refuses unsigned programs is not supported by catalog releases through 1.1.1.** `vpn` does not
 run there: the reports are the **QN85F (2025)** in [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
 [vetro#364](https://github.com/andrearicci93/vetro/issues/364), a **QN85D on Tizen 8** and a Tizen 9 report from
 @BennoGAP ([comment](https://github.com/andrearicci93/vetro-plugins/issues/49#issuecomment-7272069017)) in the same
@@ -307,7 +325,7 @@ routes:
 - the same server through a dynamic-DNS name did not answer from inside the LAN (the router does no hairpin NAT),
   which is why the note above exists.
 
-**A crash of `nordtv`** (killed with `kill -9`), on the same TV, NordVPN with the kill switch, nordtv 1.1.1:
+**A crash of `vpn`** (killed with `kill -9`), on the same TV, NordVPN with the kill switch, nordtv 1.1.1:
 
 - Keep connected on: the TV was offline (LAN reachable), and the Shard reconnected 32 s later with the kill switch
   back, IP protected.
@@ -317,17 +335,17 @@ routes:
 **nordtv 1.1.2**, on the same TV (Vetro in safe mode, the binary run by hand and through the Shard's own shell
 scripts):
 
-- NordVPN with the kill switch, and the `nas-lan` WireGuard profile: connected; after `nordtv down` the routes,
+- NordVPN with the kill switch, and the `nas-lan` WireGuard profile: connected; after `vpn down` the routes,
   rules, interfaces and `iptables` / `ip6tables` rules were identical to before (compared by checksum);
 - with the tunnel cut (its UDP dropped): a plain lookup of a dynamic-DNS name failed after 10 s, and
-  `nordtv lookup NAME:51820` found it in 0.2 s, leaving no rule behind;
-- `nordtv start` with a server name that never resolves: the `up` gave up after 40 s by itself and removed what it
-  had set; with `start` killed after 5 s, the same; `nordtv down` while it was connecting stopped it at once; a
+  `vpn lookup NAME:51820` found it in 0.2 s, leaving no rule behind;
+- `vpn start` with a server name that never resolves: the `up` gave up after 40 s by itself and removed what it
+  had set; with `start` killed after 5 s, the same; `vpn down` while it was connecting stopped it at once; a
   second `up` while one ran was refused;
 - an `up` of 1.1.1 still running (no lock, pid in `/tmp`): shown as running, a new `up` refused, stopped by the new
   `down`; a planted `/tmp/nordtv.pid` naming another process was ignored;
 - the install script: a wrong hash refused and nothing left; two installs at once both ended with the pinned
-  binary and no temporary file left; a link or a folder of another user planted at `/dev/shm/nordtv.d` replaced
+  binary and no temporary file left; a link or a folder of another user planted at `/dev/shm/vpn.d` replaced
   by root's `0700` folder.
 
 **nordtv 1.1.3 and VPN 1.1.1**, on the same TV, now on Vetro 0.7.0 (the binary run by hand, the Shard installed
@@ -340,25 +358,25 @@ from its bundle), with a split copy of the `nas-lan` profile (`AllowedIPs = 10.8
   the server (the probing keepalives stopped);
 - the server's replies dropped while traffic was sent: after 3 minutes stalled the redirect was removed ("DNS back
   to the TV's own servers"), and 15 s after the replies came back the tunnel answered and the redirect returned;
-- after `nordtv down` the routes, rules, interfaces and firewall rules were identical to before (checksum);
-- a profile saved from the Shard: its text reached `nordtv` through the handoff file, which was gone afterwards.
+- after `vpn down` the routes, rules, interfaces and firewall rules were identical to before (checksum);
+- a profile saved from the Shard: its text reached `vpn` through the handoff file, which was gone afterwards.
 
 **VPN 1.1.2**, on the same TV, on Vetro 0.7.4 (the Shard installed from its bundle):
 
-- a TV that refuses the program, simulated with a `noexec` tmpfs over `/dev/shm/nordtv.d` (exit code 126, as the
+- a TV that refuses the program, simulated with a `noexec` tmpfs over `/dev/shm/vpn.d` (exit code 126, as the
   signature check gives): the tab showed the refusal, **VPN on** and a setting change were refused with it, nothing
   was started, and the marker was there; with the mount gone, and with a marker planted by hand, the next command ran
-  `nordtv` once, removed the marker and read the state as before;
+  `vpn` once, removed the marker and read the state as before;
 - after a restart of the TV, the Shard's first command ran 3 s after the root agent connected (`onAgent`);
-- a new copy of the program in `/dev/shm/nordtv.d`: checked once, then used as before.
+- a new copy of the program in `/dev/shm/vpn.d`: checked once, then used as before.
 
 **VPN 1.1.3 and the in-memory loader**, on the same TV on Vetro 0.7.4, through the Shard's own scripts and root
 agent, with a split WireGuard profile whose endpoint was a documentation address (`192.0.2.1:51820`):
 
-- `/opt/nordtv/nordtv` directly: `Operation not permitted`, exit 126, `dmesg` `fsname:vdfs`; the loader ran
+- `/opt/vpn/vpn` directly: `Operation not permitted`, exit 126, `dmesg` `fsname:vdfs`; the loader ran
   `version`, `state` and `status -json` from the same file;
 - the Shard installed the loader, checks its two SHA-256 values, selected it after the direct 126, set a setting,
-  started `up` from the loader, saw `/dev/shm/nordtv.d/pid` after a few seconds, showed `running` with the split
+  started `up` from the loader, saw `/dev/shm/vpn.d/pid` after a few seconds, showed `running` with the split
   mode and the public IP, and `vpnrun stop` removed the interface and rules;
 - a wrong `--sha256` was refused (`sha256 mismatch`, exit 3); the loader only runs the pinned program.
 
@@ -366,7 +384,7 @@ agent, with a split WireGuard profile whose endpoint was a documentation address
 
 - a reporter's Tizen 9 TV ran the loader by hand with `UEP_LOADER_DEBUG=1`; it printed `1.1.3` and the loader's
   debug lines and exited 0. With the `loader` marker created by hand the VPN tab worked; a full tunnel test was not
-  possible because that reporter's WireGuard endpoint is IPv6-only, which `nordtv` does not support.
+  possible because that reporter's WireGuard endpoint is IPv6-only, which `vpn` does not support.
 - an S99H on Tizen 10 (kernel 5.4.261, aarch64 with 32-bit userland) ran the same command: `1.1.3`, normal debug
   lines, `status=0`. NordVPN was selected in the tab.
 - on both TVs the first 1.1.3 test bundle still said refused. The direct exec failed with *Operation not permitted*,
@@ -376,18 +394,22 @@ agent, with a split WireGuard profile whose endpoint was a documentation address
 - with that correction on the S99H (build from commit `68ee984`), the refusal disappeared and the Shard selected the
   loader by itself. It then reached WireGuard interface setup and failed there with
   `ip addr add 10.2.0.2/32 dev nordtun: exec: "ip": executable file not found in $PATH`. The Shell Shard's `PATH`
-  was `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`; `/sbin/ip` and `/usr/sbin/ip` both existed. This
-  build exports the sbin directories ahead of the inherited `PATH` for every staged command, and a test checks the
-  exported value with the reporter's `PATH` and with an empty one. **A connection on the affected TV is still
-  unreported**; the S99H has not yet run this updated bundle.
-- **not yet reported working on the QN85F, QN85D or S90H**, and not yet confirmed end to end by a reporter on the
-  Tizen 9 TV after the probe correction.
+  was `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`; `/sbin/ip` and `/usr/sbin/ip` both existed. The
+  Shard now exports the sbin directories ahead of the inherited `PATH` for every staged command, and a test checks
+  the exported value with the reporter's `PATH` and with an empty one.
+- **confirmed connected on the S99H:** with the final 1.1.3 test build from commit `cdcff8e` (then still named
+  `nordtv`), the reporter confirmed the `PATH` fix was installed, the loader was selected automatically, and the
+  VPN connected through their `wg-GR-9` WireGuard profile. They later saw the VPN switch off once, before enabling
+  **Keep connected**, and were collecting logs if it recurs; that is a separate connection-lifecycle question.
+- **not yet confirmed end to end on the QN85F, QN85D or S90H**, or on the Tizen 9 TV with the corrected probe.
+  Version 1.2.0 changes executable and state names, not loader or tunnel mechanics; its rename/migration tests run
+  off the TV, and the new-name bundle still needs a check on a signature-enforcing TV.
 
 **Both:**
 
 - after every stop, `ip rule`, the routes, the interfaces and the `iptables` / `ip6tables` rules were identical to
   before; switching the Shard off took the VPN down;
-- configs refused by `nordtv`: no IPv4 address or IPv4 `AllowedIPs`, an IPv6 endpoint, two peers, bad keys, a bad
+- configs refused by `vpn`: no IPv4 address or IPv4 `AllowedIPs`, an IPv6 endpoint, two peers, bad keys, a bad
   MTU, a missing endpoint or port (Go tests); bad profile names (on the TV and in the tests);
 - off the TV: the binary download (installed only with the pinned hash, any other file refused), the leftover
   cleanup after a crash (stubbed `iptables` / `ip` in a real shell), the reset, the stall rules (Go tests), the handoff file (never on a command line, mode 600, removed), and the
