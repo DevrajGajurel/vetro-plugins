@@ -147,7 +147,14 @@ Samsung S93 (Tizen 9, firmware T-PTMCDEUC-2220.4), Vetro 0.7.5 and 0.7.6, its So
   page in the dashboard);
 - the .NET Core 3.1 `irtool.dll` (it runs on 3.1.3 there too) against the .NET 6 one, five frames each: NEC, Samsung36
   and Sony12 sent and read back complete and decoded exactly by both;
-- the IR log opens paused: the receiver and the sniffer start only after Start and stop after Pause.
+- the IR log opens paused: the receiver and the sniffer start only after Start and stop after Pause;
+- 0.15.4: send and echo, the receiver stopping 1.4 s after Pause, the search across the four databases, devices of
+  Harmony, Xiaomi and irdb, Find, a phone page over HTTPS with a key press, the page in the dashboard.
+
+0.15.4 was also run off the TV with a stand-in for Vetro (`tests/shard.test.cjs` in
+[sSpeaker/vetro-ir](https://github.com/sSpeaker/vetro-ir): every route, 67 checks, 88 with downloads) on Node 4.4.7,
+12.4.0 and 22. On Node 4.4.7 the downloads ran with the certificate check off, for the test only: that Node's own
+2016 CA list does not know GitHub's chain. What a TV with Node 4.4 trusts was not checked.
 
 Samsung Q80A (Tizen 6.0, firmware 2310.0, .NET Core 3.1.3), `irtool.dll` alone, run by hand (the Shard itself, its
 page, the card and the smart remote's IR LED were not tried there):
@@ -156,4 +163,4 @@ page, the card and the smart remote's IR LED were not tried there):
   values), one bit misread in one of the two long frames;
 - commands captured from an air conditioner's own remote, sent from the TV, and the air conditioner obeyed them.
 
-Not tried: other TV models or remotes. The Control center card was not checked on the TV.
+Not tried: other TV models or remotes, a TV with Node 4.4. The Control center card was not checked on the TV.
