@@ -204,6 +204,23 @@ function onPortNow(list, port, now) {
     return !!list && now - list.at < FRESH_MS && list.current === 12 + port;
 }
 
+// A device added by hand has no CEC: the TV never names it as the active device, and it goes on naming the CEC device
+// that was active before, because nobody tells it. m is the device OK opened last: { key, port, at, stale } (key null:
+// none). Only a read asked for after that OK counts. The TV on another input forgets m. The name the TV gives on the
+// first such read is the stale one; while it stays (or goes away) m's device is the one shown, and a different name
+// means a CEC device took over. Returns whether m's device is shown; the row of m.stale is then not the active one.
+function manualShown(m, l) {
+    if (!m.key || !l || !(l.asked >= m.at)) return false;
+    if (l.current !== 12 + m.port) { m.key = null; return false; }
+    var name = l.active || '';
+    if (m.stale === undefined) m.stale = name;
+    else if (name !== m.stale) {
+        if (name) { m.key = null; return false; }
+        m.stale = '';
+    }
+    return true;
+}
+
 module.exports = function (ctx) {
     var VALUE_MODES = ['port', 'active', 'none'];
     var cfg = { audio: false, hide: [], labels: {}, bus: DEFAULT_BUS, order: [], value: 'port', tvRow: false, unplugged: false, remember: true, fallback: true, known: {}, manual: [] };
@@ -211,7 +228,7 @@ module.exports = function (ctx) {
     var reading = null;        // shared in-flight read
     var rowAction = {};        // row id -> { kind: 'cec', name } | { kind: 'hdmi', port }
     var last = { at: 0, ok: null, note: '' };
-    var lastManual = null;     // key of the device added by hand that OK opened last
+    var man = { key: null, port: 0, at: 0, stale: undefined };   // the device added by hand that OK opened last (manualShown)
 
     var TOOL_DIR = ctx.dir + '/tool', DLL = TOOL_DIR + '/cecspy.dll';
     var LOG = ctx.dir + '/cec.log', KEEP = ctx.dir + '/cec.keepalive';
@@ -268,8 +285,10 @@ module.exports = function (ctx) {
 
     function read() {
         if (reading) return reading;
+        var asked = Date.now();
         reading = exec(listScript(), 15000).then(function (out) {
             var l = parseList(out);
+            l.asked = asked;
             l.at = Date.now();
             cache = l;
             try { rememberDevices(l); } catch (e) { /* config not writable: rows still show */ }
@@ -282,12 +301,13 @@ module.exports = function (ctx) {
     // Every input the card may show, in order: CEC devices, then direct HDMI ports. key is stable (hide list, labels).
     function items(l) {
         var list = [], seen = {}, cecPorts = {};
+        var shown = manualShown(man, l);
         l.devices.forEach(function (d) {
             if (/^TV\b/.test(d.type)) return;
             if (d.port) cecPorts[d.port] = true;
             if (!cfg.audio && /AUDIO_SYSTEM/.test(d.type)) return;
             seen['cec:' + d.name] = true;
-            list.push({ key: 'cec:' + d.name, kind: 'cec', name: d.name, type: d.type, port: d.port, active: d.name === l.active, present: true });
+            list.push({ key: 'cec:' + d.name, kind: 'cec', name: d.name, type: d.type, port: d.port, active: d.name === l.active && !(shown && d.name === man.stale), present: true });
         });
         if (cfg.remember) Object.keys(cfg.known).forEach(function (k) {
             var d = cfg.known[k];
@@ -297,10 +317,8 @@ module.exports = function (ctx) {
             list.push({ key: k, kind: 'cec', name: d.name, type: d.type || '', port: d.port || null, active: false, present: false });
         });
         cfg.manual.forEach(function (m) {
-            // Without CEC the TV cannot tell: active while the TV stays on the port it was opened on and no CEC device took over.
             var port = physAddr(m.addr).port, key = 'man:' + m.addr;
-            list.push({ key: key, kind: 'manual', name: m.name, type: 'Manual', port: port, addr: m.addr,
-                active: lastManual === key && l.current === 12 + port && !l.active, present: true });
+            list.push({ key: key, kind: 'manual', name: m.name, type: 'Manual', port: port, addr: m.addr, active: shown && man.key === key, present: true });
         });
         directPorts(l, cecPorts, cfg.unplugged).forEach(function (p) {
             list.push({ key: 'hdmi' + p.port, kind: 'hdmi', name: p.name, type: 'HDMI', port: p.port, active: l.current === p.sourceType, present: p.connected });
@@ -357,10 +375,18 @@ module.exports = function (ctx) {
         return ok ? { ok: true } : { ok: false, note: 'The TV refused ' + label + ' (' + detail + ')' };
     }
 
-    // ConnectToDevice; when the TV refuses (it does not know the device now) and fallback is on, the device's HDMI port.
+    // ConnectToDevice: i 1 = the TV sent <Set Stream Path>, i 0 = it already names the device as active and sent nothing,
+    // anything else = refused (it does not know the device now): then, with fallback on, the device's HDMI port.
     function connect(name, label, port) {
         return exec(BUSCTL + ' ConnectToDevice s ' + shq(name) + ' 2>&1', 10000).then(function (out) {
             var o = out.trim();
+            if (/^i 0$/.test(o)) {
+                // The TV names this device as the active one already and sends nothing. After a device added by hand that is
+                // stale: the switch is on the other input. <Request Active Source> makes the device say <Active Source>
+                // again, and a CEC switch follows that. Harmless when the device really is the one shown.
+                try { sendFrame([0x0F, 0x85]); } catch (e) { return done(false, label || name, String(e.message || e).slice(0, 40)); }
+                return done(true, label || name);
+            }
             if (/^i 1$/.test(o) || !cfg.fallback || !(port >= 1 && port <= 4)) return done(/^i 1$/.test(o), label || name, o.slice(0, 40));
             return openPort(port, (label || name) + ' (HDMI ' + port + ', the TV does not see it now)');
         });
@@ -399,14 +425,14 @@ module.exports = function (ctx) {
                 return wait(RESEND_MS);
             }).then(function () {
                 sendFrame(frame);
-                lastManual = 'man:' + pa.text;
+                man = { key: 'man:' + pa.text, port: pa.port, at: Date.now(), stale: undefined };
                 return done(true, label + ' (' + pa.text + ')');
             });
         }).catch(function (e) { return done(false, label, String(e.message || e).slice(0, 40)); });
     }
 
     function run(a) {
-        if (a.kind !== 'manual') lastManual = null;
+        if (a.kind !== 'manual') man.key = null;
         if (a.kind === 'hdmi') return openPort(a.port, a.name);
         if (a.kind === 'tv') return openTv();
         if (a.kind === 'manual') return openManual(a.addr, a.name);
@@ -436,6 +462,8 @@ module.exports = function (ctx) {
         fs.writeFileSync(TOOL_DIR + '/cecspy.runtimeconfig.json', fs.readFileSync(path.join(__dirname, 'cecspy.runtimeconfig.json')));
     }
 
+    function logSize() { try { return fs.statSync(LOG).size; } catch (e) { return 0; } }
+
     function keepAlive() { try { fs.writeFileSync(KEEP, String(Date.now())); } catch (e) { /* folder gone */ } }
 
     function appendLog(line) {
@@ -457,7 +485,13 @@ module.exports = function (ctx) {
         sniff.wanted = true;
         sniff.error = null;
         sniff.startedAt = Date.now();
-        return exec(script, 10000).then(function (out) { return { ok: true, state: out.trim() }; });
+        // from: where the log ends now. The page reads from there, so frames of earlier runs (times without a date) do not
+        // show as new. A helper found running wrote its first line before that point.
+        var from = logSize();
+        return exec(script, 10000).then(function (out) {
+            if (out.trim() === 'running') sniff.running = true;
+            return { ok: true, state: out.trim(), from: from };
+        });
     }
 
     function stopSniffer() {
@@ -663,12 +697,12 @@ module.exports = function (ctx) {
         'if(m==="tv"&&e.dir==="bus")return;if(m==="bus"&&e.dir!=="bus"&&e.dir!=="sent")return;if($("np").checked&&e.name==="Poll")return;var r=t.insertRow(-1);r.className=e.dir;' +
         'r.innerHTML="<td>"+esc(e.time)+"</td><td>"+(ARROW[e.dir]||"")+"</td><td>"+esc(who(e.from))+"</td><td>"+esc(who(e.to))+"</td><td>"+esc(e.name)+"</td><td class=i>"+esc(e.info)+"</td><td>"+esc(e.hex||e.raw)+"</td>"});' +
         'while(t.rows.length>1501)t.deleteRow(1);if(atEnd)box.scrollTop=box.scrollHeight}' +
-        'function poll(){fetch("cec/log?from="+off+"&bus="+boff+"&tap="+(mode()==="tv"?0:1)).then(j).then(function(d){if(d.reset)clearRows();off=d.next;boff=d.busNext||boff;N=d.names||N;addRows(d.entries);' +
+        'var polling=false;function poll(){if(polling)return;polling=true;fetch("cec/log?from="+off+"&bus="+boff+"&tap="+(mode()==="tv"?0:1)).then(j).then(function(d){if(d.reset)clearRows();off=d.next;boff=d.busNext||boff;N=d.names||N;addRows(d.entries);' +
         'var st=[];if(mode()!=="bus")st.push(d.error?"<span class=err>TV: "+esc(d.error)+"</span>":(d.running?"<span class=ok>TV: logging</span>":(cap?"TV: starting\\u2026":"TV: stopped")));' +
-        'if(mode()!=="tv")st.push(d.busError?"<span class=err>"+esc(d.busError)+"</span>":(cap?"<span class=ok>sniffer: logging</span>":"sniffer: stopped"));$("cst").innerHTML=st.join(" \\u00b7 ")})["catch"](function(e){$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})}' +
+        'if(mode()!=="tv")st.push(d.busError?"<span class=err>"+esc(d.busError)+"</span>":(cap?"<span class=ok>sniffer: logging</span>":"sniffer: stopped"));$("cst").innerHTML=st.join(" \\u00b7 ");polling=false})["catch"](function(e){polling=false;$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})}' +
         'function clearRows(){var t=$("lt");while(t.rows.length>1)t.deleteRow(1)}' +
         'function setCap(on){cap=on;$("cap").textContent=on?"Stop log":"Start log";if(timer){clearInterval(timer);timer=null}if(on){timer=setInterval(poll,1000);poll()}}' +
-        '$("cap").onclick=function(){if(cap){post("cec/stop").then(function(){setCap(false);poll()})}else{post("cec/start",{tv:mode()!=="bus"}).then(function(r){if(!r.ok)throw new Error(r.note||"failed");setCap(true)})["catch"](function(e){$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})}};' +
+        '$("cap").onclick=function(){if(cap){post("cec/stop").then(function(){setCap(false);poll()})}else{post("cec/start",{tv:mode()!=="bus"}).then(function(r){if(!r.ok)throw new Error(r.note||"failed");if(typeof r.from==="number")off=r.from;setCap(true)})["catch"](function(e){$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})}};' +
         '$("clr").onclick=clearRows;' +
         '$("mode").onchange=function(){if(cap){post("cec/start",{tv:mode()!=="bus"})}};' +
         '$("tsave").onclick=function(){post("config",{bus:$("tap").value}).then(function(c){if(c.error)throw new Error(c.error);C=c;$("cst").innerHTML="<span class=ok>CEC sniffer saved</span>"})["catch"](function(e){$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})};' +
@@ -692,17 +726,18 @@ module.exports = function (ctx) {
 
     function readJson(req) {
         return new Promise(function (resolve, reject) {
-            var s = '';
+            var s = '', over = false;
             req.setEncoding('utf8');
-            req.on('data', function (d) { s += d; if (s.length > 16384) { reject(new Error('Body too large')); req.destroy(); } });
-            req.on('end', function () { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(new Error('Invalid JSON')); } });
+            // Too large: the rest is read and dropped, so the 400 still reaches the browser (a destroyed socket gave it no answer).
+            req.on('data', function (d) { if (over) return; s += d; if (s.length > 16384) { over = true; s = ''; reject(new Error('Body too large')); } });
+            req.on('end', function () { if (over) return; try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(new Error('Invalid JSON')); } });
             req.on('error', reject);
         });
     }
 
     function query(req, name) {
         var m = new RegExp('[?&]' + name + '=([^&]*)').exec(req.url || '');
-        return m ? decodeURIComponent(m[1]) : null;
+        try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; }   // a stray % is no value
     }
 
     return {
@@ -780,7 +815,7 @@ module.exports = function (ctx) {
             if (sub === 'open' && req.method === 'POST') {
                 readJson(req).then(function (b) {
                     var key = typeof b.key === 'string' ? b.key : '';
-                    if (key.indexOf('man:') !== 0) lastManual = null;
+                    if (key.indexOf('man:') !== 0) man.key = null;
                     var m = /^hdmi([1-4])$/.exec(key);
                     if (m) return openPort(+m[1], cfg.labels[key]);
                     if (key === 'tv') return openTv();
@@ -798,7 +833,7 @@ module.exports = function (ctx) {
             }
             if (sub === 'cec/start' && req.method === 'POST') {
                 readJson(req).then(function (b) {
-                    if (b.tv === false) { stopSniffer(); sniff.wanted = false; return { ok: true, state: 'bus only' }; }
+                    if (b.tv === false) { stopSniffer(); sniff.wanted = false; return { ok: true, state: 'bus only', from: logSize() }; }
                     return startSniffer();
                 }).then(function (r) { json(res, r); }, function (e) { sniff.error = e.message; json(res, { ok: false, note: e.message }); });
                 return true;
@@ -822,7 +857,7 @@ module.exports = function (ctx) {
                     r.error = sniff.error;
                     r.names = addressNames();
                     json(res, r);
-                });
+                }).catch(function (e) { json(res, { error: e.message }, 500); });
                 return true;
             }
             if (sub === 'cec/send' && req.method === 'POST') {
@@ -840,5 +875,5 @@ module.exports = function (ctx) {
 
 // Pure helpers, for tests/anynet.test.cjs.
 module.exports.internals = { parseIs: parseIs, parseIi: parseIi, parseSiii: parseSiii, parseList: parseList, directPorts: directPorts,
-    parseFrame: parseFrame, snifferAddress: snifferAddress, keepNewest: keepNewest, physAddr: physAddr, manualList: manualList,
+    parseFrame: parseFrame, snifferAddress: snifferAddress, manualShown: manualShown, keepNewest: keepNewest, physAddr: physAddr, manualList: manualList,
     onPortNow: onPortNow };

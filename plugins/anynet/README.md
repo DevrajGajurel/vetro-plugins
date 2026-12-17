@@ -17,10 +17,10 @@ Vetro dashboard sets the card up and has an **HDMI-CEC log** and a **frame sende
 
 | Row | The row shows | OK |
 | --- | --- | --- |
-| a CEC device from the TV's list (`PlayStation 5`, `SHIELD`) | its HDMI port, or `active` when it is the active source | `ConnectToDevice(name)`: the TV sends `<Set Stream Path>`, the device wakes up and becomes the active source, a CEC-aware switch on the way follows, the TV changes to its input |
+| a CEC device from the TV's list (`PlayStation 5`, `SHIELD`) | its HDMI port, or `active` when it is the active source | `ConnectToDevice(name)`: the TV sends `<Set Stream Path>`, the device wakes up and becomes the active source, a CEC-aware switch on the way follows, the TV changes to its input. When the TV answers that the device is the active one already and sends nothing (after a device added by hand, when the switch is on the other input), the Shard sends `<Request Active Source>`: the device says `<Active Source>` again and the switch follows it |
 | a remembered CEC device the TV does not list now (it slept through the TV's start) | `not seen` | the same; when the TV refuses and the fallback is on, the device's HDMI port is selected instead |
 | an HDMI port with something plugged in and no CEC device | its name, `active` when shown | the port's source key (`XF86DiscretHDMI<n>`), as Vetro does for inputs |
-| a device added by hand (a PC behind a CEC switch), with its physical address | its HDMI port, or `active` after its OK while the TV stays on that port and no CEC device is active | the source key of the address's HDMI port (skipped when a read from the last 4 s shows the TV on it already), then 2 s later `<Set Stream Path>` from the TV to the address, sent twice 1.5 s apart, so a switch or soundbar on the way selects that input |
+| a device added by hand (a PC behind a CEC switch), with its physical address | its HDMI port, or `active` after its OK while the TV stays on that port and no other CEC device becomes the active source | the source key of the address's HDMI port (skipped when a read from the last 4 s shows the TV on it already), then 2 s later `<Set Stream Path>` from the TV to the address, sent twice 1.5 s apart, so a switch or soundbar on the way selects that input |
 | `TV` (option) | `active` when the tuner is shown | the TV source key |
 
 The card is read when the Control center opens (one `busctl` round on the TV, at most 2.5 s; an older list is shown with
@@ -37,7 +37,7 @@ then the input on each device on the way: `3.1.1.0` is HDMI 3, input 1 of the so
 behind it. The switch's numbers are the ones it uses in CEC, which are not always the ones printed on it; a CEC device
 on the same switch shows its own address in the log (`Report Physical Address`), and only the switch's digit differs.
 It works only when the switch follows `<Set Stream Path>`; one that ignores CEC stays where it is, and the row then only
-selects the TV's HDMI port. Without CEC the TV cannot tell when such a device is shown, so the card marks it `active` after its own OK, while the TV stays on that HDMI port and no CEC device has become the active source.
+selects the TV's HDMI port. Without CEC the TV cannot tell when such a device is shown, and it goes on naming the CEC device that was the active source before. So the card marks the device added by hand `active` after its own OK, and takes the mark off that earlier CEC device, while the TV stays on that HDMI port and names no other CEC device. It cannot see the earlier device taking the input back by itself (the TV's answer does not change): the mark then stays until the next OK.
 
 **Limit:** the TV does not poll for CEC devices. It adds one when the device announces itself, so a device that slept
 through the TV's start is missing from its list (and from Samsung's own Anynet+ menu) until it speaks.
@@ -47,7 +47,9 @@ through the TV's start is missing from its list (and from Samsung's own Anynet+ 
 - **Log**: what the TV sends and receives on the CEC bus, decoded (addresses with the devices' names, about 90 message
   names, keys, power states, physical addresses, OSD names). The TV's CEC chip only passes on frames addressed to the TV
   and broadcasts. It runs only while the page is open and polls it: the page keeps a keepalive file fresh, and the
-  helper stops 15 s after the polling stops.
+  helper stops 15 s after the polling stops. **Start log** shows frames from that moment on: earlier runs stay in
+  `cec.log` but are not shown, since a line has a time and no date. After a frame the TV sent, the log shows the
+  chip's report: acked, not acknowledged by the device it was sent to, or a status when it did not go out.
 - **Whole bus (optional)**: frames between other devices can be added from a separate CEC sniffer on the line that
   serves `GET /api/cec/log` (for example the ESP32 of [ugreen-switch-cec](https://github.com/sSpeaker/ugreen-switch-cec)).
   Empty by default; nothing is contacted until you enter an address, and only an `http://` address on the home network
@@ -151,3 +153,14 @@ Shield and a PS5 behind an HDMI switch behind a Samsung soundbar on HDMI 3:
   on HDMI 3: OK on its card row brought the TV to HDMI 3 and the switch to the PC.
 - 0.8.2, the same PC: after the page had read the TV on HDMI 3 and the input was changed to HDMI 1 with the source
   key, **Open** about 7 s later pressed the HDMI 3 key again and the TV went back to HDMI 3.
+- 0.8.3 on Vetro 0.7.6, with a PS5 (CEC) and the PC added by hand on the same switch, the switch asked for its input
+  after each step (it answers `<Set Stream Path>` 3.1.0.0 with `<Routing Information>`):
+  - PS5 active, OK on the PC: the switch reported 3.1.1.0 and the card ticked the PC and no longer the PS5, which the TV
+    still named as the active device (0.8.2 ticked the PS5).
+  - OK on the PS5 after that: `ConnectToDevice` answered `i 0` and the TV sent nothing (0.8.2 left the switch on the PC);
+    the Shard sent `0F:85`, the PS5 said `<Active Source>` 0.2 s later and the switch reported 3.1.2.0. Twice each way.
+  - **Start log** showed no frames of earlier runs; the report of a frame nobody acknowledged (`9A`) read
+    "not acknowledged" instead of Raw; a query with a stray `%` answered 200 and left the Shard's error count at 0
+    (0.8.2: 500, and three in a row switch a Shard off); a 20 KB body answered 400 (0.8.2: no answer).
+  - Not seen on the TV with 0.8.3: a 16-byte received frame (the soundbar sent none during the run); the test uses a
+    line captured with 0.8.2, where it showed as Raw.
