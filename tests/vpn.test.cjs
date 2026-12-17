@@ -34,6 +34,7 @@ test('install: a download of its own (mktemp), checked and unpacked from that sa
 });
 
 test('staging: the binary is never made 0600, and the run folder must be root\'s own', () => {
+    assert.ok(vpn.STAGE.startsWith('PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH\n'), 'sbin directories come first, without an empty PATH entry');
     assert.match(vpn.STAGE, /case "\$f" in \/opt\/nordtv\/nordtv\|\/opt\/nordtv\/nordtv\.new\*\) ;;/);
     assert.match(vpn.STAGE, /\[ -L \/dev\/shm\/nordtv\.d \] \|\| \[ ! -d \/dev\/shm\/nordtv\.d \] \|\| \[ "\$\(stat -c %u \/dev\/shm\/nordtv\.d\)" != 0 \]; then rm -rf \/dev\/shm\/nordtv\.d; mkdir -m 700 /);
     assert.ok(!/\/dev\/shm\/nordtv\.new/.test(vpn.STAGE), 'no fixed file in /dev/shm itself');
@@ -258,6 +259,20 @@ test('loader start: same up args, ENABLED, and a wait for the pid file', () => {
     assert.match(s, /__START_FAILED__/);
     const c = vpn.loaderStartScript({ country: 'DE' }, { provider: 'nordvpn', country: 'IT', killswitch: true });
     assert.match(c, /-country DE -killswitch/);
+});
+
+// Regression from vetro-plugins#70: on a S99H / Tizen 10 the root agent PATH had no /sbin or /usr/sbin, so the
+// loaded nordtv could not find `ip` when it reached interface setup. Every staged command must export a PATH with
+// both directories ahead of the inherited path, and the loader/parent must pass it on.
+test('staging: PATH includes sbin directories for direct and loaded nordtv and its network tools', () => {
+    const first = vpn.STAGE.split('\n')[0];
+    assert.equal(first, 'PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH');
+    assert.ok(!first.includes(':$PATH'), 'no trailing empty entry when PATH is unset');
+    assert.ok(vpn.STAGE.indexOf('export PATH') < vpn.STAGE.indexOf('vpnrun() {'), 'exported before the runner is called');
+    const out = require('child_process').execFileSync('/bin/sh', ['-c', first + '\nprintf "%s\\n" "$PATH"\n/usr/bin/env | grep "^PATH="'], { encoding: 'utf8', env: { PATH: '/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games' } });
+    assert.deepEqual(out.trim().split('\n'), ['/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games', 'PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games']);
+    const empty = require('child_process').execFileSync('/bin/sh', ['-c', first + '\nprintf "%s\\n" "$PATH"'], { encoding: 'utf8', env: { PATH: '' } });
+    assert.equal(empty.trim(), '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin');
 });
 
 test('an exec refused after the probe still reads as refused', async () => {

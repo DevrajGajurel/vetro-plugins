@@ -23,10 +23,11 @@ install; the VPN program stays.
 > [#70](https://github.com/andrearicci93/vetro-plugins/issues/70) an interactive shell returned 0 for the refused
 > direct exec. The loader is installed automatically and only runs the program whose SHA-256 the Shard pins.
 >
-> It was verified end to end on the Q60B (Tizen 6.5) with a split profile. A reporter's Tizen 9 TV in #49 and S99H on
-> Tizen 10 in #70 both ran the loader's `version` command successfully (exit 0, `1.1.3`); the automatic fallback on
-> those releases still needs confirmation on the updated bundle. The reports were made with catalog VPN 1.1.1,
-> which predates the fallback. The QN85F (2025) in #49 and [vetro#364](https://github.com/andrearicci93/vetro/issues/364),
+> It was verified end to end on the Q60B (Tizen 6.5) with a split profile. On reporters' firmware, a Tizen 9 TV in
+> #49 and an S99H on Tizen 10 in #70 ran the loader's `version` command successfully (exit 0, `1.1.3`). With the
+> version-based probe, the S99H selected the loader automatically and got past the refusal to interface setup; that
+> run then found the missing sbin `PATH` described below, and the end-to-end retest is pending. The reports were made
+> with catalog VPN 1.1.1, which predates the fallback. The QN85F (2025) in #49 and [vetro#364](https://github.com/andrearicci93/vetro/issues/364),
 > the QN85D on Tizen 8 in the same issue and the S90H on Tizen 10 in
 > [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have **not been tested with the loader**. If both
 > paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a kernel patch or a
@@ -42,14 +43,21 @@ install; the VPN program stays.
 - Under the loader the Shard starts `up` itself, because `nordtv start` re-execs `/proc/self/exe` (which is `dotnet`
   in that case). It applies the same settings, writes `ENABLED=1`, redirects the log, waits for the pid file and
   cleans up on failure. Before the first install it reports **preparing**, not refused.
+- **Every staged command exports `PATH` with `/usr/local/sbin:/usr/sbin:/sbin` first.** Some root agents, reported on
+  Tizen 10 in #70, provide only `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`. `nordtv` calls `ip`,
+  `iptables` and `ip6tables` by name, and the Shard's leftover check does too. With the in-memory loader working,
+  the S99H then reached interface setup and failed with `exec: "ip": executable file not found in $PATH`; `/sbin/ip`
+  and `/usr/sbin/ip` were present. The exported value is inherited by a direct `nordtv`, through the loader into the
+  Go process, and by a daemon started with `setsid`. The original variables are kept after the sbin directories.
 - **End-to-end tested only on my Q60B (Tizen 6.5)**, with a split WireGuard profile and with a `noexec` tmpfs over
   `/dev/shm/nordtv.d` to force the fallback; the loader installed from the bundle and was selected automatically.
   On firmware that really enforces signatures, reporters ran the loader's `version` command by hand and it printed
   `1.1.3` and exited 0 on a **Tizen 9 TV (#49)** and an **S99H on Tizen 10 (#70)**. The first 1.1.3 test bundle
   still showed "refused": the Shard had checked the direct probe's exit status, which those shells reported as 0.
-  This build checks the printed version instead. **The QN85F, QN85D (Tizen 8), S90H and the updated automatic
-  fallback on the Tizen 9 / S99H TVs have not been confirmed yet**; if the loader is refused there too, the tab says
-  so and the Shard stops.
+  The version-based probe fixed that; on the S99H it then selected the loader automatically and reached interface
+  setup. That is where the missing sbin `PATH` above appeared. **A complete tunnel on affected firmware, and the
+  QN85F, QN85D (Tizen 8) and S90H, are not yet confirmed**; if the loader is refused there too, the tab says so and
+  the Shard stops.
 
 ## Full tunnel or split
 
@@ -200,7 +208,7 @@ All through `ctx.execute`, as root.
 
 | When | Command | Why |
 | --- | --- | --- |
-| before every command below | `umask 077`; `chmod 700 /opt/nordtv`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/nordtv/nordtv` and `/opt/nordtv/profiles`; `stat -c %u /dev/shm/nordtv.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/nordtv/nordtv` and `/dev/shm/nordtv.d/nordtv`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/nordtv.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/nordtv.d/loader` exists, `dotnet /opt/nordtv/uep-loader/uep-loader.dll --sha256 <program hash> /opt/nordtv/nordtv`; after a new copy, or while `/dev/shm/nordtv.d/refused` exists, `nordtv version` once directly and requires exit 0 with `1.1.3` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
+| before every command below | `PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH`; `umask 077`; `chmod 700 /opt/nordtv`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/nordtv/nordtv` and `/opt/nordtv/profiles`; `stat -c %u /dev/shm/nordtv.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/nordtv/nordtv` and `/dev/shm/nordtv.d/nordtv`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/nordtv.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/nordtv.d/loader` exists, `dotnet /opt/nordtv/uep-loader/uep-loader.dll --sha256 <program hash> /opt/nordtv/nordtv`; after a new copy, or while `/dev/shm/nordtv.d/refused` exists, `nordtv version` once directly and requires exit 0 with `1.1.3` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | put the system administration directories first so `nordtv`, the loader and the Shard's `iptables` / `ip` checks find networking tools even when the root agent's `PATH` omits them (#70); keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
 | 15 s after the Shard starts, then every 2 minutes while it has not worked, and on **Download and install**; one at a time, never during another change | `mkdir -p /opt/nordtv/uep-loader`; unless `uep-loader.dll` and `uep-loader.runtimeconfig.json` match their pinned SHA-256: `base64 -d \| gunzip` the embedded DLL into a new file, `base64 -d` the config, check both SHA-256s, `chmod 600`, `mv`; remove the `loader` and `refused` markers; `mkdir -p /opt/nordtv`; if the binary or its pinned hash is missing: `find` removes leftovers of an interrupted install older than 5 minutes; `mktemp` twice in `/opt/nordtv`, `curl -fsSL --max-time 90` the URL above into the first, `sha256sum` check of that file, `gunzip` of that same file into the second, `chmod 700`, `mv` to `/opt/nordtv/nordtv`, write the hash to `/opt/nordtv/.source` | install the in-memory fallback, then the pinned binary (nothing is downloaded when it is already there) |
 | page opens, **Refresh**, every 60 s | `cat /opt/nordtv/.source`, `vpnrun state` (page: `vpnrun status -json`) | read the state and the profiles (never their keys), and whether the pinned binary is the one installed; `status` also asks NordVPN for the public IP |
 | country list (NordVPN only) | `vpnrun countries` | names for the country picker |
@@ -360,13 +368,20 @@ agent, with a split WireGuard profile whose endpoint was a documentation address
   debug lines and exited 0. With the `loader` marker created by hand the VPN tab worked; a full tunnel test was not
   possible because that reporter's WireGuard endpoint is IPv6-only, which `nordtv` does not support.
 - an S99H on Tizen 10 (kernel 5.4.261, aarch64 with 32-bit userland) ran the same command: `1.1.3`, normal debug
-  lines, `status=0`. NordVPN was selected in the tab; connection through the tunnel is not yet reported.
+  lines, `status=0`. NordVPN was selected in the tab.
 - on both TVs the first 1.1.3 test bundle still said refused. The direct exec failed with *Operation not permitted*,
   but the shell returned exit status **0**; the Shard had tested only the status. The updated probe checks for the
   pinned version on stdout instead. Automated tests cover direct exit 0 with no version, and a loader that exits 0
   without printing the version (refused).
+- with that correction on the S99H (build from commit `68ee984`), the refusal disappeared and the Shard selected the
+  loader by itself. It then reached WireGuard interface setup and failed there with
+  `ip addr add 10.2.0.2/32 dev nordtun: exec: "ip": executable file not found in $PATH`. The Shell Shard's `PATH`
+  was `/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`; `/sbin/ip` and `/usr/sbin/ip` both existed. This
+  build exports the sbin directories ahead of the inherited `PATH` for every staged command, and a test checks the
+  exported value with the reporter's `PATH` and with an empty one. **A connection on the affected TV is still
+  unreported**; the S99H has not yet run this updated bundle.
 - **not yet reported working on the QN85F, QN85D or S90H**, and not yet confirmed end to end by a reporter on the
-  Tizen 9 / S99H TVs after the probe correction.
+  Tizen 9 TV after the probe correction.
 
 **Both:**
 

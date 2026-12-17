@@ -60,7 +60,12 @@ var PROBE = 'if [ $fresh = 1 ] || [ -e ' + REFUSED_FILE + ' ]; then\n' +
     'fi\n';
 var REFUSED = 'This TV refused to run the VPN program, directly and from memory: its firmware runs only programs ' +
     'signed by Samsung, as some newer firmware does. The VPN cannot work on this TV yet (see the Shard README).';
-var STAGE ='umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
+// The root agent's PATH can omit the system administration directories (reported on Tizen 10, vetro-plugins#70:
+// /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games). nordtv runs ip, iptables and ip6tables by name, and
+// the cleanup below uses them too, so every staged command starts with sbin directories on PATH. The exported
+// value is inherited by nordtv directly, through the loader, and by a daemon started with setsid.
+var STAGE ='PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH\n' +
+    'umask 077\nchmod 700 ' + DIR + ' 2>/dev/null\n' +
     'for f in ' + DIR + '/*; do case "$f" in ' + DIR + '/nordtv|' + DIR + '/nordtv.new*) ;; *) [ -f "$f" ] && chmod 600 "$f";; esac; done\n' +
     'chmod 700 ' + DIR + '/nordtv ' + DIR + '/profiles 2>/dev/null\n' +
     '[ -x ' + DIR + '/nordtv ] || { echo __NOBIN__; exit 0; }\n' +

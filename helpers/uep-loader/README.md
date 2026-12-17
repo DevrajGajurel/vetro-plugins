@@ -12,6 +12,10 @@ How it runs `nordtv`:
 4. forks, and the child maps the image over the `dotnet` host and its heap, then jumps to the
    ELF entry. The parent waits and returns the child's exit status.
 
+It passes the host's environment to nordtv unchanged (apart from `GODEBUG` and its own `NORDTV_LOADER*`
+markers). In particular it inherits the `PATH` exported by the Shard, which includes `/usr/sbin` and `/sbin`
+so nordtv can find `ip`, `iptables` and `ip6tables` on TVs whose root-agent `PATH` omits them.
+
 The native step is 172 bytes of ARM EABI code in `thunk.c` (built to the base64 `THUNK_B64` in
 `Program.cs`): `mmap2(MAP_FIXED)`, a word copy, then `mov sp` / `bx entry`. There are no
 relocations, so the blob can be copied anywhere and called.
