@@ -113,15 +113,15 @@
     {
       "id": "homekit-tv-remote",
       "name": "HomeKit TV Remote",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "author": "DevrajGajurel",
       "description": "Local Apple Home TV remote with Samsung Home, volume, mute, input selection and power off.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/homekit-tv-remote-0.2.3.vplugin",
-      "sha256": "61c5e90cd0564f6aeb8a54a57f0bfff392fe8967c683eeaa7fdac704f8bf6d68",
-      "size": 22357
+      "url": "dist/homekit-tv-remote-0.2.4.vplugin",
+      "sha256": "517c0c14f6c00cf752fb16528cad2f37e936e46091ef4423bba8ebd1c38ed6fd",
+      "size": 22621
     },
     {
       "id": "keyboard",

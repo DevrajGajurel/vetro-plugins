@@ -4,9 +4,9 @@ var crypto = require('crypto');
 var fs = require('fs');
 var path = require('path');
 var helper = {
-    name: 'homekit-remote-0.2.3.cjs',
-    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.3.cjs',
-    sha256: '8c85eb35837d52fe8ec80b37b4d4a3d23c24aa89917b128c93b98459160f8183'
+    name: 'homekit-remote-0.2.4.cjs',
+    url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.4.cjs',
+    sha256: '5b3d4ce75b1ee15fed453b17ec9f3fcc0e07971153e0459238371ba7d46def27'
 };
 var maxBytes = 1024 * 1024;
 var panelRoute = /^\/plugins\/homekit-tv-remote\/s\/([0-9a-f]{32})\/api\/(?:ui|accessory-name)$/;

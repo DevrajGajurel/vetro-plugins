@@ -5,13 +5,14 @@ const {HAPServer, HAPStatus, TLVErrorCode} = require('hap-nodejs/dist/lib/HAPSer
 const {AccessoryInfo} = require('hap-nodejs/dist/lib/model/AccessoryInfo');
 const {HAPStorage} = require('hap-nodejs/dist/lib/model/HAPStorage');
 const {getResponder} = require('@homebridge/ciao');
-const {keys, muteKey, remoteKey, television, volumeKeys, volumeSelector, sourceTypes} = require('./television');
+const {keys, muteKey, powerKey, remoteKey, television, volumeKeys, volumeSelector, sourceTypes} = require('./television');
 const {createMuteControl} = require('./mute-control');
 const {createSonosMute} = require('./sonos-mute');
 
 const invalidRequest = {httpCode: 400, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
 const unauthorized = {httpCode: 470, status: HAPStatus.INSUFFICIENT_PRIVILEGES};
 const settingsTypes = new Set(['E3', 'D6', '134']);
+const powerCommand = '/usr/bin/buxton2ctl get memory memory/pm/state';
 
 function configurable(item) {
     return item.iid === 33 || settingsTypes.has(item.type);
@@ -32,9 +33,11 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
     let info, server, responder, service;
     let state = 'stopped', error = null, port = null;
     let running = false, sending = false, closing, muteTimer;
+    let power = null, powerRead, powerTimer;
     const volume = {up: 0, down: 0, failed: 0};
     const writes = {mute: 0, muteFailed: 0, source: 0, sourceFailed: 0, powerOff: 0, powerFailed: 0};
     const muteSubscribers = new Set();
+    const powerSubscribers = new Set();
     const mute = createMuteControl(ctx.execute, sendVetroKey, value => {
         if (running && server) server.sendEventNotifications(1, muteKey, value);
     }, receiver, async () => {
@@ -53,6 +56,38 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
 
     async function sendVetroKey(key) {
         if ((await vetroRequest('/control', {key}, 3000)).ok !== true) throw new Error('Key dispatch failed');
+    }
+
+    function readPower() {
+        if (powerRead) return powerRead;
+        powerRead = Promise.resolve().then(() => ctx.execute(powerCommand, 3000)).then(result => {
+            const match = result?.exit_code === 0 && !result.timed_out &&
+                /^\[memory\] memory\/pm\/state = Int32: ([1-5])\s*$/m.exec(result.stdout || '');
+            if (!match) throw new Error('TV power state is unavailable');
+            const value = Number(match[1]) <= 2 ? 1 : 0;
+            if (running && value !== power) {
+                power = value;
+                server.sendEventNotifications(1, powerKey, value);
+            }
+            return value;
+        }).finally(() => { powerRead = null; });
+        return powerRead;
+    }
+
+    function refreshPower() {
+        if (running && !sending) readPower().catch(() => {});
+    }
+
+    function powerSubscription(connection, subscribed) {
+        if (subscribed) powerSubscribers.add(connection);
+        else powerSubscribers.delete(connection);
+        if (powerSubscribers.size && !powerTimer) {
+            powerTimer = setInterval(refreshPower, 1000);
+            refreshPower();
+        } else if (!powerSubscribers.size && powerTimer) {
+            clearInterval(powerTimer);
+            powerTimer = null;
+        }
     }
 
     async function readSource() {
@@ -97,6 +132,9 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
         clearInterval(muteTimer);
         muteTimer = null;
         muteSubscribers.clear();
+        clearInterval(powerTimer);
+        powerTimer = null;
+        powerSubscribers.clear();
         if (server) {
             server.destroy();
             server = null;
@@ -184,16 +222,24 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
             if (item.type === '134') characteristics.get(item.iid - 1).value = item.value;
         }
 
-        server.on('connection-closed', connection => muteSubscription(connection, false));
+        server.on('connection-closed', connection => {
+            muteSubscription(connection, false);
+            powerSubscription(connection, false);
+        });
         server.on('accessories', (connection, callback) => {
             if (!authenticated(connection)) return callback(unauthorized);
             const muteCharacteristic = characteristics.get(muteKey);
             const activeSource = characteristics.get(13);
+            const activePower = characteristics.get(powerKey);
             Promise.all([
                 mute.read().then(value => { muteCharacteristic.value = value; }, () => {}),
-                readSource().then(value => { activeSource.value = value; }, () => {})
+                readSource().then(value => { activeSource.value = value; }, () => {}),
+                readPower().catch(() => {})
             ])
-                .then(() => callback(undefined, database));
+                .then(() => {
+                    activePower.value = power;
+                    callback(undefined, database);
+                });
         });
         server.on('get-characteristics', (connection, request, callback) => {
             if (!authenticated(connection)) return callback(unauthorized);
@@ -204,7 +250,8 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                 if (!item) return {...response, status: HAPStatus.RESOURCE_DOES_NOT_EXIST};
                 if (!item.perms.includes('pr')) return {...response, status: HAPStatus.WRITE_ONLY_CHARACTERISTIC};
                 try {
-                    response.value = iid === muteKey ? await mute.read() : iid === 13 ? await readSource() : item.value;
+                    if (iid === powerKey) response.value = await readPower();
+                    else response.value = iid === muteKey ? await mute.read() : iid === 13 ? await readSource() : item.value;
                 } catch {
                     return {...response, status: HAPStatus.SERVICE_COMMUNICATION_FAILURE};
                 }
@@ -256,11 +303,11 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                         if (r === true) response.value = value;
                     } else {
                         if (iid === 2 && value === true) return response;
-                        if (iid === 12 && value === 1) return response;
+                        if (iid === powerKey && value === 1) return response;
                         const isVolume = iid === volumeSelector;
                         const isMute = iid === muteKey;
                         const isSource = iid === 13;
-                        const isPower = iid === 12;
+                        const isPower = iid === powerKey;
                         if (iid !== remoteKey && !isVolume && !isMute && !isSource && !isPower) {
                             return {...response, status: HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE};
                         }
@@ -304,6 +351,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                 if (ev === true) connection.enableEventNotifications(aid, iid);
                 if (ev === false) connection.disableEventNotifications(aid, iid);
                 if (iid === muteKey && ev !== undefined) muteSubscription(connection, ev);
+                if (iid === powerKey && ev !== undefined) powerSubscription(connection, ev);
                 return response;
             })).then(results => callback(undefined, {characteristics: results}), () => callback(invalidRequest));
         });
@@ -349,6 +397,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
             port = listeningPort;
             running = true;
             refreshMute();
+            refreshPower();
             if (!advertise) {
                 state = 'listening';
                 return;
@@ -369,6 +418,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
 
     function status() {
         return {state, port, error, name: info?.displayName, paired: Boolean(info?.paired()),
+            power: power === null ? null : power === 1 ? 'on' : 'standby',
             volume: {...volume}, muted: mute.value(), audioOutput: mute.output(), writes: {...writes}};
     }
 

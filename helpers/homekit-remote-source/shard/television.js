@@ -11,6 +11,7 @@ const keys = new Map([
 ]);
 const remoteKey = 16;
 const muteKey = 32;
+const powerKey = 12;
 const volumeSelector = 35;
 const volumeKeys = new Map([[0, 'XF86AudioRaiseVolume'], [1, 'XF86AudioLowerVolume']]);
 const sourceTypes = new Map([[1, 0], [2, 13], [3, 14], [4, 15], [5, 16]]);
@@ -47,7 +48,7 @@ function television(info) {
         ]},
         {iid: 10, type: 'D8', primary: true, linked: [...sources.map(source => source.iid), 30], characteristics: [
             string(11, '23', name),
-            characteristic(12, 'B0', 'uint8', 'pr pw ev', 1, {minValue: 0, maxValue: 1, minStep: 1}),
+            characteristic(powerKey, 'B0', 'uint8', 'pr pw ev', null, {minValue: 0, maxValue: 1, minStep: 1}),
             characteristic(13, 'E7', 'uint32', 'pr pw ev', 1),
             string(14, 'E3', name, 'pr pw ev'),
             characteristic(15, 'E8', 'uint8', 'pr ev', 0),
@@ -64,4 +65,4 @@ function television(info) {
     ]}]};
 }
 
-module.exports = {keys, muteKey, remoteKey, television, volumeKeys, volumeSelector, sourceTypes};
+module.exports = {keys, muteKey, powerKey, remoteKey, television, volumeKeys, volumeSelector, sourceTypes};

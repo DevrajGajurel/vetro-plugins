@@ -13,7 +13,7 @@ async function check(authPath) {
     const setup = process.env.VETRO_AUTH_PATH;
     const id = 'homekit-tv-remote';
     const shardDir = path.join(dir, id);
-    const helper = path.join(shardDir, 'homekit-remote-0.2.3.cjs');
+    const helper = path.join(shardDir, 'homekit-remote-0.2.4.cjs');
     const token = 'ab'.repeat(32);
     const request = (cookie, origin, remoteAddress = '192.0.2.10', method = 'GET') =>
         ({method, headers: {host: '192.0.2.20:8099', cookie, origin}, socket: {remoteAddress}});
@@ -32,7 +32,7 @@ async function check(authPath) {
         fs.mkdirSync(shardDir);
         const source = path.join(__dirname, '../../plugins', id);
         for (const file of ['manifest.json', 'index.js']) fs.copyFileSync(path.join(source, file), path.join(shardDir, file));
-        fs.copyFileSync(path.join(__dirname, '../homekit-remote-0.2.3.cjs'), helper);
+        fs.copyFileSync(path.join(__dirname, '../homekit-remote-0.2.4.cjs'), helper);
         function runtime(ctx, options) {
             return {start() {}, stop() {}, pairingInfo: () => paired ? null : render,
                 status: () => ({state: 'advertising', name: options.accessoryName, paired})};

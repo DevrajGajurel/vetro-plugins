@@ -33,6 +33,7 @@ async function validate(helper) {
     const receivedControls = [];
     let samsungMuted = false;
     let muteReadable = true;
+    let tvPower = 1;
     let sourceType = 0;
     let audioOutput = 0;
     let showAudioOutputInRootRead = true;
@@ -65,6 +66,9 @@ async function validate(helper) {
         },
         execute: async (command, timeout) => {
             assert.equal(timeout, 3000);
+            if (command === '/usr/bin/buxton2ctl get memory memory/pm/state') {
+                return {exit_code: 0, timed_out: false, stdout: '[memory] memory/pm/state = Int32: ' + tvPower};
+            }
             if (command.startsWith('/usr/bin/buxton2ctl get memory ')) {
                 return {exit_code: 0, timed_out: false, stdout: muteReadable ?
                     '[memory] memory/org.tizen.tv-viewer/mute_status = Boolean: ' + (samsungMuted ? 'True' : 'False') +
@@ -160,6 +164,25 @@ async function validate(helper) {
         const keyPath = '1.' + key.iid;
         const active = tv.characteristics.find(characteristic => characteristic.type.startsWith('000000B0'));
         const activePath = '1.' + active.iid;
+        const readPower = async () => (await client.getCharacteristics([activePath])).characteristics[0].value;
+        assert.equal(active.value, 1);
+        assert.equal(await readPower(), 1);
+        const powerObserver = new HttpClient(config.username, '127.0.0.1', first.port, auth);
+        try {
+            await powerObserver.subscribeCharacteristics([activePath]);
+            for (const [nativeState, expected] of [[4, 0], [2, 1]]) {
+                const event = once(powerObserver, 'event', {signal: AbortSignal.timeout(5000)});
+                tvPower = nativeState;
+                const [notice] = await event;
+                assert(notice.characteristics.some(item => item.iid === active.iid && item.value === expected));
+                assert.equal(await readPower(), expected);
+            }
+        } finally {
+            await powerObserver.close();
+        }
+        tvPower = 5;
+        assert.equal(await readPower(), 0);
+        tvPower = 1;
         await client.setCharacteristics({[keyPath]: 4});
         await client.setCharacteristics({[keyPath]: 11});
         await client.setCharacteristics({[keyPath]: 9});
@@ -251,9 +274,10 @@ async function validate(helper) {
         assert.equal(sent.at(-1), '/usr/bin/input_keyevent Return');
     } finally {
         await instance?.stop();
+        mockVetro.closeAllConnections();
         await new Promise(resolve => mockVetro.close(resolve));
     }
-    console.log('Node ' + process.version + ' without native ChaCha: pairing, Home and volume commands, synchronized mute, and restart persistence passed on loopback.');
+    console.log('Node ' + process.version + ' without native ChaCha: pairing, remote commands, power and mute updates, and restart persistence passed on loopback.');
 }
 
 const getCiphers = crypto.getCiphers;
@@ -265,5 +289,5 @@ for (const method of ['createCipheriv', 'createDecipheriv']) {
         return native(cipher, ...params);
     };
 }
-const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.3.cjs');
+const helper = process.argv[2] || path.join(__dirname, '../homekit-remote-0.2.4.cjs');
 validate(helper).catch(error => { console.error(error); process.exitCode = 1; });
