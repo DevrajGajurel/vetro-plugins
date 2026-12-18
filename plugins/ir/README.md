@@ -19,6 +19,16 @@ to 8 columns: click an empty cell to add one, drag it to move it, drag its corne
 symbol (drawn as an icon, the same on every phone), shape (rounded, square, round, pill) and colour, and sends from the
 TV or from the smart remote. "Add all saved codes" fills the free cells. Up to 20 remotes of 150 buttons.
 
+A button can **repeat while it is held** (for volume or channels; off by default): it is sent again once the TV has
+answered the send before, not sooner than 450 ms after the press. A tap stays one send.
+
+## Macros
+
+A saved code of the kind **Macro** sends up to 12 of your saved codes one after another, each followed by its own
+pause (0 to 5 seconds). It is a code like any other: put it on a remote's button or on the Control center card, send it
+by name from another device, from the TV or from the smart remote. It stops at the first step that fails and says
+which one. A macro cannot hold another macro, macros run one at a time, and a held button never repeats one.
+
 ## A remote as an app on a phone
 
 Every remote also has its own page, shown under it in Edit:
@@ -30,8 +40,11 @@ loads `r/<id>/press.js?k=<key>&b=<button>` as a script, which carries no Origin.
 
 **The key travels in the address.** Over `http://<tv>:8099` the address, and so the key, crosses your home network in
 clear text: anyone who can see that traffic, or the phone's browser history, can press that remote's keys (only that
-remote's, and only its saved codes). Behind an HTTPS proxy (below) it is encrypted. To change a key, delete the remote
-and make it again.
+remote's, and only its saved codes). Behind an HTTPS proxy (below) it is encrypted. **New address** next to the link
+makes a new key: the old address stops working at once, and phones that had it need the new one.
+
+**All remotes in one app:** with more than one remote, a second link, `.../r/all?k=<key>`, opens one page with a tab
+for each remote. It has its own key (and its own New address); that key also presses the keys of every remote.
 
 To put it on a phone's home screen:
 
@@ -66,6 +79,14 @@ location ^~ /plugins/ir/api/r/ {
   proxy_hide_header Content-Security-Policy;
 }
 ```
+
+## Backup and sharing
+
+**Export** writes every saved code, macro and remote into a box on the page as one JSON text, to copy or (when the page
+is open on its own, outside the dashboard's sandbox) to save as a file. The phone addresses are not part of it. The
+codes can also be exported as a Flipper `.ir` file of raw timings. **Import** takes either text, pasted or read from a
+file: a code that is here already (the same code, or the same signal saved another way) is not added twice, a remote
+that is here unchanged is left alone, and an imported remote gets its own address. Nothing leaves the TV by itself.
 
 ## Permissions
 
@@ -104,8 +125,9 @@ not follow a redirect. Nothing about the user, the TV or the network is sent.
 
 ## Data it keeps
 
-- `ctx.config`: the code library, My remotes (layout, labels, the code of each button, each remote's secret key), the
-  optional sniffer address and which code sets are loaded into the smart remote.
+- `ctx.config`: the code library with its macros, My remotes (layout, labels, the code of each button, each remote's
+  secret key), the key of the app with all remotes, the optional sniffer address and which code sets are loaded into
+  the smart remote.
 - `.data-ir` beside the Shard folder (kept across updates, about 100 MB with the data packs): the data packs,
   downloaded lists and remotes, and `rx.log` while the receiver runs.
 
@@ -149,11 +171,15 @@ Samsung S93 (Tizen 9, firmware T-PTMCDEUC-2220.4), Vetro 0.7.5 and 0.7.6, its So
   and Sony12 sent and read back complete and decoded exactly by both;
 - the IR log opens paused: the receiver and the sniffer start only after Start and stop after Pause;
 - 0.15.4: send and echo, the receiver stopping 1.4 s after Pause, the search across the four databases, devices of
-  Harmony, Xiaomi and irdb, Find, a phone page over HTTPS with a key press, the page in the dashboard.
+  Harmony, Xiaomi and irdb, Find, a phone page over HTTPS with a key press, the page in the dashboard;
+- 0.16.0: a macro of two codes with a 0.6 s pause sent and heard back by the TV's receiver; a held key on the phone
+  page over HTTPS (4 sends in 3 s: a send takes about half a second), one send for a tap and for a key that does not
+  repeat; the app with all remotes; the backup panel inside the dashboard (export, copy, a file read into the box).
 
-0.15.4 was also run off the TV with a stand-in for Vetro (`tests/shard.test.cjs` in
-[sSpeaker/vetro-ir](https://github.com/sSpeaker/vetro-ir): every route, 67 checks, 88 with downloads) on Node 4.4.7,
-12.4.0 and 22. On Node 4.4.7 the downloads ran with the certificate check off, for the test only: that Node's own
+It was also run off the TV with a stand-in for Vetro (`tests/shard.test.cjs` in
+[sSpeaker/vetro-ir](https://github.com/sSpeaker/vetro-ir): every route, 104 checks, 125 with downloads) on Node 4.4.7,
+12.4.0 and 22, and its page was driven in a browser (macros, held keys, export and import, the app with all remotes,
+new addresses). On Node 4.4.7 the downloads ran with the certificate check off, for the test only: that Node's own
 2016 CA list does not know GitHub's chain. What a TV with Node 4.4 trusts was not checked.
 
 Samsung Q80A (Tizen 6.0, firmware 2310.0, .NET Core 3.1.3), `irtool.dll` alone, run by hand (the Shard itself, its
