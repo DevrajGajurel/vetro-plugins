@@ -173,7 +173,7 @@ jobs:
       - run: node helpers/notification-center/pack.cjs --check --dll "$RUNNER_TEMP/nc-out/ncoverlay.dll"
   check:
     if: always()
-    needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper, ir-helper]
+    needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper, ir-helper, nc-helper]
     runs-on: ubuntu-latest
     steps:
       - env:
