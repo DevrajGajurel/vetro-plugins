@@ -7,6 +7,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
+    <!-- Same bytes on every machine: no local paths, no git details in the dll. -->
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/*.cs" />
