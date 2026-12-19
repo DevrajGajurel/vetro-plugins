@@ -97,6 +97,17 @@
       "size": 65608
     },
     {
+      "id": "epg-alerts",
+      "name": "EPG alerts",
+      "version": "0.5.15",
+      "author": "mclaudiopt",
+      "description": "Channel and keyword reminders from an XMLTV guide, sent through Notification Center on Samsung TVs.",
+      "permissions": [],
+      "url": "dist/epg-alerts-0.5.15.vplugin",
+      "sha256": "1a5aaa4b0c400b02c314e557af056ec6e5fc4fecbef9a124a56dafd21f590429",
+      "size": 172307
+    },
+    {
       "id": "home-assistant",
       "name": "Home Assistant",
       "version": "0.1.1",
