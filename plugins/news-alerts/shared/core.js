@@ -58,7 +58,7 @@ module.exports = function createCore(host) {
     var MAX_BODY = 32768, MAX_HTTP = 5000000, MAX_LOG = 60;
     var SCENE_HOLD = 12;           // fallback scene hold when the scene does not say its own
     var BANNER_MAX_MIN = 4, BANNER_GAP = 1000, BANNER_QUEUE_MAX = 12;
-    var NC_TRIES = 3, NC_WAIT = 30000, NC_RETRY_MAX = 300000;
+    var NC_WAIT = 30000, NC_RETRY_MAX = 300000, NC_RETRIES = 3;  // base wait 30s, max backoff 5 min, at most 3 retries
     var SOURCE = host.source || 'tv-alerts';
 
     // ---- state ----------------------------------------------------------------------------------------------------------------
@@ -75,15 +75,20 @@ module.exports = function createCore(host) {
     };
     var allowedSounds = null, soundTimer = null;
     var allowedModes = host.modes || ['banner', 'full', 'overlay'];   // grown from the hub's enums.mode
+    var tickerMax = 0;             // NC 0.35+ (longticker): characters a ticker takes; 0 = 200 like the rest
     var hasImage2 = false;         // NC 0.29+: hub offers image2 field for away logo
     var hasHighlight = false;      // NC 0.30+: hub offers highlight field for scoring team logo
     var hasSourceTime = false;     // NC 0.30.21+: hub shows when the source published it
+    var hasSymbol = false;         // NC 0.34+: image may be a built-in drawing, 'symbol:<name>'
+    var hasIntro = false;
+    var ownSymbols = {};           // symbols the owner of this TV uploaded to the Notification Center
     var hasScene = false;          // NC 0.31+: hub accepts a JSON scene and draws it
     var hasDismiss = false;        // NC 0.31+: POST dismiss can take a scene off the screen
     var sceneDismiss = {};         // replace key -> timer, so a newer event cancels the old removal
     var sendTimes = [], bannerQueue = [], bannerTimer = null;
     var sentSpacing = 0, sentHigh = false;   // spacing (ms) and priority of the last banner actually sent
     var lastSent = null;           // last notification the hub accepted, for the panel preview
+    var lastNotify = null;         // last hub answer to a notify POST, accepted or not, for the panel
     var status = host.status || {};
 
     // ---- small helpers --------------------------------------------------------------------------------------------------------
@@ -352,9 +357,20 @@ module.exports = function createCore(host) {
             hasImage2 = features.indexOf('image2') >= 0;
             hasHighlight = features.indexOf('highlight') >= 0;
             hasSourceTime = features.indexOf('sourceTime') >= 0;
+            hasSymbol = features.indexOf('symbol') >= 0;
             hasScene = features.indexOf('scene') >= 0;
+            hasIntro = features.indexOf('intro') >= 0;   // NC 0.37+: a scene may open with a separator
             hasDismiss = features.indexOf('dismiss') >= 0;
+            tickerMax = features.indexOf('longticker') >= 0 && d.limits && d.limits.tickerMessage > 200 ? d.limits.tickerMessage : 0;
             if (!hasScene) { clearSceneDismiss(); }
+            if (hasSymbol) {
+                localJson('/plugins/notification-center/api/symbols', function (e, s) {
+                    if (e || !s || !(s.custom instanceof Array)) { return; }
+                    var own = {}, k;
+                    for (k = 0; k < s.custom.length; k++) { own['$' + s.custom[k]] = true; }
+                    ownSymbols = own;
+                });
+            }
         });
     }
 
@@ -372,23 +388,49 @@ module.exports = function createCore(host) {
         while (bannerQueue.length >= BANNER_QUEUE_MAX) { dropOldestBanner(); }
         bannerQueue.push(item);
     }
-    // The Notification Center says whether it took the notification. A network error, a timeout, a 5xx, a 429 or an answer
-    // "failed" is tried again (3 times at most); a 400 or 403 is not. A retry goes back to the main banner queue (4/min,
-    // 1 s gap) with a `notBefore` taken from Retry-After: there is no private retry timer to cancel, and an item is never
-    // sent after its ttl. stop() empties the queue and its timer.
+    // The Notification Center says whether it took the notification. A network error, a timeout, a 5xx or a 200 answer
+    // of "failed" is tried again, at most NC_RETRIES times with growing delay (30s, 60s, 120s); a 429 (the hub's rate
+    // limit, not a refusal) is also tried again, waiting the hub's retryAfter instead of the growing delay, and it does
+    // not count towards NC_RETRIES, so a rate-limited alert still within its ttl is never lost just because the hub kept
+    // answering 429 - only the ttl bounds those retries. Every other 4xx is final for this body (a refused scene still
+    // falls back to the plain banner below, once). A retry goes back to the main banner queue (4/min, 1 s gap) with a
+    // `notBefore`: there is no private retry timer to cancel, and an item is never sent after its ttl. stop() empties
+    // the queue and its timer. Nothing is retried past the ttl (2 min when the caller gave the item no ttl of its own).
+    function notifyCategory(text) {
+        var sent = {};
+        try { sent = JSON.parse(text) || {}; } catch (e) { sent = {}; }
+        return String(sent.category || '');
+    }
+    function noteLastNotify(statusValue, reason, category, httpCode) {
+        lastNotify = { at: Date.now(), status: String(statusValue || ''), reason: clean(reason == null ? '' : reason, 200),
+            category: String(category || ''), http: httpCode || 0 };
+    }
     function bannerSend(item) {
         if (stopped) { return; }
-        var text = item.text, tries = item.tries || 0, done = false;
-        function fail(e, again) {
+        // An item whose ttl already passed is never sent, not even its first attempt (the queue normally drops
+        // it before this, but bannerSend is also reachable directly).
+        if (ttlExpired(item)) { addLog('notify', 'queue', 'banner ttl expired, dropped'); return; }
+        var text = item.text, tries = item.tries || 0, done = false, category = notifyCategory(text);
+        function fail(e, again, httpCode, noteStatus, noteReason) {
             if (done) { return; }
             done = true;
-            var retry = again > 0 && tries + 1 < NC_TRIES && !stopped && !ttlExpired(item);
-            addLog('notify', 'error', String(e && e.message || e || 'notify failed') + (retry ? ' (will retry via queue)' : ''));
+            var failMsg = String(e && e.message || e || 'notify failed');
+            noteLastNotify(noteStatus || 'error', noteReason != null ? noteReason : failMsg, category, httpCode || 0);
+            // Retry only a temporary error (again > 0), and only when the next attempt still lands inside the
+            // item's ttl: an old alert must never appear. A 429 waits the hub's retryAfter (again, capped at
+            // 5 min) and does not consume one of the NC_RETRIES counted retries (network error, timeout, 5xx,
+            // "failed": growing delay 30s * 2^tries, capped at 5 min, at most NC_RETRIES of those).
+            var rateLimited = httpCode === 429;
+            var backoff = rateLimited ? Math.min(again, NC_RETRY_MAX) :
+                Math.min(NC_WAIT * Math.pow(2, tries), NC_RETRY_MAX);
+            var retry = again > 0 && (rateLimited || tries < NC_RETRIES) && !stopped && !ttlExpired(item) &&
+                Date.now() + backoff < item.createdAt + item.ttl * 1000;
+            addLog('notify', 'error', failMsg + (retry ? ' (will retry via queue)' : ''));
             if (!retry) { return; }
             // Same notification, one more attempt. It re-enters the normal queue instead of using a
             // private timer, so the 4/minute and 1 s rules still apply to every retry as well.
-            requeueBanner({ text: text, high: item.high, ttl: item.ttl, createdAt: item.createdAt,
-                tries: tries + 1, notBefore: Date.now() + Math.max(100, Math.min(again, NC_RETRY_MAX)),
+            requeueBanner({ text: text, high: item.high, goal: item.goal, ttl: item.ttl, createdAt: item.createdAt,
+                tries: rateLimited ? tries : tries + 1, notBefore: Date.now() + Math.max(100, backoff),
                 spacing: item.spacing });
             drainBannerQueue();
         }
@@ -400,6 +442,11 @@ module.exports = function createCore(host) {
             if ((code === 400 && item.fallback) || (j && j.status === 'failed')) {
                 if (item.fallback) {
                     done = true;
+                    if (code && code !== 200) {
+                        noteLastNotify('error', 'http ' + code + (j && j.error ? ': ' + j.error : ''), category, code);
+                    } else {
+                        noteLastNotify('failed', (j && j.reason) || 'failed', category, code || 200);
+                    }
                     addLog('notify', 'scene', 'scene refused by the hub, sending the normal banner');
                     requeueBanner({ text: item.fallback, high: item.high, ttl: item.ttl,
                         createdAt: item.createdAt, tries: 0, notBefore: 0, spacing: item.spacing });
@@ -408,10 +455,11 @@ module.exports = function createCore(host) {
                 }
             }
             if (code && code !== 200) {
+                // A 429 waits the hub's retryAfter; a 5xx waits the usual growing delay; every other 4xx is final.
                 wait = code === 429 ? (j && j.retryAfter > 0 ? Math.min(j.retryAfter, 300) * 1000 : NC_WAIT) : (code >= 500 ? NC_WAIT : 0);
-                return fail('http ' + code + (j && j.error ? ': ' + j.error : ''), wait);
+                return fail('http ' + code + (j && j.error ? ': ' + j.error : ''), wait, code);
             }
-            if (j && j.status === 'failed') { return fail('Notification Center: ' + (j.reason || 'failed'), NC_WAIT); }
+            if (j && j.status === 'failed') { return fail('Notification Center: ' + (j.reason || 'failed'), NC_WAIT, code || 200, 'failed', j.reason || 'failed'); }
             // The hub accepted it: remember exactly what is now on the TV for the panel preview.
             var sent = {};
             try { sent = JSON.parse(text) || {}; } catch (e) { sent = {}; }
@@ -420,6 +468,7 @@ module.exports = function createCore(host) {
                 message: String(sent.message || '').slice(0, 200),
                 status: (j && j.status) || 'queued', category: String(sent.category || '')
             };
+            noteLastNotify((j && j.status) || 'queued', (j && j.reason) || '', category, code || 200);
             // A queued scene starts its hold when it is shown; dismissing it from the send time
             // could cut it short. Dismiss only what the hub says is on screen.
             if (sent.scene && sent.replace && (!j || !j.status || j.status === 'shown')) {
@@ -432,14 +481,25 @@ module.exports = function createCore(host) {
                 host: '127.0.0.1', port: 8099, path: NOTIFY, method: 'POST', timeout: 5000,
                 headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) }
             }, function (r) {
-                var raw = '';
+                var raw = '', noted = null;
                 // Mocks in the tests may omit statusCode and events; real Node responses always have them.
                 if (!r) { return; }
-                // Only a 429 needs its body (retryAfter): any other error is decided by the status alone.
-                if (r.statusCode && r.statusCode !== 200 && (r.statusCode !== 429 || !r.on)) { answer(r.statusCode, ''); }
+                // Only a 429 needs its body to decide (retryAfter): any other error is decided by the
+                // status alone, at once. Its body is still read below, only to enrich the recorded
+                // reason (lastNotify) with the hub's `error` field; it never re-decides the answer.
+                if (r.statusCode && r.statusCode !== 200 && (r.statusCode !== 429 || !r.on)) { answer(r.statusCode, ''); noted = lastNotify; }
                 if (r.on) {
                     r.on('data', function (d) { if (raw.length < 4000) { raw += d; } });
-                    r.on('end', function () { if (!done) { answer(r.statusCode, raw); } });
+                    r.on('end', function () {
+                        if (!done) { answer(r.statusCode, raw); return; }
+                        var ej = null;
+                        try { ej = JSON.parse(raw); } catch (e) { ej = null; }
+                        if (ej && ej.error && noted && lastNotify === noted && lastNotify.status === 'error') {
+                            lastNotify = { at: lastNotify.at, status: lastNotify.status,
+                                reason: clean('http ' + lastNotify.http + ': ' + ej.error, 200),
+                                category: lastNotify.category, http: lastNotify.http };
+                        }
+                    });
                 }
                 if (r.resume) { r.resume(); }
             });
@@ -458,6 +518,10 @@ module.exports = function createCore(host) {
         var i;
         for (i = 0; i < bannerQueue.length; i++) {
             if (bannerQueue[i].high && (!bannerQueue[i].notBefore || bannerQueue[i].notBefore <= now)) { return i; }
+        }
+        // A goal does not wait behind substitutions and cards.
+        for (i = 0; i < bannerQueue.length; i++) {
+            if (bannerQueue[i].goal && (!bannerQueue[i].notBefore || bannerQueue[i].notBefore <= now)) { return i; }
         }
         for (i = 0; i < bannerQueue.length; i++) {
             if (!bannerQueue[i].notBefore || bannerQueue[i].notBefore <= now) { return i; }
@@ -538,7 +602,7 @@ module.exports = function createCore(host) {
         // Regra 4: sound, volume, mode and duration go out only when the user chose them in the
         // Shard. An empty/zero value means "Notification Center default" and the field is omitted.
         var body = {
-            title: clean(title, 40), message: clean(message, 200), level: level, icon: icon || '',
+            title: clean(title, 40), message: clean(message, opts.long && opts.mode === 'ticker' && tickerMax ? tickerMax : 200), level: level, icon: icon || '',
             source: SOURCE, category: opts.category || 'sport'
         };
         if (opts.mode) { body.mode = opts.mode; }
@@ -553,21 +617,25 @@ module.exports = function createCore(host) {
         if (opts.volume >= 10 && opts.volume <= 100) { body.volume = opts.volume; }
         if (opts.theme === 'sport' || opts.theme === 'news') { body.theme = opts.theme; }
         // NC 0.8+: a PNG URL becomes the icon of the overlay bar; the emoji `icon` stays as fallback.
-        if (opts.image && /^https?:\/\//.test(opts.image) && opts.image.length <= 290) { body.image = opts.image; }
+        if (opts.image && /^(https?:\/\/|symbol:)/.test(opts.image) && opts.image.length <= 290) { body.image = opts.image; }
         // NC 0.29+: away crest next to the home one; NC 0.30+: the crest of the scorer fades in and out.
         if (hasImage2 && opts.image2 && /^https?:\/\//.test(opts.image2) && opts.image2.length <= 290) { body.image2 = opts.image2; }
         if (hasHighlight && opts.highlight && body.image) { body.highlight = opts.highlight; }
         if (hasSourceTime && opts.sourceTime) { body.sourceTime = opts.sourceTime; }
         // NC 0.13+: high priority goes first and is shown even during quiet hours (civil protection).
         if (opts.priority === 'high') { body.priority = 'high'; }
+        // A plain notification may carry the caller's replace key too (the same key its scene
+        // would use), so a newer text banner replaces the older one without touching other
+        // groups. Only a non-empty string counts; a scene below overrides it with its own key.
+        if (typeof opts.replace === 'string' && opts.replace) { body.replace = opts.replace; }
         // `createdAt` and `ttl` travel with the item: a retry is never sent after the point where
-        // the notification stops being meaningful (the hub's ttl, or one hour when none was given).
+        // the notification stops being meaningful (the hub's ttl, or 2 minutes when none was given).
         // `spacing` (ms) travels too: the least time that must pass after this banner before the next
         // one may go out, so a scene is not replaced before its own hold is over.
         var spacing = 0;
         if (typeof opts.spacing === 'number' && opts.spacing > 0) { spacing = Math.min(86400000, Math.floor(opts.spacing)); }
-        var item = { text: JSON.stringify(body), high: opts.priority === 'high',
-            ttl: opts.ttl >= 1 ? Math.min(3600, Math.floor(opts.ttl)) : 3600,
+        var item = { text: JSON.stringify(body), high: opts.priority === 'high', goal: body.category === 'goal',
+            ttl: opts.ttl >= 1 ? Math.min(3600, Math.floor(opts.ttl)) : 120,
             createdAt: Date.now(), tries: 0, notBefore: 0, spacing: spacing };
         // NC 0.31+: a scene is extra data on the same notification. The plain body above is kept
         // untouched as the fallback: an old hub ignores `scene`, and a refusal is answered with
@@ -674,13 +742,18 @@ module.exports = function createCore(host) {
         isRunning: function () { return running && !stopped; },
         isStopped: function () { return stopped; },
         hasScene: function () { return hasScene; },
+        hasIntro: function () { return hasIntro; },
+        hasSymbol: function () { return hasSymbol; },
+        hasOwnSymbol: function (name) { return ownSymbols['$' + name] === true; },
         hasImage2: function () { return hasImage2; },
+        tickerMax: function () { return tickerMax; },
         hasHighlight: function () { return hasHighlight; },
         hasSourceTime: function () { return hasSourceTime; },
         hasDismiss: function () { return hasDismiss; },
         modes: function () { return allowedModes.slice(0); },
         sounds: function () { return allowedSounds ? Object.keys(allowedSounds) : []; },
         lastSent: function () { return lastSent; },
+        lastNotify: function () { return lastNotify; },
         log: function () { return log; },
         clearLog: function () { log.length = 0; },
         health: function () { return providerHealth; },
