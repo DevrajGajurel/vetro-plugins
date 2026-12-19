@@ -159,18 +159,18 @@ jobs:
   nc-helper:
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: {node-version: 20}
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
-        with: {dotnet-version: 3.1.426}
-      # SDK 3.1.426: rebuild the Notification Center screen helper and compare its SHA-256 with the shipped one.
-      - run: node helpers/notification-center/pack.cjs --check
+      # SDK 3.1.426 from Microsoft's image (it needs a libssl the runner no longer has). The source tree is mounted read-only.
+      - run: |
+          docker run --rm -v "$PWD/helpers/notification-center:/src-ro:ro" -v "$RUNNER_TEMP/nc-out:/out" mcr.microsoft.com/dotnet/sdk:3.1 sh -c \
+            'cp -r /src-ro /tmp/h && cd /tmp/h && rm -rf bin obj && dotnet build ncoverlay.csproj -c Release -nologo -v q -p:UseSharedCompilation=false && cp bin/Release/netcoreapp3.1/ncoverlay.dll /out/'
+      # Compare the SHA-256 of the rebuilt dll with the one shipped in the Shard.
+      - run: node helpers/notification-center/pack.cjs --check --dll "$RUNNER_TEMP/nc-out/ncoverlay.dll"
   check:
     if: always()
     needs: [validate, runtime, helpers, guide-helper, keyboard-helper, wled-helper, anynet-helper, youtube-proxy-helper, lumen-helper, ir-helper]
