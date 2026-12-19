@@ -43,7 +43,7 @@ test('scene.js refuses a bad marquee: wrong element, keys, ranges, more than one
 test('the shipped helper has the same rules and the simulated motion is the contract', {skip: !(() => { try { return cp.spawnSync('dotnet', ['--version']).status === 0; } catch (e) { return false; } })() && 'no dotnet here'}, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-marquee-'));
     fs.writeFileSync(path.join(dir, 'ncoverlay.dll'), zlib.gunzipSync(Buffer.from(fs.readFileSync(path.join(folder, 'overlay', 'ncoverlay.dll.b64'), 'ascii'), 'base64')));
-    fs.writeFileSync(path.join(dir, 'ncoverlay.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"netcoreapp3.1","framework":{"name":"Microsoft.NETCore.App","version":"3.1.0"}}}');
+    fs.writeFileSync(path.join(dir, 'ncoverlay.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"netcoreapp3.1","rollForward":"Major","framework":{"name":"Microsoft.NETCore.App","version":"3.1.0"}}}');
     const dll = path.join(dir, 'ncoverlay.dll'), job = path.join(dir, 'job.json');
     const put = s => fs.writeFileSync(job, JSON.stringify({cmd: 'show', seconds: 600, lanes: {bar: {id: 'm', images: {}, scene: s}}}) + '\n');
     const check = s => { put(s); const r = cp.spawnSync('dotnet', [dll, '--check', job], {encoding: 'utf8'}); return {code: r.status, out: String(r.stdout).trim()}; };
@@ -126,7 +126,7 @@ test('a ticker stays on screen until its text has run, even if the sender asked 
 test('the helper takes a ticker off just after its text has gone (fx.tail), not at the hold', {skip: !(() => { try { return cp.spawnSync('dotnet', ['--version']).status === 0; } catch (e) { return false; } })() && 'no dotnet here'}, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-tail-'));
     fs.writeFileSync(path.join(dir, 'ncoverlay.dll'), zlib.gunzipSync(Buffer.from(fs.readFileSync(path.join(folder, 'overlay', 'ncoverlay.dll.b64'), 'ascii'), 'base64')));
-    fs.writeFileSync(path.join(dir, 'ncoverlay.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"netcoreapp3.1","framework":{"name":"Microsoft.NETCore.App","version":"3.1.0"}}}');
+    fs.writeFileSync(path.join(dir, 'ncoverlay.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"netcoreapp3.1","rollForward":"Major","framework":{"name":"Microsoft.NETCore.App","version":"3.1.0"}}}');
     const job = path.join(dir, 'job.json');
     const sim = (fx, times) => {
         const s = wrap(strip({t: 'marquee', v: 100, gap: 50}));   // 110 px estimated + 200 px strip at 100 px/s: gone at 3.1 s
