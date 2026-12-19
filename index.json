@@ -196,15 +196,15 @@
     {
       "id": "notification-center",
       "name": "Notification Center",
-      "version": "0.6.1",
+      "version": "0.37.5",
       "author": "mclaudiopt",
-      "description": "Native TV banners for notifications from any LAN device, with optional sounds. Runs one fixed paplay command; fetches a sender's image URL only if sent.",
+      "description": "Banners, bars and live scenes from LAN devices. Runs fixed commands only; fetches an image only if sent. Support the author: https://ko-fi.com/L5S82BTAEM",
       "permissions": [
         "exec"
       ],
-      "url": "dist/notification-center-0.6.1.vplugin",
-      "sha256": "b5058d089b227c3aee55b39aca3857c6ba50a9b8e270de4e695a04b487bb1060",
-      "size": 369315
+      "url": "dist/notification-center-0.37.5.vplugin",
+      "sha256": "e5321b10bbe953e929062f0283ef0b227d402b5a6e1dc979bd8e243ad0bf1e85",
+      "size": 484354
     },
     {
       "id": "prometheus",
