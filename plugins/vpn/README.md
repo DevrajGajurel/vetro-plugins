@@ -24,14 +24,15 @@ install; the VPN program stays.
 > direct exec. The loader is installed automatically and only runs the program whose SHA-256 the Shard pins.
 >
 > It was verified end to end on the Q60B (Tizen 6.5) with a split profile. **It was then validated on firmware that
-> enforces signatures:** a reporter's Tizen 9 TV in #49 ran the loader, and an S99H on Tizen 10 in #70 selected it
-> automatically and **connected through a WireGuard profile** with the final 1.1.3 test build (then still named
-> `nordtv`). Catalog VPN 1.1.3 has the probe and PATH fixes. Version 1.2.0 is the neutral-name release: same loader,
-> new executable and state paths. Its signature-enforcement path has not yet been field-tested under the new name.
-> The QN85F (2025) in #49 and [vetro#364](https://github.com/andrearicci93/vetro/issues/364), the QN85D on Tizen 8 in
-> the same issue and the S90H on Tizen 10 in [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have
-> **not been confirmed end to end**. If both paths are refused, the tab says so and the Shard stops trying to
-> connect. The loader is not a kernel patch or a general UEP disable.
+> enforces signatures:** a reporter's Tizen 9 TV in #49 ran the loader, an S99H on Tizen 10 in #70 selected it
+> automatically and **connected through a WireGuard profile**, and a QN85D on Tizen 8 in #49/#70 **connected through
+> the loader** with the final 1.1.3 test build (then still named `nordtv`). Catalog VPN 1.1.3 has the probe and PATH
+> fixes. Version 1.2.0 is the neutral-name release: same loader, new executable and state paths. Its
+> signature-enforcement path has not yet been field-tested under the new name. The QN85F (2025) in #49 and
+> [vetro#364](https://github.com/andrearicci93/vetro/issues/364) and the S90H on Tizen 10 in
+> [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have **not been confirmed end to end**. If both
+> paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a kernel patch or a
+> general UEP disable.
 
 ## What changed in 1.2.0
 
@@ -73,9 +74,9 @@ install; the VPN program stays.
   `1.1.3` and exited 0 on a **Tizen 9 TV (#49)** and an **S99H on Tizen 10 (#70)**. The first 1.1.3 test bundle
   still showed "refused": the Shard had checked the direct probe's exit status, which those shells reported as 0.
   The version-based probe fixed that; on the S99H it then selected the loader automatically and reached interface
-  setup. That is where the missing sbin `PATH` above appeared. **A complete tunnel on affected firmware, and the
-  QN85F, QN85D (Tizen 8) and S90H, are not yet confirmed**; if the loader is refused there too, the tab says so and
-  the Shard stops.
+  setup. That is where the missing sbin `PATH` above appeared; with it, the S99H connected. A QN85D on Tizen 8 also
+  connected through the loader with the final 1.1.3 test build. **The QN85F and S90H are not yet confirmed**; if the
+  loader is refused there too, the tab says so and the Shard stops.
 
 ## Full tunnel or split
 
@@ -307,9 +308,9 @@ issue, and the S90H / S99H on Tizen 10 in [piecifra/nordtv#1](https://github.com
 [#70](https://github.com/andrearicci93/vetro-plugins/issues/70). Their firmware logs that the file is not signed and
 refuses direct execution with *Operation not permitted*. **1.1.2 adds no workaround**: it reports that refusal
 instead of failing silently. **1.1.3 tries the in-memory loader there.** Reporters have confirmed that the loader
-itself runs on a Tizen 9 TV (#49) and an S99H on Tizen 10 (#70), but the corrected automatic selection still needs
-their confirmation on the updated bundle. The QN85F, QN85D and S90H have not been tested with the loader at all;
-treat those as unsupported with 1.1.3 until a report confirms them.
+runs on a Tizen 9 TV (#49), an S99H on Tizen 10 (#70), and a QN85D on Tizen 8. The S99H and QN85D were confirmed
+connected end to end with the final 1.1.3 test build. The QN85F and S90H have not been confirmed end to end; treat
+those as unsupported with 1.1.3 until a report confirms them.
 
 **NordVPN**, on that TV:
 
@@ -401,7 +402,12 @@ agent, with a split WireGuard profile whose endpoint was a documentation address
   `nordtv`), the reporter confirmed the `PATH` fix was installed, the loader was selected automatically, and the
   VPN connected through their `wg-GR-9` WireGuard profile. They later saw the VPN switch off once, before enabling
   **Keep connected**, and were collecting logs if it recurs; that is a separate connection-lifecycle question.
-- **not yet confirmed end to end on the QN85F, QN85D or S90H**, or on the Tizen 9 TV with the corrected probe.
+- **confirmed connected on a QN85D / Tizen 8:** a second reporter installed the final 1.1.3 test build from
+  `cdcff8e`. The loader's manual `version` command printed `1.1.3` and exited 0. The tab initially stayed refused
+  with a stale runtime state; after removing `/dev/shm/nordtv.d/nordtv`, `refused` and `loader` the Shard staged a
+  fresh copy, probed again through the loader and connected. Those files are one-time runtime markers; removing the
+  staged copy is what forces a new checksum and probe. In 1.2.0 they live under `/dev/shm/vpn.d/`.
+- **not yet confirmed end to end on the QN85F or S90H**, or on the Tizen 9 TV with the corrected probe.
   Version 1.2.0 changes executable and state names, not loader or tunnel mechanics; its rename/migration tests run
   off the TV, and the new-name bundle still needs a check on a signature-enforcing TV.
 

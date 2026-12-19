@@ -306,8 +306,8 @@
         "exec"
       ],
       "url": "dist/vpn-1.2.0.vplugin",
-      "sha256": "e3d856c6a01770edcd06f8ff9089d189c380efd474e223b3d993ff5bee73f123",
-      "size": 180458
+      "sha256": "6af58bc36c63e28f79aadc65aed01f790ae697eff65acb125fd33edfdfcd6cab",
+      "size": 181082
     },
     {
       "id": "wled-screen-sync",

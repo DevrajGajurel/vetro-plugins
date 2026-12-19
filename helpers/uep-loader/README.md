@@ -65,9 +65,8 @@ returned 0 in the shell (vetro-plugins#49, #70). The loader's own `version` prob
 print `1.2.0` and exit 0 before its marker is written.
 
 The loader was first verified on a Q60B (Tizen 6.5) with a split WireGuard profile. It was then
-validated on firmware that enforces signatures: a reporter's Tizen 9 TV (#49) and an S99H on
-Tizen 10 (#70) ran it successfully, and the S99H selected it automatically and connected through
-a WireGuard profile with the PATH fix in the `nordtv` 1.1.3 test build. The 1.2.0 binary is the same
-loader design with the neutral executable name and state paths. The QN85F, QN85D (Tizen 8) and S90H
-have not been confirmed end to end. Catalog VPN releases through 1.1.1 execute `nordtv` directly and
-do not run on that firmware.
+validated on firmware that enforces signatures: a reporter's Tizen 9 TV (#49) ran it successfully,
+and an S99H on Tizen 10 (#70) and a QN85D on Tizen 8 both connected through it with the final
+`nordtv` 1.1.3 test build. The 1.2.0 binary is the same loader design with the neutral executable
+name and state paths. The QN85F and S90H have not been confirmed end to end. Catalog VPN releases
+through 1.1.1 execute `nordtv` directly and do not run on that firmware.
