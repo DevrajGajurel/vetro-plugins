@@ -196,15 +196,15 @@
     {
       "id": "notification-center",
       "name": "Notification Center",
-      "version": "0.6.1",
+      "version": "0.26.2",
       "author": "mclaudiopt",
-      "description": "Native TV banners for notifications from any LAN device, with optional sounds. Runs one fixed paplay command; fetches a sender's image URL only if sent.",
+      "description": "Notification hub: native TV banners and full-screen cards from LAN devices, with sounds. Runs one fixed command; fetches an image only if sent.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/notification-center-0.6.1.vplugin",
-      "sha256": "b5058d089b227c3aee55b39aca3857c6ba50a9b8e270de4e695a04b487bb1060",
-      "size": 369315
+      "url": "dist/notification-center-0.26.2.vplugin",
+      "sha256": "ad68680acc36a9469d34db3c523015e47095769a2311c0e6377718c00a581254",
+      "size": 458868
     },
     {
       "id": "prometheus",
