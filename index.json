@@ -168,13 +168,13 @@
     {
       "id": "match-alerts",
       "name": "Desporto",
-      "version": "1.0.0",
+      "version": "1.0.28",
       "author": "mclaudiopt",
       "description": "Football only (ESPN / API-Football): goals, cards, subs, next fixture. For news, weather and civil protection install News. Other sports removed.",
       "permissions": [],
-      "url": "dist/match-alerts-1.0.0.vplugin",
-      "sha256": "4066549d2748ab8aa66e8fb5df12347371570dddbdc864b4095e9d09a7840d83",
-      "size": 270555,
+      "url": "dist/match-alerts-1.0.28.vplugin",
+      "sha256": "6ae2c5db179bdce042c157466472efa451e32641aa5167919b29f584a41ab66b",
+      "size": 341161,
       "controlCenter": {
         "label": "Desporto"
       }

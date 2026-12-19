@@ -1,6 +1,6 @@
 # Desporto (Vetro Shard)
 
-**Version 1.0.0.** This Shard sends **football** alerts — goals, opponent goals, cards, substitutions, disallowed
+**Version 1.0.28.** This Shard sends **football** alerts — goals, opponent goals, cards, substitutions, disallowed
 goals, kick-off, half-time, full time and the next-fixture warning — on top of whatever is running, through
 [Notification Center](https://github.com/mclaudiopt/tv-notification-center). Everything runs on the TV; no PC is needed
 at runtime.
@@ -30,10 +30,20 @@ without any migration step. The other half is **News** (id `news-alerts`): news,
   the plain banner is always built too, so an old hub still shows the alert.
 - **Goal simulation**: a test button per club, silent, so you can check the look without waiting for a match.
 
+## Changes since 1.0.0
+
+- Drawn layouts per kind of match event (card or bottom bar), competition logo as an opening separator, bigger crests, a gold mark and the scorer's name on the scoring side.
+- Goals go first in the queue; a second goal is no longer lost and the same goal is not announced twice.
+- Crests for clubs ESPN has none for (https addresses on `r2.thesportsdb.com`, no image files in the Shard).
+- A new club starts with goals on; fine alert categories per club.
+- An alert is retried while the Notification Center is stopped or busy, only while it is still current.
+
+Needs Notification Center 0.37 or later for the drawn layouts.
+
 ## Network and permissions
 
 No permissions (`permissions: []`), no `exec`, no downloaded code. The Shard talks to Notification Center on the TV
-(`127.0.0.1:8099`) and to `site.api.espn.com` (scores), `a.espncdn.com` (crest image addresses) and, only if you save a
+(`127.0.0.1:8099`) and to `site.api.espn.com` (scores), `a.espncdn.com` and `r2.thesportsdb.com` (crest image addresses) and, only if you save a
 key, `v3.football.api-sports.io`.
 
 ## Configuration
