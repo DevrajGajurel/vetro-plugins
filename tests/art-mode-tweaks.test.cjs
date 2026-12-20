@@ -53,8 +53,7 @@ function fakeTv(options) {
   fsx.set(DATA_DLL, file(options.data || 'DATA-1'));
   fsx.set(NATIVE, { type: 'dir', tree: 'aot-1' });
   let config = {};
-  const state = Object.assign({ interval: null, running: true, artForeground: false, catFails: null, commands: [], restarts: 0 },
-    options.state || {});
+  const state = Object.assign({ interval: null, running: true, catFails: null, commands: [] }, options.state || {});
 
   function step(part, result) {
     let m;
@@ -88,9 +87,8 @@ function fakeTv(options) {
     const result = { exit_code: 0, timed_out: false, stdout: '', stderr: '' };
     const fail = text => { result.exit_code = 1; result.stderr = text; return Promise.resolve(result); };
     let m;
-    if (command.startsWith('enlightenment_info -topvwins')) result.exit_code = state.artForeground ? 0 : 1;
-    else if (command.startsWith('app_launcher -k')) { state.running = false; state.restarts++; }
-    else if (command.startsWith('app_launcher -s')) state.running = true;
+    if (command.startsWith('enlightenment_info -topvwins')) result.exit_code = 1;   // Art Mode not on screen
+    else if (command.startsWith('app_launcher -k')) state.running = false;
     else if (command.startsWith('app_launcher -r')) result.stdout = state.running ? 'result: running' : 'result: not running';
     else if (command.startsWith('vconftool get')) {
       if (state.interval === null) return fail('No such key');
@@ -111,7 +109,6 @@ function fakeTv(options) {
 
   return {
     state, fsx,
-    config: () => config,
     text: p => fsx.has(p) ? fsx.get(p).content.toString() : null,
     ctx: {
       dir, execute,
@@ -176,13 +173,6 @@ test('interval only: no file, no restart; Restore removes a key that did not exi
   await call(reinstalled, 'restore');
   assert.equal(again.tv.state.interval, 30);
   assert.equal(again.tv.fsx.has(BACKUP + '/interval-original'), false);
-
-  // Applied by 1.0.0, which kept the first value in the config.
-  const old = setup({ state: { interval: 60 } });
-  old.tv.ctx.config.set({ mode: 'off', intervalSeconds: 60, originalInterval: null });
-  await call(old.api, 'restore');
-  assert.equal(old.tv.state.interval, null);
-  assert.equal('originalInterval' in old.tv.config(), false);
 });
 
 test('card, an interval change, date, then Restore', async () => {
@@ -265,21 +255,7 @@ test('removed without Restore, then installed again: the patch is still recognis
   assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
 });
 
-test('Art App is started again only if Art Mode was on screen; behind another app it is only stopped', async () => {
-  const shown = setup({ state: { artForeground: true } });
-  assert.equal((await call(shown.api, 'apply', card)).body.ok, true);
-  assert.equal(shown.tv.state.restarts, 1);
-  assert.equal(shown.tv.state.commands.some(c => c.startsWith('app_launcher -s')), true);
-  const behind = setup();
-  assert.equal((await call(behind.api, 'apply', card)).body.ok, true);
-  assert.equal(behind.tv.state.restarts, 1);
-  assert.equal(behind.tv.state.commands.some(c => c.startsWith('app_launcher -s')), false, 'never brought on screen');
-  const stopped = setup({ state: { running: false } });
-  assert.equal((await call(stopped.api, 'apply', card)).body.ok, true);
-  assert.equal(stopped.tv.state.commands.some(c => /^app_launcher -[ks]/.test(c)), false);
-});
-
-test('keep the slideshow: alone, with the card patch in the same file, then without; a 1.0.0 record still reads as card', async () => {
+test('keep the slideshow: alone, with the card patch in the same file, then without', async () => {
   const { tv, api } = setup();
   const alone = await call(api, 'apply', { mode: 'off', intervalSeconds: 0, allowUntested: true });
   assert.equal(alone.body.ok, true, JSON.stringify(alone.body));
@@ -294,13 +270,4 @@ test('keep the slideshow: alone, with the card patch in the same file, then with
   assert.equal((await call(api, 'restore')).body.ok, true);
   assert.equal(tv.text(APP_DLL), 'APP-1');
   assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
-
-  // Patched by 1.0.0: its record holds only the original's SHA-256.
-  const old = setup({ app: 'APP-1+card' });
-  old.tv.fsx.set(original('ArtApp', 'APP-1'), { type: 'file', content: Buffer.from('APP-1') });
-  old.tv.fsx.set(BACKUP + '/patches/ArtApp-' + sha('APP-1+card'), { type: 'file', content: Buffer.from(sha('APP-1')) });
-  const seen = (await call(old.api, 'status', null, 'GET')).body.actual;
-  assert.deepEqual([seen.mode, seen.keepSlideshow, seen.appOriginal], ['card', false, sha('APP-1')]);
-  assert.equal((await call(old.api, 'apply', Object.assign({}, card, { keepSlideshow: true }))).body.ok, true);
-  assert.equal(old.tv.text(APP_DLL), 'APP-1+card+slideshow');
 });

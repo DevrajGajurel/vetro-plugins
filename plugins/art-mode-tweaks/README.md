@@ -61,7 +61,7 @@ None.
 ## Data it keeps
 
 - `config.json`: the applied mode, interval, launcher and slideshow options.
-- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`; a record from 1.0.0 or earlier holds only the SHA-256, of a card or date patch). While a custom interval is applied, `interval-original` holds the value found before the first change (`none`: no key). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
+- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`). While a custom interval is applied, `interval-original` holds the value found before the first change (`none`: no key). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
 
 ## Supporting another Art App version
 

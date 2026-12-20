@@ -90,7 +90,7 @@ module.exports = function (ctx) {
     // ---------------------------------------------------------------- config
     // mode, intervalSeconds and the options: last applied. The interval found before the first change and which original
     // a patched file came from are kept in BACKUP, not here: Remove deletes the config, and Restore must still work
-    // after a reinstall. 1.0.0 kept the interval as config.originalInterval (null: absent), still read.
+    // after a reinstall.
 
     function cfg() {
         var c;
@@ -100,10 +100,7 @@ module.exports = function (ctx) {
 
     function save(changes) {
         var c = cfg();
-        Object.keys(changes).forEach(function (key) {
-            if (changes[key] === undefined) delete c[key];
-            else c[key] = changes[key];
-        });
+        Object.keys(changes).forEach(function (key) { c[key] = changes[key]; });
         ctx.config.set(c);
     }
 
@@ -189,7 +186,7 @@ module.exports = function (ctx) {
     // ---------------------------------------------------------------- state
 
     // The original behind an installed hash, and the patches it carries ([] for an original). A record holds
-    // "<original>" (one patch: card or date, as written by 1.0.0 and before) or "<original> <patch>+<patch>".
+    // "<original> <patch>+<patch>".
     function identify(role, installed) {
         for (var i = 0; i < VALIDATED.length; i++) {
             for (var key in KNOWN[role]) {
@@ -198,9 +195,9 @@ module.exports = function (ctx) {
         }
         var record = patchRecord(role, installed);
         return run('[ -f ' + sh(record) + ' ] && cat ' + sh(record) + ' || true', 10000).then(function (result) {
-            var known = /^([0-9a-f]{64})(?: ([a-z]+(?:\+[a-z]+)*))?$/.exec(out(result));
+            var known = /^([0-9a-f]{64}) ([a-z]+(?:\+[a-z]+)*)$/.exec(out(result));
             if (!known) return { original: installed, patches: [] };
-            return { original: known[1], patches: known[2] ? known[2].split('+') : [role === 'app' ? 'card' : 'date'] };
+            return { original: known[1], patches: known[2].split('+') };
         });
     }
 
@@ -326,10 +323,9 @@ module.exports = function (ctx) {
     // The interval found before the first change: a number, null for an absent key, undefined when none is kept.
     function originalInterval() {
         return run('[ -f ' + sh(INTERVAL_ORIGINAL) + ' ] && cat ' + sh(INTERVAL_ORIGINAL) + ' || true', 10000).then(function (result) {
-            var text = out(result), c = cfg();
+            var text = out(result);
             if (text === 'none') return null;
-            if (/^-?\d+$/.test(text)) return parseInt(text, 10);
-            return 'originalInterval' in c ? c.originalInterval : undefined;
+            return /^-?\d+$/.test(text) ? parseInt(text, 10) : undefined;
         });
     }
 
@@ -345,9 +341,7 @@ module.exports = function (ctx) {
             var back = original === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(getInterval).then(function (left) {
                 if (left !== null) throw new Error('Slideshow interval could not be removed');
             }) : writeInterval(original);
-            return back.then(function () { return run('rm -f ' + sh(INTERVAL_ORIGINAL), 10000); }).then(function () {
-                save({ originalInterval: undefined });
-            });
+            return back.then(function () { return run('rm -f ' + sh(INTERVAL_ORIGINAL), 10000); });
         });
     }
 
@@ -390,7 +384,8 @@ module.exports = function (ctx) {
         var file = PREFS + '/' + crypto.createHash('sha1').update(key).digest('hex');
         return run('[ -f ' + sh(file) + ' ] && tr ' + sh('\\000-\\037') + ' ' + sh('\\n') + ' < ' + sh(file) + ' || true', 10000).then(function (result) {
             var lines = String(result.stdout || '').split('\n').filter(function (line) { return line; });
-            return lines[0] === key && lines.length > 1 ? lines[1] : null;
+            // The value is the file's last field: a length written before it can leave a printable byte on its own line.
+            return lines[0] === key && lines.length > 1 ? lines[lines.length - 1] : null;
         });
     }
 
