@@ -76,7 +76,10 @@ function harness(t, initial) {
                 if(accepted && typeof patch.on==='boolean')power.set(opts.host,patch.on);
                 result={success:accepted};
             }
-            onResponse(res);res.emit('data',Buffer.from(JSON.stringify(result)));res.emit('end');
+            const finish=()=>{onResponse(res);res.emit('data',Buffer.from(JSON.stringify(result)));res.emit('end');};
+            if(opts.path==='/json/state'&&typeof power.get(opts.host)==='function'){
+                result.on=true;power.get(opts.host)(finish);
+            }else finish();
         });
         return req;
     });
@@ -1177,4 +1180,71 @@ test('TV service modules stay within the ES5 runtime subset', () => {
     }
     for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.js')))
         visit(require('acorn').parse(fs.readFileSync(path.join(dir,file),'utf8'),{ecmaVersion:5}));
+});
+
+for (const action of ['start','restart']) test('switch during '+action+' ignores the old power response',{timeout:3000},async t=>{
+    const {shard,h,address,launches}=standbyHarness(t);
+    const post=(path,body)=>routeCall(shard.route,'POST',path,body);
+    await shard.start();
+    assert.match(h.commands.find(c=>c.includes('systemd-run')),/--target '192\.168\.2\.1'/);
+    if(action==='start')await post('capture-action',{action:'stop'});
+    const delayed=new Promise(resolve=>h.power.set(address,resolve));
+    const pending=post('capture-action',{action});
+    const release=await delayed;
+    const Wled='192.168.2.9';
+    h.power.set(Wled,false);
+    assert.equal((await post('settings',{Wled})).code,200);
+    release();
+    await pending;
+    assert.equal(launches(),1);
+    assert.equal(shard.status().state,'power-wait');
+    h.power.set(Wled,true);
+    await post('capture-action',{action:'start'});
+    assert.equal(launches(),2);
+    assert.match(h.commands.filter(c=>c.includes('systemd-run')).at(-1),/--target '192\.168\.2\.9'/);
+});
+
+for(const restart of [false,true])test('MQTT removes original prefix after offline disable, restart='+restart,t=>{
+    const cfg={host:'broker',clientId:'tv',topicPrefix:'old',password:'private'};
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mqtt-prefix-')),file=path.join(dir,'pending');
+    t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    let tick,online=true;
+    const sent=[];
+    t.mock.method(global,'setInterval',fn=>{tick=fn;return 1;});
+    t.mock.method(global,'clearInterval',()=>{tick=null;});
+    class Client extends events.EventEmitter{
+        connect(){this.emit(online?'connect':'close');}
+        subscribe(topic){this.emit('subscribed',{topic,accepted:true});}
+        publish(topic,value){if(online)sent.push([topic,value]);}
+        close(){}
+    }
+    const create=()=>require('../plugins/wled-screen-sync/ha-buttons')(()=>assert.fail(),
+        ()=>({Client,read:()=>cfg}),file,{read:()=>({})});
+    let bridge=create();
+    bridge.enable(true);
+    online=false;bridge.enable(false);sent.length=0;
+    cfg.topicPrefix='new';
+    if(restart){bridge.stop();bridge=create();bridge.enable(false);}
+    assert(!fs.readFileSync(file,'utf8').includes(cfg.password));
+    online=true;tick();
+    assert(sent.some(([topic,v])=>topic==='old/tv/ambilight/state'&&v===''));
+    assert(sent.some(([topic,v])=>topic==='old/tv/ambilight/availability'&&v==='offline'));
+    assert(!sent.some(([topic])=>topic.startsWith('new/')));
+    assert.equal(bridge.status(),'Off');
+    bridge.stop();
+});
+
+test('guided color saves accepted camera brightness without unrelated hidden edits',async()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const advance=panel.slice(panel.indexOf('function advanceGuide('),panel.indexOf('\n}',panel.indexOf('function advanceGuide('))+2);
+    for(const accepted of [true,false]){
+        let patch;
+        const input={visible:false,main:{checkValidity:()=>true}};
+        const context={pending:false,page:5,cameraAdjustments:accepted?{Brightness:true,Saturation:true}:{},guidePage:()=>({groups:['Color']}),
+            values:()=>({Brightness:74,Saturation:93,Glow:17}),saved:{Brightness:80,Saturation:100,Glow:0},inputs:{Brightness:input,Saturation:input,Glow:input},
+            guidePost:(path,data)=>{patch=data;return {values:data};},suspendPreview(){},renderGuide(){},moveGuide(){},el:()=>({style:{}})};
+        require('node:vm').runInNewContext(advance+';advanceGuide(false)',context);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.deepEqual({...patch},accepted?{Brightness:74,Saturation:93}:{});
+    }
 });

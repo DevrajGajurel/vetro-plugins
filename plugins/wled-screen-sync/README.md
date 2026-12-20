@@ -1,4 +1,4 @@
-# Ambilight Studio 0.9.136
+# Ambilight Studio 0.9.137
 
 Samples TV picture colors and sends them to a configured WLED controller over DDP (UDP 4048). Configure the controller's private IPv4 address under Connections. Supported ranges are 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16. The default strip count is 538. Full-picture capture depends on firmware and input mode. The color sampler can provide lower resolution fallback.
 

@@ -91,16 +91,23 @@ module.exports=function(action,load,storage,settings){
         try{
             JSON.parse(fs.readFileSync(storage,'utf8')).forEach(function(id){
                 if(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id))pending[id]={};
+                else if(id&&typeof id.prefix==='string'&&/^[a-f0-9]{64}$/.test(id.broker)){
+                    id.id=hash([id.broker,id.prefix]);
+                    pending[id.id]=id;
+                }
             });
         }catch(e){}
     }
-    // Only fingerprints survive a restart. Never persist credentials or broker addresses.
+    // Persist only the endpoint fingerprint and topic prefix, never connection options.
     function persist(){
         if(!storage)return;
         var ids=Object.keys(pending);
         if(owner&&ids.indexOf(owner.id)<0)ids.push(owner.id);
         try{
-            fs.writeFileSync(storage+'.tmp',JSON.stringify(ids),{mode:384});
+            fs.writeFileSync(storage+'.tmp',JSON.stringify(ids.map(function(id){
+                var job=pending[id]||owner;
+                return job.broker?{broker:job.broker,prefix:job.prefix}:id;
+            })),{mode:384});
             fs.renameSync(storage+'.tmp',storage);
         }catch(e){}
     }
@@ -185,9 +192,10 @@ module.exports=function(action,load,storage,settings){
                 close();status='Save the MQTT connection in Vetro to create a device ID';return;
             }
             var id=encodeURIComponent(cfg.clientId).replace(/%/g,'_');
-            var base=(cfg.topicPrefix||'vetro')+'/'+id+'/ambilight';
+            var prefix=cfg.topicPrefix||'vetro',suffix='/'+id+'/ambilight',base=prefix+suffix;
             var next=require('crypto').createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
-            var fingerprint=hash([cfg.host,cfg.port||(cfg.tls?8883:1883),!!cfg.tls,id]);
+            var broker=hash([cfg.host,cfg.port||(cfg.tls?8883:1883),!!cfg.tls,id]);
+            var fingerprint=hash([broker,prefix]);
             var opts={
                 host:cfg.host,port:cfg.port||(cfg.tls?8883:1883),tls:cfg.tls===true,ca:cfg.ca||undefined,
                 username:cfg.username,password:cfg.password,clientId:'amb-'+require('crypto').createHash('sha256').update(id).digest('hex').slice(0,18),
@@ -201,11 +209,20 @@ module.exports=function(action,load,storage,settings){
                 topics.push(base+'/state');
                 topics.push('homeassistant/select/'+id+'/ambilight_audio_profile/config');
             }
-            var record={id:fingerprint,options:opts,Client:api.Client,availability:base+'/availability',command:base+'/set',topics:topics};
-            if(!enabled){
-                if(pending[fingerprint]&&!pending[fingerprint].retry)pending[fingerprint]=record;
-                return;
-            }
+            var record={id:fingerprint,broker:broker,prefix:prefix,options:opts,Client:api.Client,availability:base+'/availability',command:base+'/set',topics:topics};
+            // Older builds stored only the broker fingerprint.
+            if(pending[broker]){delete pending[broker];pending[fingerprint]=record;persist();}
+            Object.keys(pending).forEach(function(k){
+                var job=pending[k];
+                if(job.broker!==broker||job.retry)return;
+                job.options=opts;job.Client=api.Client;
+                if(!job.topics){
+                    var old=job.prefix+suffix;
+                    job.availability=old+'/availability';job.command=old+'/set';
+                    job.topics=topics.map(function(t){return t===base+'/state'?old+'/state':t;});
+                }
+            });
+            if(!enabled)return;
             if(client && next===key)return;
             // A reconnect to the same device must retain ownership even if
             // the next connection fails before its subscription is accepted.

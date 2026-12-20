@@ -1060,9 +1060,12 @@ function addPhoto(section){
   var v=values();
   ['Red','Green','Blue'].forEach(function(c,i){v[c]=proposal.rgb[i];});
   if(option.hidden===false&&gamma.checked){
-   if(proposal.gamma!=null)v.Gamma=proposal.gamma;
-   if(proposal.brightness!=null)v.Brightness=proposal.brightness;
-   if(proposal.saturation!=null)v.Saturation=proposal.saturation;
+   ['Gamma','Brightness','Saturation'].forEach(function(key){
+    var value=proposal[key.toLowerCase()];
+    if(value==null)return;
+    v[key]=value;
+    if(guiding)cameraAdjustments[key]=true;
+   });
   }
   closePhoto();fill(v);showPattern(1);
  });
@@ -1447,9 +1450,9 @@ function draw(data){
   guidePost('wled-probe',{address:addr}).then(function(info){if(el('Wled').value===addr&&!el('connectionResult').textContent)el('connectionResult').textContent=describeOutputs(info);}).catch(function(){});
  }
 }
-var guiding=false, page=0, guidePages=[], controllerCount=0, edgeTesting=false, edgeExpiry;
+var cameraAdjustments={}, guiding=false, page=0, guidePages=[], controllerCount=0, edgeTesting=false, edgeExpiry;
 var setupSteps=[
- {title:'Connect your WLED controller',groups:['Connections'],keys:['Wled','Protocol'],help:'Find WLED or enter its address. Keep DDP unless you use DNRGB. Connecting may turn on the strip.'},
+ {title:'Connect your WLED controller',groups:['Connections'],keys:['Wled','Protocol'],help:'Find WLED or enter its address. Keep DDP unless you use DNRGB. Turn on WLED to start capture.'},
  {title:'Map your strip',groups:['Strip'],check:true,help:'Match the lights to the front view. The arrow marks LED 1 and strip direction. Count LEDs even on disabled edges.'},
  {title:'Choose your lighting',groups:['Lighting'],help:'Choose what drives the lights. Try Zen for softer transitions or Custom to tune the sliders.'},
  {title:'Choose picture capture',groups:['Capture'],keys:['Source','Bars','Hdr','Fallback'],help:'Start with full picture and fallback. Use the TV sampler if full picture is unavailable.'},
@@ -2266,6 +2269,7 @@ function stopEdges(){
  el('edgeStatus').textContent='';
 }
 function leaveStep(){
+ cameraAdjustments={};
  closePhoto();
  endPattern();stopEdges();
 }
@@ -2294,7 +2298,7 @@ function advanceGuide(exit){
  else {
   for(var key in inputs){
    var input=inputs[key];
-   if(!input.visible)continue;
+   if(!input.visible&&!(cameraAdjustments[key]&&item.groups[0]==='Color'))continue;
    if(!input.main.checkValidity()){input.main.reportValidity();return;}
    if(v[key]!==saved[key])patch[key]=v[key];
   }

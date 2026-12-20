@@ -117,7 +117,7 @@ See the [MQTT command table](../../docs/ambilight-studio.md#mqtt-controls).
 
 Only trusted clients should publish commands. The client ignores retained replays and duplicate deliveries. Capture buttons have a 500 ms cooldown and ignore presses during another capture action. Setting changes use the panel's serialized validation and save path. Changing the lighting mode or source may reconfigure capture. Use Sync for output-only automation.
 
-If buttons are turned off while the broker is unreachable, the running plugin retries removal every 10 seconds without handling commands. After a plugin restart, cleanup resumes when Vetro has the matching broker and device configured. Only a fingerprint is stored. Keep the plugin installed until cleanup finishes.
+If buttons are turned off while the broker is unreachable, the running plugin retries removal every 10 seconds without handling commands. After a plugin restart, cleanup resumes when Vetro has the matching broker and device configured. Cleanup saves the original topic prefix and a broker/device fingerprint, so a later prefix change does not redirect removal. It does not save credentials or the broker address. Keep the plugin installed until cleanup finishes.
 
 Vetro's shard API does not expose its MQTT connection. This optional integration depends on Vetro's installed service modules at `/opt/usr/apps/vetrotvapp/res/wgt/service/`. It opens a separate client using the TV’s saved broker and TLS settings with its own client ID. Credentials are never copied into shard settings. A Vetro update that moves or changes those modules could require an adapter update. Capture remains available without MQTT.
 

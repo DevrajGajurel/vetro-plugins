@@ -1348,6 +1348,7 @@ internal static class WledAmbiPpi
 
     private static int Main(string[] args)
     {
+        string destination = null;
         if(args.Length==2 && args[0]=="--reference")return ReferenceWindow.Run(args[1]);
         for(int i=0;i<args.Length;i++)
         {
@@ -1451,7 +1452,8 @@ internal static class WledAmbiPpi
                 if(IntPtr.Size!=4 || !BitConverter.IsLittleEndian) { Console.Error.WriteLine("32-bit little-endian runtime required"); return 2; }
                 return 0;
             }
-            if(args[i]=="--status-dir" && i+1<args.Length) statusDir=args[++i];
+            if(args[i]=="--target" && i+1<args.Length) destination=args[++i];
+            else if(args[i]=="--status-dir" && i+1<args.Length) statusDir=args[++i];
         }
         if(IntPtr.Size!=4 || !BitConverter.IsLittleEndian) { Console.Error.WriteLine("32-bit little-endian runtime required"); return 2; }
         if (Array.IndexOf(args, "--check-sampler") >= 0)
@@ -1469,6 +1471,7 @@ internal static class WledAmbiPpi
                 checkedZones,largeChanges,largestChange,validation.Rechecks,validation.Rejected);
             return pictureFrameReady ? 0 : 1;
         }
+        if (!Tuning.IsPrivateTarget(destination)) return 2;
         if (!HasCaptureHeartbeat(statusDir))
         {
             Console.Error.WriteLine("Capture owner heartbeat missing or expired");
@@ -1482,7 +1485,7 @@ internal static class WledAmbiPpi
         EventHandler shutdown = (sender,args) => pictureWorker.Shutdown();
         AppDomain.CurrentDomain.ProcessExit += shutdown;
         RecordLifecycle("helper started");
-        try { return RunOutput(pictureWorker); }
+        try { return RunOutput(pictureWorker,destination); }
         finally
         {
             pictureWorker.Shutdown();
@@ -1546,7 +1549,13 @@ internal static class WledAmbiPpi
     }
 
     private static volatile string motionReport = "";
-    private static int RunOutput(PictureWorker pictureWorker)
+    // Configuration is hot-reloaded. Only the supervisor may authorize a new target.
+    internal static bool CanSendTo(Tuning config, string destination)
+    {
+        return config.Wled == destination && destination != "127.0.0.1" && destination != null;
+    }
+
+    private static int RunOutput(PictureWorker pictureWorker, string destination)
     {
         var current = new double[latestColors.Length];
         var picturePixels = new byte[current.Length];
@@ -1591,7 +1600,6 @@ internal static class WledAmbiPpi
         using (var udp = new UdpClient())
         {
             System.Net.IPEndPoint endpoint = null;
-            string destination = null;
             while (true)
             {
                 double now = clock.Elapsed.TotalMilliseconds;
@@ -1767,12 +1775,11 @@ internal static class WledAmbiPpi
                     bool previewDue = now >= nextPreview;
                     byte[] preview = previewDue ? previewBuffer : null;
                     bool pictureReadyForOutput = config.Sync && (pattern!=null || !WantsPicture(config) || pictureFrameReady);
-                    if (config.Wled != "127.0.0.1" && pictureReadyForOutput)
+                    if (pictureReadyForOutput && CanSendTo(config,destination))
                     {
-                        if (endpoint == null || destination != config.Wled || endpoint.Port != port)
+                        if (endpoint == null || endpoint.Port != port)
                         {
-                            endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Parse(config.Wled),port);
-                            destination = config.Wled;
+                            endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Parse(destination),port);
                         }
                         // Keep the actual capture and smoothing buffers warm during calibration.
                         var outgoing=pattern??pixels;

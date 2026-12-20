@@ -25,7 +25,7 @@ module.exports = function(ctx) {
     }
     var calibration=path.join(runtimeDir,'calibration');
     var heartbeat = path.join(runtimeDir,'capture-heartbeat');
-    var failures=0, nextCheck=0, startedAt=0, failedStarts=false, epoch=0, checks=Promise.resolve();
+    var failures=0, nextCheck=0, startedAt=0, failedStarts=false, epoch=0, validating=-1, approvedTarget, checks=Promise.resolve();
     var validationFailures=0, nextValidation=0;
     function settings(){return ctx.config.get() || {};}
     function hasTarget(){return isPrivateIpv4(settings().Wled);}
@@ -195,9 +195,16 @@ module.exports = function(ctx) {
         nextValidation=0;
         // A switch already validated the controller inside the settings queue.
         // Calling start() there would wait on the same pending settings update.
+        validating=generation;
         var ready=validatedSwitch?Promise.resolve():settingsRoute.start();
-        return ready.then(function(){return settingsRoute.powerReady();}).then(function(reason){
+        var target;
+        return ready.then(function(){
+            target=settings().Wled;
+            return settingsRoute.powerReady();
+        }).then(function(reason){
             if(!active || generation!==epoch)return;
+            validating=-1;
+            approvedTarget=reason?null:target;
             validationFailures=0;
             if(reason){
                 if(detail.state!=='power-wait')record(reason);
@@ -214,7 +221,7 @@ module.exports = function(ctx) {
             if(hasTarget()){renew();return check(true);}
             clearHeartbeat();clearRuntime();detail={stdout:'Select a private IPv4 WLED target',state:'waiting'};
             return queue(stopUnit).catch(function(e){stopFailed(generation,e);});
-        },function(error){validationFailed(generation,error);});
+        },function(error){if(validating===generation)validating=-1;validationFailed(generation,error);});
     }
     function poll(){
         if(shouldRun() && overdue(Date.now()))return recover();
@@ -283,7 +290,7 @@ module.exports = function(ctx) {
                 if(startedAt){failure('Helper exited during startup');return;}
                 refreshHeartbeat();
                 var exe=path.join(ctx.dir,'Colour.dll');
-                var cmd='systemctl reset-failed '+unit+' 2>/dev/null; systemd-run --unit='+unit+' /usr/bin/dotnet '+quote(exe)+' --status-dir '+quote(runtimeDir);
+                var cmd='systemctl reset-failed '+unit+' 2>/dev/null; systemd-run --unit='+unit+' /usr/bin/dotnet '+quote(exe)+' --status-dir '+quote(runtimeDir)+' --target '+quote(approvedTarget);
                 return ctx.execute(cmd,8000).then(function(start){
                     if(generation!==epoch || !shouldRun())return;
                     if(start.timed_out || start.exit_code!==0){failure('Could not launch helper');return;}
@@ -441,7 +448,7 @@ module.exports = function(ctx) {
             nextValidation=0;
             clearHeartbeat();clearRuntime();detail={stdout:'Select a private IPv4 WLED target',state:'waiting'};
             return queue(stopUnit).catch(function(e){stopFailed(generation,e);});
-        }else if(active && (captureEnabled||detail.state==='power-wait')){
+        }else if(active && (captureEnabled||validating===epoch||detail.state==='power-wait')){
             var switched=++epoch;
             captureEnabled=false;nextValidation=0;clearHeartbeat();clearRuntime();
             return queue(stopUnit).then(function(){

@@ -270,15 +270,15 @@
     {
       "id": "wled-screen-sync",
       "name": "Ambilight Studio",
-      "version": "0.9.136",
+      "version": "0.9.137",
       "author": "KalelAlx",
       "description": "Syncs TV picture and audio to WLED. Optional Home Assistant controls use internal Vetro modules and broker credentials for a second MQTT connection.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/wled-screen-sync-0.9.136.vplugin",
-      "sha256": "5be473890f2ac81d15c290a15ee2daec710549bb78b6af585ac5786ce0b97362",
-      "size": 523738
+      "url": "dist/wled-screen-sync-0.9.137.vplugin",
+      "sha256": "5684b873e8c753d8f445af62916c7a378508ba4d9dfb2051f0b89e387dd5d65d",
+      "size": 523077
     },
     {
       "id": "youtube",

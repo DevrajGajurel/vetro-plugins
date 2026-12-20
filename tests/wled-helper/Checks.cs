@@ -456,6 +456,12 @@ class Checks
         var fallback = new Tuning();
         var loaded = Tuning.ReadFrom(cfgPath, fallback);
         Require(loaded != fallback);
+        Require(WledAmbiPpi.CanSendTo(loaded, "192.168.2.10"));
+        Require(!WledAmbiPpi.CanSendTo(loaded, null));
+        File.WriteAllText(cfgPath, minJson.Replace("192.168.2.10","192.168.2.11"));
+        var switched = Tuning.ReadFrom(cfgPath, loaded);
+        Require(switched.Wled == "192.168.2.11" && !WledAmbiPpi.CanSendTo(switched, loaded.Wled));
+        File.WriteAllText(cfgPath, minJson);
         Require(loaded.InterleaveSampler != false);
         Require(loaded.Red==100 && loaded.AudioSmoothing==80);
         File.WriteAllText(cfgPath,minJson.Insert(1, "\"AudioSampling\":\"beats\",\"AudioReaction\":\"bass\","));
