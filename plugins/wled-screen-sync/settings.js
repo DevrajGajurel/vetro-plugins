@@ -1,6 +1,7 @@
 'use strict';
 var fs = require('fs'), path = require('path'), request = require('./controller');
 var fields = require('./controls.json'), isPrivateIpv4 = require('./target');
+function integer(n){return typeof n==='number' && isFinite(n) && n===Math.floor(n);}
 function valid(f, v) {
     if (f.type === 'toggle') return typeof v === 'boolean';
     if (f.type === 'color') return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -41,6 +42,12 @@ module.exports = function(ctx, status, onModeChange) {
     function load() {
         var old = ctx.config.get() || {}, values = {};
         fields.forEach(function(f){ values[f.key] = valid(f,old[f.key]) ? old[f.key] : f.default; });
+        // Flatten legacy baseline and trim once. persist() writes only current fields.
+        ['Red','Green','Blue'].forEach(function(c){
+            var trim=old['Trim'+c];
+            if(integer(trim)&&trim>=0&&trim<=150&&values[c]<=150)
+                values[c]=Math.round(values[c]*trim/100);
+        });
         // Older installs already have settings. Only a fresh config starts guided setup.
         if(typeof old.SetupDone!=='boolean')values.SetupDone=fields.some(function(f){
             return f.key!=='SetupDone'&&Object.prototype.hasOwnProperty.call(old,f.key);
@@ -54,8 +61,16 @@ module.exports = function(ctx, status, onModeChange) {
         }
         if(old.SampleMode==='whole')values.Blend=100;
         if(old.SampleMode==='edge')values.Depth=0;
-        var effectKey={impact:'ImpactEffect',balanced:'BalancedEffect',music:'MusicEffect'}[values.AudioSampling];
-        if(effectKey && old[effectKey]===undefined && old.AudioReaction===values.AudioReaction)values[effectKey]=values.AudioReaction;
+        // Collapse the former profile-specific effects into one per output mode.
+        if(old.CustomDetector!==undefined || old.RhythmFocus!==undefined || old.MusicEffect!==undefined ||
+            ['impact','rhythm','custom'].indexOf(old.AudioSampling)>=0){
+            var profile=old.AudioSampling||'balanced';
+            var key={impact:'ImpactEffect',rhythm:'RhythmEffect',balanced:'BalancedEffect',music:'MusicEffect'}[profile];
+            if(key)['','Picture'].forEach(function(prefix){
+                var target=prefix+'AudioReaction', choice=old[prefix+key];
+                if(fields.some(function(f){return f.key===target && valid(f,choice);}))values[target]=choice;
+            });
+        }
         if (old.TopCount === undefined) adjustCounts(values,values.Leds);
         return values;
     }
@@ -72,10 +87,10 @@ module.exports = function(ctx, status, onModeChange) {
         queue=work.catch(function(){});
         return work;
     }
-    function wledRequest(address,endpoint,patch){
+    function wledRequest(address,endpoint,patch,timeout){
         return new Promise(function(resolve,reject){
             if(!isPrivateIpv4(address))return reject(Error('Enter a private IPv4 address for WLED'));
-            request(address,endpoint,4000,patch===null?null:JSON.stringify(patch),function(error,code,body){
+            request(address,endpoint,timeout||4000,patch===null?null:JSON.stringify(patch),function(error,code,body){
                 if(error || code<200 || code>=300)return reject(error||Error('WLED HTTP '+code));
                 try {resolve(JSON.parse(body));}catch(e){reject(e);}
             });
@@ -97,24 +112,30 @@ module.exports = function(ctx, status, onModeChange) {
     }
     function restoreWled(address){
         var snapshot=savedWledStates[address];
-        if(!isPrivateIpv4(address) || !snapshot || typeof snapshot.on!=='boolean')return Promise.resolve();
+        if(!isPrivateIpv4(address) || !snapshot || snapshot.on!==false)return Promise.resolve();
         return readInfo(address).then(function(){return writePower(address,snapshot.on);}).then(function(){
             delete savedWledStates[address];
             try {persist(current);}catch(e){savedWledStates[address]=snapshot;throw e;}
         });
     }
     function enterWled(address){
-        if(!isPrivateIpv4(address))return Promise.resolve();
-        return readInfo(address).then(function(info){
-            return wledRequest(address,'/json/state',null).then(function(state){
-                if(!state || typeof state.on!=='boolean')throw Error('Invalid WLED power state');
-                if(state.on)return info;
-                if(!Object.prototype.hasOwnProperty.call(savedWledStates,address)){
-                    savedWledStates[address]={on:false};
-                    try {persist(current);}catch(e){delete savedWledStates[address];throw e;}
-                }
-                return writePower(address,true).then(function(){return info;});
-            });
+        return isPrivateIpv4(address)?readInfo(address):Promise.resolve();
+    }
+    // Power belongs to the user. Even realtime UDP can light up an off strip.
+    function powerReady(running){
+        var address=current.Wled;
+        if(!isPrivateIpv4(address))return Promise.resolve('');
+        return new Promise(function(resolve){
+            request('127.0.0.1','/api/v2/',1200,null,function(error,code,body){
+                var state;
+                try{if(!error && code===200)state=JSON.parse(body).device.PowerState;}catch(e){}
+                resolve(state);
+            },8001);
+        }).then(function(state){
+            if(state!=='on')return state?'TV in standby':'TV power unavailable';
+            return wledRequest(address,'/json/state',null,running?1200:4000).then(function(value){
+                return value && value.on===true?'':value && value.on===false?'WLED off':'WLED power unavailable';
+            },function(){return 'WLED power unavailable';});
         });
     }
     function json(res,value,code) {
@@ -140,12 +161,12 @@ module.exports = function(ctx, status, onModeChange) {
         }
         if (sub === 'preview' && req.method === 'GET') {
             try {
-                var liveState = status ? status() : null;
+                var liveState = status ? status(true) : null;
                 if (liveState && ['stopping','stopped','stop-failed','waiting','failed'].indexOf(liveState.state)>=0) {
                     json(res,{rgb:''});return true;
                 }
                 var preview=path.join(ctx.dir,'runtime','preview.b64');
-                var rgb='',bands=null;
+                var rgb='',bands=null,meter;
                 if (fs.existsSync(preview)) {
                     var st = fs.statSync(preview);
                     var age = Date.now() - st.mtime.getTime();
@@ -155,10 +176,14 @@ module.exports = function(ctx, status, onModeChange) {
                         if(age<=1000 && parts[1] && /^\d{1,3},\d{1,3},\d{1,3}$/.test(parts[1])){
                             var levels=parts[1].split(',').map(Number);
                             if(levels.every(function(n){return n<=255;}))bands=levels;
+                            if(bands && parts[2] && /^\d{1,20},\d{1,4},\d{1,3}$/.test(parts[2])){
+                                var m=parts[2].split(',');
+                                if(+m[1]<=1000&&+m[2]<=100)meter={id:m[0],rms:+m[1],rise:+m[2]};
+                            }
                         }
                     }
                 }
-                json(res,{rgb:/^[A-Za-z0-9+/]{192}$/.test(rgb) ? rgb : '',bands:bands});
+                json(res,{rgb:/^[A-Za-z0-9+/]{192}$/.test(rgb) ? rgb : '',bands:bands,meter:meter});
             } catch(e){json(res,{error:'Preview unavailable'},503);}
             return true;
         }
@@ -168,7 +193,16 @@ module.exports = function(ctx, status, onModeChange) {
                 try {
                     var address=JSON.parse(probeBody).address;
                     readInfo(address).then(function(info){
-                        json(res,{address:address,name:typeof info.name==='string'?info.name:'WLED',leds:info.leds.count,version:info.ver});
+                        var result={address:address,name:typeof info.name==='string'?info.name:'WLED',leds:info.leds.count,version:info.ver,
+                            rgbw:typeof info.leds.rgbw==='boolean'?info.leds.rgbw:null,outputs:[]};
+                        // Never forward the controller configuration (network settings, etc.).
+                        wledRequest(address,'/json/cfg',null).then(function(cfg){
+                            var buses=cfg && cfg.hw && cfg.hw.led && cfg.hw.led.ins;
+                            if(Array.isArray(buses))buses.slice(0,32).forEach(function(b){
+                                if(b && integer(b.type) && integer(b.len) && b.len>0)
+                                    result.outputs.push({type:b.type,count:b.len,order:integer(b.order)?b.order:null});
+                            });
+                        }).catch(function(){}).then(function(){json(res,result);});
                     },function(error){json(res,{error:error.message},400);});
                 } catch(error) { json(res,{error:error.message},400); }
             }, function() { json(res,{error:'Probe payload too large'},413); });
@@ -220,6 +254,7 @@ module.exports = function(ctx, status, onModeChange) {
     }
     route.remote=function(patch){return update(JSON.stringify(patch),true);};
     route.values=load;
+    route.powerReady=powerReady;
     route.start=function(){
         stopped=false;
         return serial(function(){

@@ -246,6 +246,18 @@ class Checks
         Require(draft.Length==15 && draft[0]==160 && draft[3]==160 && draft[7]==0 &&
                 draft[11]==160 && draft[12]==160 && draft[13]==160);
         Require(config.Leds==4 && config.TopCount==1);
+        config.Leds=16;config.TopCount=config.BottomCount=config.LeftCount=config.RightCount=4;
+        config.StartCorner="top-left";config.Direction="normal";config.Gamma=200;config.Red=150;
+        layout=map.Invoke(null,new object[]{config});
+        System.IO.File.WriteAllText(path,(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+50000)+" 9 100 100 100 100 100");
+        var photo=(byte[])method.Invoke(null,new object[]{path,config,layout});
+        int[] expected={48,192,0,108,48,192,0,108,108,0,192,48,108,0,192,48};
+        for(int i=0;i<48;i++)Require(photo[i]==expected[i/3]);
+        System.IO.File.WriteAllText(path,(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+50000)+" 10 100 100 100 100 100");
+        var chart=(byte[])method.Invoke(null,new object[]{path,config,layout});
+        Require(chart[3]==192 && chart[12]==80 && chart[13]==160 && chart[14]==160);
+        Require(chart[45]==160 && chart[46]==80 && chart[47]==80);
+        Console.WriteLine("PASS single photo grayscale and color bands");
         Console.WriteLine("PASS temporary strip mapping and disabled edges");
         Console.WriteLine("PASS isolated RGB tests independent of saturation");
     }
@@ -277,21 +289,132 @@ class Checks
         worker.Update(true);
         Require(starts==2);
         inside.Reset();finish.Reset();released.Reset();
-        var blocked=new PictureWorker(wanted=>{inside.Set();finish.Wait();Require(!wanted());},()=>released.Set());
+        var stoppedAudio=new ManualResetEventSlim();
+        var blocked=new PictureWorker(wanted=>{inside.Set();finish.Wait();Require(!wanted());},
+            ()=>released.Set(),()=>stoppedAudio.Set());
         blocked.Update(true);Require(inside.Wait(2000));
         var drain=new Thread(blocked.Shutdown);
         drain.Start();
-        Require(!drain.Join(50) && !released.IsSet);
+        Require(stoppedAudio.Wait(2000) && !drain.Join(50) && !released.IsSet);
         finish.Set();Require(drain.Join(2000) && released.IsSet);
         blocked.Shutdown();
+    }
+    static unsafe void ProjectionChecks()
+    {
+        var projection=new WledAmbiPpi.EdgeProjection();
+        var t=new Tuning { ExtensionDistance=12, LightDiffusion=0 };
+        const int stride=128, size=96, inset=16;
+        byte[] y=new byte[stride*stride],uv=new byte[stride*stride/2];
+        Array.Fill(uv,(byte)128);
+        fixed(byte* yp=y, cp=uv)
+        for(int side=0;side<4;side++)
+        foreach(int direction in new[]{-1,0,1})
+        {
+            // Bright narrow stripe inside black bars, clockwise on each side.
+            Array.Clear(y,0,y.Length);
+            for(int depth=0;depth<14;depth++)
+            for(int i=0;i<size;i++){
+                int x=side==0?i:side==1?size-1-depth:side==2?size-1-i:depth;
+                int row=side==0?depth:side==1?i:side==2?size-1-depth:size-1-i;
+                y[(row+inset)*stride+x+inset]=(byte)(Math.Abs(i-48-direction*(depth-1))<=3?210:16);
+            }
+            projection.Load(yp,cp,stride,stride,inset,inset,size,size,side);
+            int projected=48-12*direction;
+            t.ExtensionDistance=12;t.LightDiffusion=0;
+            Require(projection.Sample(projected,t).Y==210 && projection.Sample(projected+6,t).Y==16);
+            Require(projection.Sample(0,t).Y==16 && projection.Sample(size-1,t).Y==16);
+            t.ExtensionDistance=0;
+            Require(projection.Sample(48,t).Y==210);
+            t.LightDiffusion=100;t.EdgeDefinition=0;
+            int soft=projection.Sample(48,t).Y;
+            Require(soft>16 && soft<210);
+            t.EdgeDefinition=100;
+            Require(projection.Sample(48,t).Y==210);
+        }
+        // Five lit LED centers on a 28px square become three. Corners
+        // lose only the inner boundary. A one-LED highlight survives.
+        fixed(byte* yp=y, cp=uv){
+            for(int x=0;x<size;x++)y[(inset+1)*stride+inset+x]=(byte)(x<28 || x>=36&&x<64 || x==80?210:16);
+            projection.Load(yp,cp,stride,stride,inset,inset,size,size,0);
+            t.LightDiffusion=0;t.ExtensionDistance=0;t.Footprint=6;
+            Require(projection.Sample(0,t).Y==210 && projection.Sample(22,t).Y==16);
+            Require(projection.Sample(38,t).Y==16 && projection.Sample(61,t).Y==16);
+            foreach(int x in new[]{44,50,55,80})Require(projection.Sample(x,t).Y==210);
+            t.Footprint=16;
+            Require(projection.Sample(80,t).Y==210 && projection.Sample(50,t).Y==210);
+        }
+        Console.WriteLine("PASS Screen Extension on four cropped edges, both slopes, width and diffusion");
     }
     static void CombinedDynamics()
     {
         Require(WledAmbiPpi.CombinedGain(0, 0, 0) == 1 && WledAmbiPpi.CombinedGain(1, 0, 0) == 1);
         Require(WledAmbiPpi.CombinedGain(0, 1, 1) == 0 && WledAmbiPpi.CombinedGain(0.55, 1, 1) == 1);
         Require(WledAmbiPpi.CombinedGain(0.4, 1, 1) > 0.8);
+        var ramp = new WledAmbiPpi.PictureRamp(6);
+        var colors = new byte[6];
+        ramp.Render(colors,true,0,40,60);
+        colors[0]=60;
+        ramp.Render(colors,true,100,40,60);
+        Require(ramp.Output[0]>0 && ramp.Output[0]<20);
+        ramp.Render(colors,true,150,40,60);
+        Require(ramp.Output[0]>=40 && ramp.Output[0]<45);
+        ramp.Render(colors,false,199,40,60);
+        Require(ramp.Output[0]==60);
+        Array.Fill(colors,(byte)255);
+        Require(ramp.Render(colors,true,200,40,60)==0 && ramp.Output[0]==255);
+        Array.Clear(colors,0,colors.Length);
+        Require(ramp.Render(colors,true,300,300,60)==300 && ramp.Output[0]==0);
+        Array.Fill(colors,(byte)255);
+        Require(ramp.Render(colors,true,400,300,60)==0);
+        Array.Clear(colors,0,colors.Length);
+        Require(ramp.Render(colors,true,1400,300,60)==300);
+        var fadeTail=new byte[]{1,0,0,2,1,1};
+        WledAmbiPpi.EndFade(fadeTail,0);
+        WledAmbiPpi.EndFade(fadeTail,3);
+        Require(fadeTail[0]==0 && fadeTail[3]==2 && fadeTail[4]==1);
+        // Replay identical 10 Hz changes at 60 Hz with 40 ms smoothing.
+        ramp.Reset();
+        Array.Clear(colors,0,colors.Length);
+        double baseline=0, peakBefore=0, peakAfter=0;
+        int previous=0, halfBefore=0, halfAfter=0;
+        for(int i=0;i<18;i++){
+            if(i==6)colors[0]=60;
+            ramp.Render(colors,i%2==0,i*1000.0/60,40,60);
+            double old=baseline;
+            baseline+=(colors[0]-baseline)*(1-Math.Exp(-1000.0/60/40));
+            peakBefore=Math.Max(peakBefore,baseline-old);
+            peakAfter=Math.Max(peakAfter,ramp.Output[0]-previous);
+            previous=ramp.Output[0];
+            if(baseline>=30 && halfBefore==0)halfBefore=i;
+            if(previous>=30 && halfAfter==0)halfAfter=i;
+        }
+        Require(peakAfter<peakBefore && halfAfter<=halfBefore+1 && previous==60);
+        Console.WriteLine("Replay peak step {0:F1} to {1:F1}, half-rise shift {2} frames",peakBefore,peakAfter,halfAfter-halfBefore);
+        Console.WriteLine("PASS interpolation, duplicate samples, settling and cut bypass");
         var analyzer = new AudioAnalyzer();
-        var config = new Tuning {AudioSensitivity=100, AudioResponse=160, AudioSampling="music"};
+        // Identical bass burst: longer smoothing preserves onset detection
+        // while reducing the first step and extending the visible tail.
+        double priorStep=2, priorTail=-1, priorBand=-1;
+        foreach(int ms in new[]{0,80,500})
+        {
+            var input=new byte[AudioAnalyzer.BlockBytes];
+            var tune=new Tuning { AudioSmoothing=ms };
+            var detector=new AudioAnalyzer();
+            for(int n=0;n<50;n++){
+                for(int i=0;i<AudioAnalyzer.Frames;i++){
+                    short v=(short)(n<10 ? 6000*Math.Sin(2*Math.PI*60*(480*n+i)/48000) : 0);
+                    int k=4*i;input[k]=input[k+2]=(byte)v;input[k+1]=input[k+3]=(byte)(v>>8);
+                }
+                var f=detector.Analyze(input,tune);
+                if(n==1){ Require(f.Beat>0.5 && f.Intensity<priorStep);priorStep=f.Intensity; }
+                if(n==40){
+                    Require(f.Intensity>priorTail && f.Bass>priorBand);
+                    priorTail=f.Intensity;priorBand=f.Bass;
+                    Console.WriteLine("Smoothing {0} ms: onset {1:F3}, tail {2:F3}",ms,priorStep,priorTail);
+                }
+            }
+        }
+        var config = new Tuning {AudioSensitivity=100, AudioSmoothing=0};
         var block = new byte[AudioAnalyzer.BlockBytes];
         double low=1, high=0;
         for (int n=0;n<1000;n++)
@@ -304,10 +427,24 @@ class Checks
                 int k=i*4; block[k]=block[k+2]=(byte)v; block[k+1]=block[k+3]=(byte)(v>>8);
             }
             var frame=analyzer.Analyze(block, config);
-            if(n>=500 && n<700){low=Math.Min(low,frame.PictureAccent);high=Math.Max(high,frame.PictureAccent);}
-            if(n>=980)Require(frame.PictureAccent<0.05);
+            if(n==23)Require(frame.WindowId==0);
+            if(n==24)Require(frame.WindowId>0 && frame.WindowRms>0 && frame.WindowAccent>0);
+            if(n==949)Require(frame.WindowRms==0 && frame.WindowAccent==0);
+            if(n>=500 && n<700){low=Math.Min(low,frame.Level);high=Math.Max(high,frame.Level);}
+            if(n>=980 && n<990)Require(frame.Level<0.05);
         }
         Require(high-low>0.15);
+        var active=new AudioAnalyzer.Frame {Intensity=1};
+        var layout=WledAmbiPpi.MapStrip(config);
+        config.AudioReaction="intensity";config.AudioBlend=100;
+        foreach(int ms in new[]{0,80,243,500}){
+            var pixels=new byte[layout.Length*3];
+            Array.Fill(pixels,(byte)255);
+            double alpha=WledAmbiPpi.AudioAlpha(ms,1000.0/60,0.5);
+            WledAmbiPpi.RenderReaction(pixels,layout,0,config,active,true,new double[layout.Length],null,1,alpha);
+            Require(pixels[0]==(byte)Math.Round(255*alpha));
+            Console.WriteLine("Final gain onset {0} ms: {1}/255",ms,pixels[0]);
+        }
         Console.WriteLine("Combined music accent range {0:F2} to {1:F2}", low,high);
     }
     static void TuningAndRuntimeSafety(string root)
@@ -320,9 +457,22 @@ class Checks
         var loaded = Tuning.ReadFrom(cfgPath, fallback);
         Require(loaded != fallback);
         Require(loaded.InterleaveSampler != false);
+        Require(loaded.Red==100 && loaded.AudioSmoothing==80);
+        File.WriteAllText(cfgPath,minJson.Insert(1, "\"AudioSampling\":\"beats\",\"AudioReaction\":\"bass\","));
+        var loadedBeat=Tuning.ReadFrom(cfgPath,fallback);
+        Require(loadedBeat.AudioReaction=="bass");
+        File.WriteAllText(cfgPath,minJson.Replace("\"Red\":100","\"Red\":99").Replace("\"Blue\":100","\"Blue\":75"));
+        var calibrated = Tuning.ReadFrom(cfgPath,fallback);
+        Require(calibrated.Red==99 && calibrated.Green==100 && calibrated.Blue==75);
+        byte[] neutral={100,100,100};
+        calibrated.Apply(neutral);
+        Require(neutral[0]==99 && neutral[1]==100 && neutral[2]==75);
+        File.WriteAllText(cfgPath,minJson.Replace("\"Red\":100","\"Red\":226"));
+        Require(Tuning.ReadFrom(cfgPath,fallback)==fallback);
         File.WriteAllText(cfgPath, minJson.Insert(1, "\"InterleaveSampler\":false,"));
         Require(Tuning.ReadFrom(cfgPath, fallback).InterleaveSampler == false);
-        Require(loaded.SamplerDelay(20) == 20);
+        Require(loaded.SamplerSpeed=="adaptive" && loaded.SamplerDelay(20)==33);
+        Require(new Tuning {SamplerSpeed="compatible"}.SamplerDelay(20)==20);
         Require(new Tuning {SamplerSpeed="stable"}.SamplerDelay(20)==33);
         Require(new Tuning {SamplerSpeed="stable"}.SamplerDelay(40)==40);
         var v=new WledAmbiPpi.SlotValidator();
@@ -405,10 +555,63 @@ class Checks
         File.CreateSymbolicLink(heartbeat, victim);
         Require(!WledAmbiPpi.HasCaptureHeartbeat(runtime, now.AddSeconds(1)));
     }
+    static void TransportChecks()
+    {
+        var config=new Tuning { Lighting="screen-audio",AudioBlend=0 };
+        Require(!config.WantsAudio);
+        config.AudioBlend=1;
+        Require(config.WantsAudio);
+        config.Lighting="screen";
+        Require(!config.WantsAudio);
+        config.Lighting="tv-audio";config.AudioBlend=0;
+        Require(config.WantsAudio);
+        var hybrid=new WledAmbiPpi.Hybrid();
+        var scratch=new byte[538*3];
+        hybrid.Native(scratch,0,0,960,540,1);
+        Array.Fill(scratch,(byte)180);
+        hybrid.Native(scratch,0,0,960,540,2);
+        Require(hybrid.Rebases==2);
+        using var rx=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0));
+        using var tx=new System.Net.Sockets.UdpClient();
+        rx.Client.ReceiveTimeout=2000;
+        var target=(System.Net.IPEndPoint)rx.Client.LocalEndPoint;
+        var sender=new System.Net.IPEndPoint(System.Net.IPAddress.Any,0);
+        var packet=new byte[1450];
+        var preview=new byte[144];
+        foreach(var protocol in new[]{"ddp","dnrgb"})
+        foreach(int n in new[]{538,480,1,481,4096}){
+            config.Protocol=protocol;
+            var rgb=new byte[3*n];
+            for(int k=0;k<rgb.Length;k++)rgb[k]=(byte)(k%251);
+            WledAmbiPpi.SendDdp(tx,target,rgb,config,preview,packet);
+            for(int pos=0;pos<rgb.Length;pos+=1440){
+                int count=Math.Min(1440,rgb.Length-pos),header=protocol=="ddp"?10:4;
+                var data=rx.Receive(ref sender);
+                Require(data.Length==header+count);
+                if(header==10)Require(data[0]==(pos+count==rgb.Length?65:64) && data[8]*256+data[9]==count);
+                else Require(data[0]==4 && data[2]*256+data[3]==pos/3);
+                for(int k=0;k<count;k++)Require(data[k+header]==rgb[pos+k]);
+            }
+            for(int k=0;k<144;k++)Require(preview[k]==rgb[(k/3*n/48)*3+k%3]);
+        }
+        Console.WriteLine("PASS audio gating, Hybrid ownership, DDP and DNRGB payloads and preview");
+    }
     static void Main()
     {
         string tmp=Directory.CreateTempSubdirectory().FullName;
-        try {PictureBorders();HybridChecks();SamplerBackoffAndInterpolation();SamplerCompatibility();OutputChecks();PrimaryChecks(tmp);CombinedDynamics();Identity(tmp);Ownership();TuningAndRuntimeSafety(tmp);Console.WriteLine("PASS device identity, tuning safety, and single-owner capture lifecycle");}
+        try {TransportChecks();PictureBorders();HybridChecks();SamplerBackoffAndInterpolation();SamplerCompatibility();OutputChecks();PrimaryChecks(tmp);ProjectionChecks();CombinedDynamics();Identity(tmp);Ownership();TuningAndRuntimeSafety(tmp);
+            var dir=typeof(WledAmbiPpi).GetField("statusDir",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+            dir.SetValue(null,tmp);
+            string log=Path.Combine(tmp,"capture-lifecycle.txt");
+            File.WriteAllText(log,"previous session\n");
+            var gap=new WledAmbiPpi.Gap();
+            gap.Check(0,true,"test");gap.Check(499,true,"test");
+            Require(File.ReadAllLines(log).Length==1);
+            gap.Check(500,true,"test");gap.Check(700,true,"test");gap.Check(800,false,"test");
+            var lines=File.ReadAllLines(log);
+            Require(lines.Length==3 && lines[0]=="previous session" && lines[2].Contains("800 ms"));
+            dir.SetValue(null,null);
+            Console.WriteLine("PASS device identity, tuning safety, and single-owner capture lifecycle");}
         finally {Directory.Delete(tmp,true);}
     }
 }

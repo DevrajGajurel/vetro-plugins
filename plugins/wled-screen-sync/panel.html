@@ -132,17 +132,11 @@ body:not(.setup) #groups h2{font-size:1.12rem;margin:0 0 4px}
 body:not(.setup):not(.mapping) #groups .row{grid-template-columns:minmax(0,1fr);padding:8px 0;gap:6px}
 body:not(.setup):not(.mapping) #groups .row:has(input[type=checkbox]){grid-template-columns:minmax(0,1fr) auto}
 body:not(.setup) .row small{font-size:.82rem;margin-top:3px}
-body:not(.setup) .mode-cards{grid-template-columns:1fr;gap:6px;max-width:none}
-body.simpleView .mode-cards,.setup .mode-cards{display:flex;flex-wrap:wrap;max-width:none}
-body.simpleView .mode-card,.setup .mode-card{font-size:.9rem}
-body.simpleView .mode-card{flex:1 0 auto;justify-content:center}
-body.simpleView .mode-card strong{margin:auto}
 body:not(.mapping) .inputs:has(input[type=range]){max-width:none;grid-template-columns:minmax(0,1fr) 4.6em 2.5em}
 body:not(.mapping) .inputs:has(input[type=range]) .unit{text-align:left}
 body:not(.setup) #groups .row:has(select:not(#Lighting)) select{max-width:100%}
 body:not(.setup) #visual{border-left:1px solid var(--line);padding-left:24px}
 body:not(.setup) #walk:has(#visual:not([hidden])){align-items:start}
-body.simpleView #visual{align-self:center}
 body:not(.setup) footer{justify-content:space-between;gap:8px 12px}
 #settingsActions{display:flex;gap:8px}
 .setup #settingsActions,#msg:empty{display:none}
@@ -153,24 +147,20 @@ body:not(.setup) footer{justify-content:space-between;gap:8px 12px}
 #edgeStatus:empty{display:none}
 #connectionResult{flex-basis:100%;font-size:.88rem;color:#d6c6ef;overflow-wrap:anywhere}
 #connectionResult:empty{display:none}
-@media(max-width:760px){
-#settingsActions,#toolbar{width:100%}
-#settingsActions button{flex:1}
-footer .actions{display:grid;grid-template-columns:.75fr 1fr 1fr;gap:6px}
-footer .actions button,#settingsActions button{font-size:.85rem;padding:8px 4px;min-height:42px;height:100%}
-}
 
 body:not(.setup) #msg:not(:empty){flex-basis:100%;text-align:center;font-size:.86rem;color:#cfb8fa}
 @media(max-width:780px){
 body:not(.setup) #visual{border:0;padding-left:0}
 .header,.header-actions{justify-content:center;text-align:center}
 }
-@media(max-width:900px){
-body.simpleView .mode-cards{display:grid;grid-template-columns:1fr}
-}
 
-body:not(.mapping) #groups #profileRow{grid-template-columns:minmax(0,1fr) auto;gap:10px}
-body:not(.mapping) #profileRow select{width:auto}
+body:not(.mapping) #groups #profileRow{grid-template-columns:minmax(0,1fr) 48%;gap:6px}
+#profileRow>div:first-child,body:not(.mapping) #groups .row:has(input[type=checkbox])>div:first-child{display:contents}
+#groups #profileRow select{width:100%}
+#profileRow small,body:not(.mapping) #groups .row:has(input[type=checkbox]) small,#gameRecover{grid-column:1/-1;margin:0}
+#gameRecover{justify-self:start}
+body:not(.mapping) #groups .row:has(input[type=checkbox]) .inputs,#profileRow>div:last-child{grid-area:1/2}
+#groups .row:has(input[type=checkbox]) .inputs{align-self:center}
 body:not(.setup) .mode-card{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px}
 body:not(.setup) .mode-card small{margin:0;text-align:right}
 body:not(.setup) .inputs>*{min-width:0}
@@ -197,8 +187,6 @@ body:not(.setup) #walk{grid-template-columns:minmax(0,1fr);gap:10px}
 body:not(.setup) #walk{padding:14px}
 body:not(.setup) #visual{position:static;padding:0}
 #guideArt{max-width:300px}
-#tabs button{padding:9px 10px;font-size:.85rem}
-.capture .actions button{padding:10px 9px;font-size:.86rem}
 body:not(.setup) .mode-card,.setup .mode-card{min-height:40px}
 .header-actions{gap:8px}
 #status{width:100%;text-align:center}.header-actions{justify-content:center}
@@ -207,13 +195,8 @@ body:not(.setup) .mode-card,.setup .mode-card{min-height:40px}
 @media(max-width:430px){
 main{padding:12px}
 body:not(.setup) .mode-card small{display:none}
-#tabs button{font-size:.82rem}
 .capture{width:100%}
-.capture .actions{display:grid;grid-template-columns:minmax(0,.72fr) repeat(2,minmax(0,1fr));gap:5px}
-.capture .actions button{padding:8px 4px;min-height:44px;height:100%;font-size:.84rem}
-#captureToggle{min-width:0}
 #tabs{width:100%;justify-content:center}
-#tabs button{padding:10px 9px}
 #guideReview>div{font-size:.9rem;gap:8px;padding:9px 0}
 #guideActions button{min-height:42px}
 .header h1{font-size:1.38rem}
@@ -277,7 +260,6 @@ input,select{font-size:1rem;line-height:1.25}
 #groups .inputs input[type=range]{height:var(--control);cursor:pointer;background:transparent}
 #groups .unit{font-size:.875rem;white-space:nowrap}
 #groups .inputs select,#patternSelect{width:100%}
-#groups #profileRow select{width:auto}
 #groups .row:has(input[type=checkbox]) label{display:flex;align-items:center;min-height:var(--control);cursor:pointer}
 #groups .inputs input[type=checkbox]{cursor:pointer;width:22px;height:22px}
 #groups .inputs:has(#Wled){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -319,7 +301,7 @@ input,select{font-size:1rem;line-height:1.25}
  #tabs button{flex:1 1 30%;white-space:normal}
  #settingsActions,#toolbar{width:100%}
  #settingsActions button{flex:1;min-width:0}
- .capture .actions{display:grid;grid-template-columns:minmax(0,.85fr) repeat(2,minmax(0,1fr));align-items:stretch}
+ .capture .actions{display:grid;grid-template-columns:1fr 1fr 1.4fr;align-items:stretch}
  #settingsActions button,.capture .actions button{height:auto;min-height:var(--control);align-self:stretch}
  #captureToggle{min-width:0}
  #groups .actions:has(#calCancel:not([hidden])) button{flex:1 1 40%}
@@ -335,8 +317,6 @@ input,select{font-size:1rem;line-height:1.25}
  .view-switch button{padding-inline:2px}
  #groups .inputs:has(#Wled) button{padding-inline:5px}
  #groups .actions:has(#calNext:not([hidden]),#calBack:not([hidden])) button{min-width:0;padding-inline:7px}
- #groups #profileRow{grid-template-columns:minmax(0,1fr) minmax(0,48%)}
- #groups #profileRow select{width:100%}
 }
 @media(max-width:360px){
  :root{--gap:6px;--field:4.2rem;--action:.8125rem}
@@ -362,6 +342,37 @@ input,select{font-size:1rem;line-height:1.25}
 #zoneInspect input{width:100%;padding:0;margin:0;display:block;cursor:pointer}
 #zoneReadout{font-size:.88rem;font-variant-numeric:tabular-nums}
 #zoneSwatch{display:inline-block;width:13px;height:13px;border-radius:50%;border:1px solid #ffffff85;margin-right:6px;vertical-align:-1px}
+#photoCal{margin:12px 0;padding:10px 14px;border:1px solid #493f59;border-radius:12px}
+#photoResults button{margin:4px 6px 4px 0;font-size:.85rem}
+#photoStatus{margin:10px 0;color:#e6d7ff;line-height:1.45;overflow-wrap:anywhere}
+#photoCal summary{cursor:pointer;color:#d9c8fc;font-weight:600}
+#photoCal small,#photoCal .actions{display:block;margin:10px 0;line-height:1.5}
+#photoCal .actions{display:flex;flex-wrap:wrap}
+#photoCal .photoPick{position:relative;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;min-height:var(--control);padding:8px 12px;border:1px solid #584a70;border-radius:10px;background:#302842;color:#f2eaff;font-size:var(--action);font-weight:550;cursor:pointer}
+#photoCal .photoPick:focus-within{outline:2px solid #cfafff}
+#photoCal .photoPick input[type=file]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+#photoCal canvas{width:100%;max-width:640px;height:auto;cursor:crosshair;touch-action:manipulation}
+#photoCal label{font-size:.88rem}
+#photoCal [hidden]{display:none!important}
+#photoExample{max-width:480px;margin:12px auto}
+#photoExample figcaption{font-size:.84rem;color:#d9c8fc;margin-bottom:6px}
+#photoExample svg{display:block;width:100%;height:auto;border-radius:10px}
+#calMethods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:12px 0;padding:4px;border:1px solid #493f59;border-radius:12px}
+#calMethods button{padding:9px 3px;border-color:transparent;background:transparent}
+#calMethods [aria-pressed=true]{background:#49375e;color:#fff}
+#presetCal select{display:block;width:100%;margin:6px 0}
+#presetCal small{display:block;margin:10px 0;overflow-wrap:anywhere}
+#presetCal button{margin:5px 6px 5px 0}
+#groups.assisted .row:has(#Red),#groups.assisted .row:has(#Green),#groups.assisted .row:has(#Blue),#calMethods[hidden],#manualActions[hidden],#presetCal[hidden],#photoCal[hidden],#photoCal summary{display:none!important}
+#soundCal{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+#soundCal small{margin:0;flex:1 1 180px;color:#d3cbe5}
+#soundCal progress{width:100%;height:6px;accent-color:#bb9cff}
+#soundCal [hidden],#soundCal[hidden]{display:none!important}
+@media(max-width:480px){
+ #soundCal button,#gameRecover{width:100%}
+ #groups .mode-card{justify-content:center}
+ #groups .mode-card small{display:none}
+}
 </style>
 <main><header class="header"><h1>Ambilight Studio</h1><div class="view-switch" role="group" aria-label="Settings view">
 <button type="button" data-view="simple" disabled>Simple</button>
@@ -389,26 +400,73 @@ input,select{font-size:1rem;line-height:1.25}
 <p id="status" role="status">Connecting…</p>
 <div id="captureMsg" role="status"></div>
 <details id="diagnosticsPanel" hidden><summary>Capture diagnostics</summary><div class="metrics"><div><small>Active zones</small><strong id="zones">—</strong></div><div><small>Scans / sec</small><strong id="fps">—</strong></div><div><small>Changes / sec</small><strong id="changes">—</strong></div><div><small>Audio level</small><strong id="audioLevel">—</strong></div><div><small>Bass / mid / treble</small><strong id="audioBands">—</strong><div class="audio-bars"><div><i id="bassBar"></i></div><div><i id="midBar"></i></div><div><i id="trebleBar"></i></div></div></div><div><small>Audio received</small><strong id="audioBytes">—</strong></div></div>
-<small id="clipping" aria-live="off"></small><pre id="diagnostics">Waiting for capture…</pre></details>
+<small id="clipping" aria-live="off"></small><pre id="diagnostics">Waiting for capture…</pre><details id="historyLog"><summary>Interruption history · UTC</summary><pre id="events" style="max-height:260px;overflow:auto;white-space:pre-wrap"></pre></details></details>
 </div></div></div>
 <footer><div id="guideActions" hidden><button type="button" id="guideBack">Back</button><button type="button" id="guideNext" class="primary">Save &amp; continue</button></div><div id="settingsActions"><button type="button" class="primary" id="apply" disabled>Apply settings</button><button type="button" id="defaults" disabled>Reset section</button></div><div id="toolbar"><section class="capture">
-<div class="actions"><button type="button" id="captureToggle" data-action="start" disabled>Checking…</button><button type="button" id="restartCapture" data-action="restart" disabled>Restart capture</button><button type="button" id="syncOutput" disabled title="Pause or resume frames to WLED without restarting capture">Pause output</button></div></section>
+<div class="actions"><button type="button" id="captureToggle" data-action="start" disabled>Checking…</button><button type="button" id="restartCapture" data-action="restart" disabled title="Restart capture">Restart</button><button type="button" id="syncOutput" disabled title="Pause or resume frames to WLED without restarting capture">Pause output</button></div></section>
 </div>
 <span role="status" id="msg"></span></footer></form>
 <div id="info" role="contentinfo">
 <span><strong>Ambilight Studio</strong> <span id="version"></span></span>
 <span id="controllerInfo"></span><span id="outputInfo"></span>
 </div></main>
+<figure id="photoExample" hidden>
+ <figcaption>Example photo · whole TV</figcaption>
+ <svg viewBox="0 0 480 198" role="img" aria-label="A whole television with room around the edges for the wall glow.">
+  <defs>
+   <linearGradient id="wall91" x2="0" y2="1"><stop stop-color="#24232b"/><stop offset="1" stop-color="#49474a"/></linearGradient>
+   <linearGradient id="screen91" x2=".9" y2=".3"><stop stop-color="#1d2029"/><stop offset=".52" stop-color="#0d1017"/><stop offset="1" stop-color="#080910"/></linearGradient>
+   <filter id="soft91" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="15 30"/></filter>
+   <filter id="near91" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="7 12"/></filter>
+   <g id="bands91" fill="#fff9eb">
+    <rect x="40" y="90" width="100" height="55" opacity=".44"/>
+    <rect x="140" y="90" width="100" height="55"/>
+    <rect x="340" y="90" width="100" height="55" opacity=".72"/>
+   </g>
+  </defs>
+  <path fill="url(#wall91)" d="M0 0h480v198H0z"/>
+  <g transform="translate(115 -27) scale(.52)">
+   <use href="#bands91" filter="url(#soft91)"/>
+   <use href="#bands91" filter="url(#near91)" opacity=".85"/>
+   <use href="#bands91" transform="translate(0 447) scale(1 -1)" filter="url(#soft91)"/>
+
+   <g filter="url(#soft91)"><rect x="12" y="111" width="56" height="75" fill="#f18787"/><rect x="12" y="186" width="56" height="75" fill="#87f187"/><rect x="12" y="261" width="56" height="75" fill="#8787f1"/><rect x="412" y="111" width="56" height="75" fill="#87f1f1"/><rect x="412" y="186" width="56" height="75" fill="#f187f1"/><rect x="412" y="261" width="56" height="75" fill="#f1f187"/></g>
+   <rect x="40" y="111" width="400" height="225" rx="5" fill="#050609" stroke="#797a80"/>
+   <rect x="45" y="116" width="390" height="215" rx="2" fill="url(#screen91)"/>
+   <g id="referenceMarks"><rect x="190" y="159" width="20" height="20" fill="#303030"/><rect x="230" y="159" width="20" height="20" fill="#6c6c6c"/><rect x="270" y="159" width="20" height="20" fill="#c0c0c0"/><rect x="130" y="176" width="20" height="20" fill="#a05050"/><rect x="130" y="213" width="20" height="20" fill="#50a050"/><rect x="130" y="250" width="20" height="20" fill="#5050a0"/><rect x="330" y="176" width="20" height="20" fill="#50a0a0"/><rect x="330" y="213" width="20" height="20" fill="#a050a0"/><rect x="330" y="250" width="20" height="20" fill="#a0a050"/>
+    <rect x="84" y="139" width="33" height="33" fill="#777"/>
+    <rect x="363" y="139" width="33" height="33" fill="#777"/>
+    <rect x="84" y="274" width="33" height="33" fill="#777"/>
+    <rect x="363" y="274" width="33" height="33" fill="#777"/>
+    <rect x="180" y="190" width="120" height="68" fill="#eee"/>
+   </g>
+   <path d="M218 336h44l5 15h35v5H178v-5h35z" fill="#0c0e14"/>
+  </g>
+  <path d="M14 34V14h20m412 0h20v20M14 164v20h20m412 0h20v-20" fill="none" stroke="#fff" opacity=".8" stroke-width="2"/>
+ </svg>
+</figure>
+
 <script>
 'use strict';
 var fields=[], saved={}, inputs={}, pending=false, customProfile=false, syncBusy=false, syncEpoch=0;
 var el=function(id){return document.getElementById(id)};
 function request(url,opts){return fetch(url,opts).then(function(r){return r.json().then(function(d){if(!r.ok)throw Error(d.error||'Request failed');return d;});});}
 function node(tag,parent,txt){var n=document.createElement(tag);parent.appendChild(n);if(txt!==undefined)n.textContent=txt;return n;}
-function values(){var d={};fields.forEach(function(f){if(f.key==='UiView')d[f.key]=el('view').value;else d[f.key]=f.type==='toggle'?inputs[f.key].main.checked:f.options||f.type==='color'||f.type==='ipv4'?inputs[f.key].main.value:Number(inputs[f.key].main.value);});return d;}
+function audioActive(v){return v.Lighting==='tv-audio'||(v.Lighting==='screen-audio'&&v.AudioBlend>0);}
+function values(){
+ var d={Zones:saved.Zones};
+ fields.forEach(function(f){
+  if(f.key==='Zones')return;
+  if(f.key==='UiView'){d.UiView=el('view').value;return;}
+  var input=inputs[f.key].main;
+  d[f.key]=f.type==='toggle'?input.checked:f.options||f.type==='color'||f.type==='ipv4'?input.value:Number(input.value);
+ });
+ // One selector in the panel, two fields for older controllers and helpers.
+ if(d.ZonesMode&&d.ZonesMode!=='match'){d.Zones=Number(d.ZonesMode);d.ZonesMode='custom';}
+ return d;}
 function change(){
  if(edgeTesting)queueEdges();
- if(step)queuePattern();
+ if(step&&calMethod==='Manual')queuePattern();
  var v=values();
  setView(v);
  var dirty=fields.some(function(f){return f.key!=='UiView'&&saved[f.key]!==v[f.key];});
@@ -417,27 +475,47 @@ function change(){
  el('setup').title=dirty?'Apply changes before setup':'';
  el('msg').textContent=dirty?'Unsaved changes':'';
 }
-function fill(d){el('view').value=d.UiView||'simple';fields.forEach(function(f){if(f.key==='UiView'||!inputs[f.key]||!inputs[f.key].main)return;var i=inputs[f.key];if(f.type==='toggle')i.main.checked=d[f.key];else i.main.value=d[f.key];if(i.range)i.range.value=d[f.key];if(i.cards)i.cards.querySelectorAll('.mode-card').forEach(function(c){c.setAttribute('aria-pressed',String(c.dataset.value===i.main.value));c.classList.toggle('selected',c.dataset.value===d[f.key]);});});change();setView();}
+function fill(d){
+ el('view').value=d.UiView||'simple';
+ fields.forEach(function(f){
+  var i=inputs[f.key];
+  if(!i)return;
+  if(f.type==='toggle')i.main.checked=d[f.key];
+  else i.main.value=f.key==='ZonesMode'&&d.ZonesMode==='custom'?d.Zones:d[f.key];
+  if(i.range)i.range.value=d[f.key];
+  if(i.cards)i.cards.querySelectorAll('.mode-card').forEach(function(c){
+   var selected=c.dataset.value===i.main.value;
+   c.setAttribute('aria-pressed',String(selected));c.classList.toggle('selected',selected);
+  });
+ });
+ change();
+}
 var activeGroup='Lighting';
 function applies(f,v){
  var picture=v.Lighting!=='tv-audio', combined=v.Lighting==='screen-audio';
+ if(f.key==='Zones')return false;
+ if(f.key==='SampleMode'&&v.Source==='sampler'&&v.Fallback===4)return false;
+ if(f.key==='FrameInterpolation')return picture&&v.Smooth>0;
+ if(f.key==='EdgeDefinition'&&v.LightDiffusion===0)return false;
+ if(f.key==='InterpolateSampler'&&v.Fallback===4)return false;
+ if(f.key==='AutoGameRecovery')return picture&&v.Source!=='sampler';
+ if(f.key==='GlowColor')return picture&&v.Glow>0;
  if(['Blend','Glow','Smooth'].indexOf(f.key)>=0)return picture;
  if(f.group==='TV audio'){
   if(v.Lighting==='screen')return false;
   if(f.key==='AudioBlend')return combined;
   if(combined&&v.AudioBlend===0)return false;
-  var effects={ImpactEffect:'impact',BalancedEffect:'balanced',MusicEffect:'music',AudioReaction:'custom'};
-  var pictureEffect=f.key.indexOf('Picture')===0;
-  var profile=effects[pictureEffect?f.key.slice(7):f.key];
-  if(profile)return pictureEffect===combined&&profile===v.AudioSampling;
-  if(['AudioSensitivity','AudioResponse','CustomDetector','CustomThreshold'].indexOf(f.key)>=0)return v.AudioSampling==='custom';
+  if(f.key==='AudioReaction')return !combined;
+  if(f.key==='PictureAudioReaction')return combined;
   return true;
  }
  if(f.group==='Capture'&&!picture)return false;
- if(['Hdr','Reference','ZonesMode','Zones','Depth'].indexOf(f.key)>=0){
+ if(['ExtensionDistance','EdgeDefinition','LightDiffusion','Footprint'].indexOf(f.key)>=0)
+  return picture&&v.Source!=='sampler'&&v.SampleMode==='extension';
+ if(f.key==='Depth'&&v.SampleMode==='extension')return false;
+ if(['Hdr','Reference','ZonesMode','Depth'].indexOf(f.key)>=0){
   if(!picture||v.Source==='sampler')return false;
   if(f.key==='Reference')return v.Hdr!=='off';
-  if(f.key==='Zones')return v.ZonesMode==='custom';
  }
  return picture||['Saturation','ImmediatePicture'].indexOf(f.key)<0;
 }
@@ -450,7 +528,7 @@ function setView(v){
   button.setAttribute('aria-pressed',String(v.UiView===button.dataset.view));
  });
  if(guiding)renderGuide(v);
- var basic=['Wled','AudioBlend','AudioSampling'];
+ var basic=['Wled','AudioBlend','AudioSensitivity','AudioSmoothing'];
  el('profileRow').hidden=v.Lighting==='tv-audio';
  el('profile').value=customProfile?'Custom':Object.keys(profiles).filter(function(name){
   var preset=profiles[name];
@@ -458,20 +536,25 @@ function setView(v){
  })[0]||'Custom';
  var liveMode=saved.Lighting;
  ['zones','fps','changes','audioLevel','audioBands','audioBytes'].forEach(function(id,i){
-  el(id).parentNode.hidden=simple||(i<3?liveMode==='tv-audio':liveMode==='screen');
+  el(id).parentNode.hidden=simple||(i<3?liveMode==='tv-audio':!audioActive(saved));
  });
  if(!guiding)document.querySelector('.metrics').hidden=simple;
  el('defaults').textContent=simple?'Reset lighting & audio':'Reset section';
  el('total').textContent=(v.TopCount+v.RightCount+v.BottomCount+v.LeftCount)+' LEDs · Include disabled edges in the count.';
  var sampler=v.Source==='sampler';
  var mode=inputs.SampleMode.main;
- var depthSaved=v.SampleMode==='inner';
+ var single=sampler&&v.Fallback===4;
+ var depthSaved=v.SampleMode==='inner'||v.SampleMode==='extension';
  Array.prototype.forEach.call(mode.options,function(o){
-  var depthOnly=o.value==='inner';
-  o.hidden=sampler&&((depthOnly&&o.value!==v.SampleMode)||(depthSaved&&o.value==='average'));
-  o.textContent=sampler&&(depthOnly||o.value==='average')?'Per zone':inputs.SampleMode.field.options[o.value];
+  var depthOnly=o.value==='inner'||o.value==='extension';
+  o.hidden=single?o.value!==v.SampleMode:sampler&&((depthOnly&&o.value!==v.SampleMode)||(depthSaved&&o.value==='average'));
+  o.textContent=single||sampler&&(depthOnly||o.value==='average')?'Per zone':inputs.SampleMode.field.options[o.value];
  });
- inputs.Fallback.heading.textContent=sampler?'TV color sampler':'TV sampler · fallback only';
+ inputs.Fallback.heading.textContent=sampler?'TV color sampler':v.Source==='hybrid'?'TV sampler · Hybrid and fallback':'TV sampler · fallback only';
+ inputs.Fallback.main.closest('.row').querySelector('label').textContent=sampler?'Sampler zones':'Fallback zones';
+ inputs.SampleMode.main.closest('.row').querySelector('small').textContent=sampler?
+  'Per zone preserves local colors. Accent, Highlight and One color per side produce a single color on each edge.':inputs.SampleMode.field.hint;
+ if((simple||activeGroup!=='Color')&&el('photoCal').open)closePhoto();
  if(step&&(simple||activeGroup!=='Color'))endPattern();
  el('diagnosticsPanel').hidden=simple||guiding;
  el('tabs').style.display=simple||guiding?'none':'';
@@ -496,6 +579,9 @@ function setView(v){
   tab.style.display=available[group]?'':'none';
   tab.setAttribute('aria-pressed',String(activeGroup===group));
  });
+ var soundBox=el('soundCal');
+ soundBox.hidden=!inputs.AudioSensitivity.visible||simple;
+ if(soundBox.hidden||soundBox.parentNode.hidden||v.Lighting!==saved.Lighting||!audioActive(saved))endSound();
  document.body.classList.toggle('simpleView',simple);
  if(!guiding){
   var map=activeGroup==='Strip';
@@ -549,19 +635,20 @@ function calibrationSteps(){
 function lastStep(){return calibrationSteps().length;}
 // Keep the helper's existing pattern IDs independent of UI order.
 var patches=[
+ ['White balance',4,'Adjust RGB by eye, use Camera for a TV photo, or choose a strip from Presets.',['Red','Green','Blue']],
  ['Red',1,'Only red should light up. Check for a swapped channel before adjusting red gain.',['Red'],'#ed3434'],
  ['Green',2,'Only green should light up. Compare its strength with the other primaries.',['Green'],'#21ca56'],
  ['Blue',3,'Only blue should light up. Adjust blue gain if it overwhelms the other channels.',['Blue'],'#355aff'],
- ['White balance',4,'Adjust the RGB gains until the strip looks neutral. Lower the strongest channel first.',['Red','Green','Blue']],
  ['Gamma',5,'Look for six distinct bands from dim to bright. Lower gamma if the first bands disappear.',['Gamma']],
  ['Saturation',6,'Aim for a warm peach tone. Increase saturation if it looks washed out, or lower it if it looks too orange.',['Saturation'],'#e49768'],
  ['HDR reference white',7,'Compare the six HDR levels. Raise reference white if highlights merge, or lower it for brighter midtones.',['Reference']]
 ];
 function sendPattern(n){
- var v=values(),body={step:n?calibrationSteps()[n-1][1]:0,values:[v.Red,v.Green,v.Blue,v.Gamma,v.Saturation]};
+ var v=values(),id=n?calibrationSteps()[n-1][1]:0;
+ var body={step:id,values:[v.Red,v.Green,v.Blue,v.Gamma,v.Saturation]};
  if(body.step===7)body.values.push(v.Reference);
  patternQueue=patternQueue.then(function(){
-  if(n&&(n!==step||document.hidden))return;
+  if(n&&(n!==step||document.hidden||calMethod!=='Manual'))return;
   return request('calibrate',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)});
  }).catch(function(e){el('calNote').textContent=e.message;});
 }
@@ -571,14 +658,16 @@ function queuePattern(){
 }
 function focusCalibration(){
  var targets=step?calibrationSteps()[step-1][3]:[];
+ setMethod('Manual');
  inputs.Red.heading.hidden=guiding||step!==0;
  ['Red','Green','Blue','Gamma','Black','Saturation','Reference'].forEach(function(key){
-  el(key).closest('.row').classList.toggle('inactiveGain',!!(step&&targets.indexOf(key)<0));
+  el(key).closest('.row').classList.toggle('inactiveGain',!!step&&targets.indexOf(key)<0);
  });
 }
 function showPattern(n){
+ if(el("photoCal").open)closePhoto();
  clearTimeout(expiry);clearTimeout(updatePattern);
- if(!step)beforeCalibration=values();
+ if(!step){beforeCalibration=values();el('stripModel').value='choose';}
  step=n;
  var targets=calibrationSteps(),patch=targets[n-1];
  el('patternSelect').hidden=false;
@@ -599,29 +688,566 @@ function showPattern(n){
  expiry=guiding?setTimeout(refreshCalibration,6000):setTimeout(endPattern,15000);
 }
 function refreshCalibration(){
- if(!step||!guiding||pending||document.hidden||activeGroup!=='Color')return;
+ if(!step||!guiding||pending||document.hidden||activeGroup!=='Color'||calMethod!=='Manual')return;
  sendPattern(step);
  expiry=setTimeout(refreshCalibration,6000);
 }
 function startPreview(){
- if(!guiding||pending||document.hidden)return;
+ if(!guiding||pending||document.hidden||el("photoCal").open)return;
  if(guidePage().check)startEdges();
  else if(activeGroup==='Color'&&!step)showPattern(Math.min(resumeColor,lastStep()));
 }
 var resumeColor=1;
 function suspendPreview(){
+ endSound();
+ if(document.hidden&&el("photoCal").open)return;
+ closePhoto();
  if(guiding&&step)resumeColor=step;
  endPattern();stopEdges();
 }
 function endPattern(){
  if(!step)return;
- step=0;focusCalibration();guideArt();clearTimeout(expiry);clearTimeout(updatePattern);sendPattern(0);
+ closePhoto();step=0;focusCalibration();guideArt();clearTimeout(expiry);clearTimeout(updatePattern);sendPattern(0);
  ['calNext','calCancel','calBack'].forEach(function(id){el(id).hidden=true;});
  el('patternSelect').hidden=true;
  el('calNote').textContent=guiding?'Test ended. Save & continue to keep these settings.':'Test ended. Apply settings to save slider changes.';
 }
+function describeOutputs(info){
+ var orders=['GRB','RGB','BRG','RBG','BGR','GBR'];
+ var labels={22:'WS281x',24:'WS2811 400 kHz',30:'SK6812 RGBW'};
+ var buses=(info.outputs||[]).map(function(b){
+  return b.count+' × '+(labels[b.type]||'type '+b.type)+(b.order===null?'':' · '+(orders[b.order&15]||'custom order'));
+ });
+ return [info.name,info.version?'WLED '+info.version:'',info.leds+' pixels',info.rgbw===true?'RGBW':info.rgbw===false?'RGB':'',buses.join(' / ')].filter(Boolean).join(' · ');
+}
+// Decode photographed sRGB to relative light, subtract ambient and fit the
+// response of three known drive levels. Reject clipped or ambiguous exposures.
+function photoEstimate(samples){
+ function linear(x){x/=255;return x<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);}
+ var ambient=samples[0].map(linear);
+ var light=samples.slice(1).map(function(s){
+  if(Math.max.apply(null,s)>=248)throw Error('Highlights clipped. Lower camera exposure and retake.');
+  return s.map(function(x,i){return linear(x)-ambient[i];});
+ });
+ var y=light.map(function(s){return .213*s[0]+.715*s[1]+.072*s[2];});
+ if(y[0]<.004||y[2]<.055||y[1]<1.15*y[0]||y[2]<1.15*y[1])throw Error('Use a darker room and retake.');
+ var slope=Math.log(y[2]/y[0])/Math.log(4);
+ if(slope<.55||slope>2||Math.abs(Math.log(y[1]/y[0])-slope*Math.log(108/48))>.22)
+  throw Error('Inconsistent exposure. Retake with HDR and night mode off.');
+ var white=light[2];
+ var gains=white.map(function(x,i){
+  if(x<=.01||light[1][i]<=0||Math.abs(light[1][i]/y[1]-x/y[2])>.25)throw Error('Uneven color. Sample the same wall, away from corners and reflections.');
+  // White balance comes from linear-light channel ratios. Brightness
+  // falloff across the wall must not change the channel correction.
+  return y[2]/x;
+ });
+ var scale=Math.min(100,150/Math.max.apply(null,gains));
+ return {rgb:gains.map(function(g){return Math.round(scale*g);}),gamma:Math.min(250,Math.max(50,Math.round(220/slope)))};
+}
+// Locate the dim / bright / off / medium signature along a horizontal edge.
+// Require broad plateaus and independent scan lines with matching estimates.
+function detectPhoto(data,w,h){
+ // A full TV can sit anywhere in either phone orientation. Also check the
+ // side lights if furniture hides the bottom or the upper wall is clipped.
+ try{return scanBands(data,w,h);}catch(first){
+  var rotated=new Uint8ClampedArray(data.length);
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){
+   var a=(y*w+x)*4,b=(x*h+y)*4;
+   for(var c=0;c<3;c++)rotated[b+c]=data[a+c];
+  }
+  try{return scanBands(rotated,h,w);}catch(second){throw first;}
+ }
+}
+function scanBands(data,w,h){
+ var found=[],clippedRows=0;
+ function median(a){a.sort(function(x,y){return x-y;});return Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);}
+ for(var y=2;y<h-2;y+=Math.max(1,Math.floor(h/180))){
+  var best=null,clipped=false;
+  for(var skew=-3;skew<=3;skew++){
+   var row=[];
+   for(var x=0;x<w;x++){
+    var yy=y+Math.round((x-w/2)*skew*.035);
+    if(yy<1||yy>=h-1){row.push(null);continue;}
+    var k=(yy*w+x)*4;
+    row.push([0,1,2].map(function(c){return (data[k+c-w*4]+data[k+c]+data[k+c+w*4])/3;}));
+   }
+   for(var span=Math.max(44,w*.23);span<=w*1.15;span*=1.085){
+    for(var left=-span*.08;left+span*.92<w;left+=Math.max(2,span*.04)){
+     // Reject flat screen and room regions before measuring all 20 samples.
+     var mid=left+span*.375,one=row[Math.round(mid)],two=row[Math.round(mid+span*.25)];
+     if(!one||!two||Math.abs(one[0]-two[0]+2*(one[1]-two[1])+one[2]-two[2])<150)continue;
+     var outerA=row[Math.round(left+span*.125)],outerB=row[Math.round(left+span*.875)];
+     if(!outerA||!outerB)continue;
+     var low=Math.min(one[1],two[1]),high=Math.max(one[1],two[1]);
+     if(Math.min(outerA[1],outerB[1])<=low||Math.max(outerA[1],outerB[1])>=high)continue;
+     var bands=[],noise=0;
+     for(var i=0;i<4;i++){
+      var center=left+(i+.5)*span/4,avg=[0,0,0],pts=[];
+      for(var j=-2;j<=2;j++){
+       var p=row[Math.round(center+j*span*.011)];
+       if(!p)break;
+       pts.push(p);
+       for(var c=0;c<3;c++)avg[c]+=p[c]/5;
+      }
+      if(pts.length<5)break;
+      for(var a=0;a<5;a++)for(var ch=0;ch<3;ch++)noise=Math.max(noise,Math.abs(pts[a][ch]-avg[ch]));
+      bands.push(avg);
+     }
+     if(bands.length!==4)continue;
+     for(var rev=0;rev<2;rev++){
+      var b=rev?bands.slice().reverse():bands;
+      var lum=b.map(function(p){return (p[0]+2*p[1]+p[2])/4;});
+      var contrast=lum[1]-lum[2];
+      if(contrast<48||lum[0]<lum[2]+10||lum[3]<lum[0]+6||lum[1]<lum[3]+6||noise>contrast*.16)continue;
+      if(Math.max.apply(null,b[1])>=248){clipped=true;continue;}
+      var score=contrast-3*noise+12*span/w;
+      if(best&&best.score>=score)continue;
+      try{best={left:left,span:span,y:y,score:score,value:photoEstimate([b[2],b[0],b[3],b[1]])};}catch(ignore){}
+     }
+    }
+   }
+  }
+  if(best)found.push(best);
+  else if(clipped)clippedRows++;
+ }
+ found.sort(function(a,b){return b.score-a.score;});
+ // Require matching geometry on neighboring scan lines. This avoids pooling
+ // isolated patches of screen content or lights elsewhere in a wide shot.
+ var top=[],strength=0;
+ found.forEach(function(seed){
+  var group=found.filter(function(f){
+   return Math.abs(f.y-seed.y)<Math.max(8,seed.span*.12)&&
+    Math.abs(f.left-seed.left)<seed.span*.12&&Math.abs(f.span-seed.span)<seed.span*.13;
+  }).slice(0,12);
+  group=group.filter(function(f){return f.score>=group[0].score*.55;});
+  var score=group.reduce(function(sum,f){return sum+f.score;},0);
+  if(group.length>=3&&score>strength){top=group;strength=score;}
+ });
+ if(top.length<3)throw Error(clippedRows>=3&&!found.length?'Too bright. Turn off flash and lower exposure.':'Pattern not found. Move closer and keep the TV glow in view.');
+ var rgb=[0,1,2].map(function(c){return median(top.map(function(f){return f.value.rgb[c];}));});
+ var gamma=median(top.map(function(f){return f.value.gamma;}));
+ var matches=top.filter(function(f){return rgb.every(function(v,c){return Math.abs(v-f.value.rgb[c])<12;});});
+ if(matches.length<Math.max(3,top.length*.65))throw Error('The colors varied too much. Try again with less room light.');
+ // Wall spill and camera tone mapping can distort brightness more than color.
+ var reliable=gamma>50&&gamma<250&&matches.filter(function(f){
+  return Math.abs(f.value.gamma-gamma)<30;
+ }).length>=Math.max(3,top.length*.75);
+ return {rgb:rgb,gamma:reliable?gamma:null};
+}
+// A phone can change white balance between shots. Only combine a majority
+// of readable estimates that agree on every channel, regardless of file order.
+function combinePhotos(results){
+ var usable=results.filter(function(p){
+  return Math.max.apply(null,p.rgb)/Math.max(1,Math.min.apply(null,p.rgb))<=4;
+ });
+ if(!usable.length)throw Error('Strong color cast. Pause on a dark screen and retake without flash.');
+ function median(a){
+  a.sort(function(x,y){return x-y;});
+  return Math.round((a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2);
+ }
+ function center(list){return [0,1,2].map(function(i){return median(list.map(function(p){return p.rgb[i];}));});}
+ var mid=center(usable);
+ var agreed=usable.filter(function(p){return p.rgb.every(function(v,i){return Math.abs(v-mid[i])<=8;});});
+ if(agreed.length<=usable.length/2)
+  throw Error('Photos disagree. Select one result to preview.');
+ var gammas=agreed.map(function(p){return p.gamma;});
+ var stable=gammas.indexOf(null)<0&&Math.max.apply(null,gammas)-Math.min.apply(null,gammas)<=20;
+ var result={rgb:center(agreed),gamma:stable?median(gammas):null,used:agreed.length};
+ ['brightness','saturation'].forEach(function(key){
+  var a=agreed.map(function(p){return p[key];}).filter(function(n){return typeof n==='number'&&isFinite(n);});
+  if(a.length>agreed.length/2&&Math.max.apply(null,a)-Math.min.apply(null,a)<=20)result[key]=median(a);
+ });
+ return result;
+}
+// Four gray squares define a bilinear map from TV coordinates to photo pixels.
+function tvMatch(data,w,h,brightness){
+ // Connected neutral patches on black. Use the wider center patch as the
+ // scale and position reference so wall light cannot pull a marker sideways.
+ var mask=new Uint8Array(w*h),queue=new Int32Array(w*h),patches=[];
+ for(var k=0;k<mask.length;k++){
+  var r=data[k*4],g=data[k*4+1],b=data[k*4+2],hi=Math.max(r,g,b);
+  if(hi>=28&&Math.min(r,g,b)>=hi*.52)mask[k]=1;
+ }
+ function visit(n){if(mask[n]){mask[n]=0;queue[end++]=n;}}
+ for(var start=0;start<mask.length;start++){
+  if(!mask[start])continue;
+  var end=0,left=w,right=0,top=h,bottom=0;
+  visit(start);
+  for(var j=0;j<end;j++){
+   var n=queue[j],x=n%w,y=Math.floor(n/w);
+   left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+   if(x)visit(n-1);
+   if(x+1<w)visit(n+1);
+   if(y)visit(n-w);
+   if(y+1<h)visit(n+w);
+  }
+  var pw=right-left+1,ph=bottom-top+1;
+  if(end>=12&&end>=pw*ph*.55)patches.push({x:(left+right)/2,y:(top+bottom)/2,w:pw,h:ph});
+ }
+ var points=[];
+ patches.sort(function(a,b){return b.w-a.w;}).some(function(p){
+  if(p.w<w*.07||p.w/p.h<1.3||p.w/p.h>2.3)return false;
+  points=[];
+  for(var i=0;i<4;i++){
+   var tx=p.x+(i%2?1:-1)*p.w*7/6,ty=p.y+(i<2?-1:1)*p.h;
+   var best=null,dist=p.w*.31;
+   patches.forEach(function(q){
+    if(q.w<p.w*.15||q.w>p.w*.45||q.h<q.w*.65||q.h>q.w*1.5)return;
+    var d=Math.hypot(q.x-tx,q.y-ty);
+    if(d<dist){dist=d;best=[q.x,q.y];}
+   });
+   if(!best)return false;
+   points.push(best);
+  }
+  return true;
+ });
+ if(points.length!==4)throw Error('Include the center white patch, four gray squares and wall glow in one photo.');
+ var width=points[1][0]-points[0][0],height=points[2][1]-points[0][1];
+ if(height<25||Math.abs(points[3][0]-points[2][0]-width)>width*.18||
+    Math.abs(points[3][1]-points[1][1]-height)>height*.18)throw Error('Face the TV directly and include all four squares.');
+ function sample(u,v){
+  u=(u-.15)/.7;v=(v-.2)/.6;
+  function pos(c){return Math.round((1-v)*((1-u)*points[0][c]+u*points[1][c])+v*((1-u)*points[2][c]+u*points[3][c]));}
+  var x=pos(0),y=pos(1);
+  if(x<1||x>=w-1||y<1||y>=h-1)return null;
+  var rgb=[0,0,0];
+  for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++)
+   for(var c=0;c<3;c++)rgb[c]+=data[((y+dy)*w+x+dx)*4+c]/9;
+  if(Math.max.apply(null,rgb)>=248)return null;
+  return rgb.map(function(n){n/=255;return n<=.04045?n/12.92:Math.pow((n+.055)/1.055,2.4);});
+ }
+ var white=sample(.5,.5),estimates=[];
+ if(!white||Math.min.apply(null,white)<.025)throw Error('Center white is clipped or too dark. Tap the white square to set exposure.');
+ function lum(p){return .213*p[0]+.715*p[1]+.072*p[2];}
+ var gray=[.4,.5,.6].map(function(x){return sample(x,280/1080);});
+ var chart=gray.every(function(p){return p&&lum(p)>.002;})&&lum(gray[0])<lum(gray[1])&&lum(gray[1])<lum(gray[2]);
+ var tones=[],levels=[];
+ for(var side=0;side<4;side++){
+  if(chart&&side%2)continue;
+  for(var offset=0.045;offset<=.16;offset+=.025){
+   function wall(t){
+    var v=side%2?offset*.5625:offset;
+    if(side>=2)v+=1;else v=-v;
+    return side%2?sample(v,t):sample(t,v);
+   }
+   var off=wall(.625),bright=wall(.375),dim=wall(.125),mid=wall(.875);
+   if(!off||!bright||!dim||!mid)continue;
+   function l(p){return .213*p[0]+.715*p[1]+.072*p[2];}
+   if(l(bright)-l(off)<.035||l(mid)<=l(off)||l(dim)>=l(bright)||l(mid)>=l(bright))continue;
+   var light=bright.map(function(n,c){return n-off[c];});
+   if(Math.min.apply(null,light)<.012)continue;
+   var gains=white.map(function(n,c){return 100*n*l(light)/(light[c]*l(white));});
+   if(Math.max.apply(null,gains)>225||Math.min.apply(null,gains)<20)continue;
+   estimates.push(gains);
+   if(chart){
+    // Compare relative slopes, so global phone exposure cancels out.
+    var ratios=[dim,mid].map(function(p){return (lum(p)-lum(off))/lum(light);});
+    var slopes=ratios.map(function(r,i){
+     return Math.log(lum(gray[i])/lum(gray[2]))/Math.log(r);
+    });
+    if(ratios[0]>.012&&ratios[0]<ratios[1]&&ratios[1]<.9&&
+       slopes.every(function(n){return n>=.5&&n<=2.5;})&&Math.abs(slopes[0]-slopes[1])<.35)
+     tones.push(50*(slopes[0]+slopes[1]));
+    if(offset<.1&&brightness>0)levels.push(brightness*Math.sqrt(lum(gray[2])/lum(light)));
+   }
+  }
+ }
+ function center(list){return [0,1,2].map(function(c){
+  var a=list.map(function(p){return p[c];}).sort(function(a,b){return a-b;});
+  return Math.round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
+ });}
+ var rgb=center(estimates);
+ var agree=estimates.filter(function(p){return p.every(function(n,c){return Math.abs(n-rgb[c])<16;});});
+ if(agree.length<Math.max(2,estimates.length*.5))throw Error('Wall light unclear. Include more wall and turn off flash.');
+ var result={rgb:center(agree),gamma:null};
+ if(!chart)return result;
+ function stable(list,min,maxSpread,lo,hi){
+  if(list.length<min)return null;
+  list.sort(function(a,b){return a-b;});
+  var mid=list[Math.floor(list.length/2)];
+  if(list.filter(function(n){return Math.abs(n-mid)<=maxSpread;}).length<Math.max(min,list.length*.7))return null;
+  return Math.round(Math.max(lo,Math.min(hi,mid)));
+ }
+ // Keep the one-shot gain correction conservative for camera tone mapping.
+ result.rgb=result.rgb.map(function(n){return Math.round(100*Math.pow(n/100,.65));});
+ result.gamma=stable(tones,2,18,50,250);
+ result.brightness=stable(levels,2,15,Math.max(10,brightness-20),Math.min(100,brightness+20));
+ var colors=[];
+ function chroma(p,base,index){
+  var v=p.map(function(n,c){return Math.sqrt(n/base[c]);});
+  var k=index%3,a=v[k],b=(v[(k+1)%3]+v[(k+2)%3])/2;
+  return (index<3?a-b:b-a)/(a+b);
+ }
+ for(var index=0;index<6;index++){
+  var y=(index%3+2)/6;
+  var ref=sample(index<3 ? .25 : .75,y),rat=[];
+  if(!ref)continue;
+  var target=chroma(ref,white,index);
+  if(!(target>.08&&target<.85))continue;
+  for(var j=1;j<=4;j++){
+   var strip=sample(index<3?-j*.016:1+j*.016,(index%3+.5)/3);
+   if(!strip||lum(strip)<.015)continue;
+   var actual=chroma(strip,white.map(function(n,c){return n/rgb[c];}),index);
+   if(actual>.06&&actual<.9)rat.push(100*Math.sqrt(target/actual));
+  }
+  var value=stable(rat,2,18,60,150);
+  if(value!==null)colors.push(value);
+ }
+ result.saturation=stable(colors,4,20,70,135);
+ return result;
+}
+var photoActive=false,closePhoto=function(){};
+function addPhoto(section){
+ var box=node('details',section);box.id='photoCal';box.hidden=true;
+ node('summary',box,'Camera calibration');
+ var example=el('photoExample');box.appendChild(example);example.hidden=false;
+ node('small',box,'Photograph the whole TV and the wall glow together. Keep all four gray squares in view. Take one photo or select several from the same pattern. Photos stay on this device.');
+ var bar=node('div',box);bar.className='actions';
+ function button(text,fn){var b=node('button',bar,text);b.type='button';b.onclick=fn;return b;}
+
+ // A direct tap on a native input preserves the mobile browser's user gesture.
+ function picker(text,camera){
+  var label=node('label',bar,text);label.className='photoPick';label.hidden=true;
+  var input=node('input',label);input.type='file';input.accept='image/*';
+  input.setAttribute('aria-label',text);
+  if(camera)input.setAttribute('capture','environment');else input.multiple=true;
+  input.onchange=input.oninput=function(){
+   if(!box.open||!input.files||!input.files.length)return;
+   var files=Array.prototype.slice.call(input.files);
+   input.value='';
+   selected(files);
+  };
+  input.oncancel=function(){note.textContent='No photo selected. Try again or restart the pattern.';};
+  return label;
+ }
+ var take=picker('Take photo',true),multi=picker('Select photos',false);
+ var choices=node('div',box);choices.id='photoResults';
+
+ var note=node('div',box);note.id='photoStatus';note.setAttribute('role','status');box.insertBefore(note,bar);
+ var canvas=node('canvas',box);canvas.hidden=true;
+ var ctx=canvas.getContext('2d'),proposal,timer,revision=0,matched=false;
+
+ var start=button('Restart pattern',function(){begin();});
+ function begin(){
+  if(pending)return;
+  if(saved.Sync===false||saved.Brightness<10){note.textContent='Enable Sync and save brightness of at least 10% first.';return;}
+  clear();photoActive=true;
+  var token=revision;
+  start.hidden=true;take.hidden=multi.hidden=true;note.textContent='Starting the lights…';
+  patternQueue=patternQueue.then(function(){
+   if(token!==revision||!photoActive)return;
+   return guidePost('calibrate',{step:10,reference:true});
+  }).then(function(result){
+   if(token!==revision||!photoActive)return;
+   matched=!!(result&&result.reference);
+   el('referenceMarks').style.display=matched?'':'none';
+   if(!matched){
+    return guidePost('calibrate',{step:9}).then(function(){
+     if(token===revision)ready();
+    });
+   }
+   ready();
+   function ready(){
+   note.textContent=matched?'Include all four markers and the glow within 60 seconds.':'Wall only · Pause on a dark screen. Only white balance and gamma are available.';
+   take.hidden=multi.hidden=false;
+   start.disabled=false;
+   timer=setTimeout(function(){stop();note.textContent='Pattern ended. Choose your photo or restart.';},60000);
+   }
+  }).catch(function(e){if(token===revision){stop();note.textContent=e.message;}});
+ }
+ var use=button('Preview on strip',function(){
+  if(!proposal)return;
+  var v=values();
+  ['Red','Green','Blue'].forEach(function(c,i){v[c]=proposal.rgb[i];});
+  if(option.hidden===false&&gamma.checked){
+   if(proposal.gamma!=null)v.Gamma=proposal.gamma;
+   if(proposal.brightness!=null)v.Brightness=proposal.brightness;
+   if(proposal.saturation!=null)v.Saturation=proposal.saturation;
+  }
+  closePhoto();fill(v);showPattern(1);
+ });
+ use.hidden=true;
+ var option=node('label',box),gamma=node('input',option);gamma.type='checkbox';
+ option.appendChild(document.createTextNode(' Include measured adjustments'));option.hidden=true;
+ button('Back to manual',function(){showPattern(1);});
+ function stop(){
+  clearTimeout(timer);start.hidden=false;
+  if(photoActive){photoActive=false;sendPattern(0);}
+ }
+ function clear(keepSelection){
+  revision++;stop();choices.textContent="";take.hidden=multi.hidden=keepSelection!==true;
+  proposal=null;canvas.hidden=true;canvas.width=1;canvas.height=1;
+  use.hidden=option.hidden=true;gamma.checked=false;note.textContent='';
+ }
+ function cameraMode(on){
+  ['Red','Green','Blue'].forEach(function(c){el(c).closest('.row').classList.toggle('inactiveGain',on||!!step&&calibrationSteps()[step-1][3].indexOf(c)<0);});
+  el('calNote').hidden=on;
+ }
+ closePhoto=function(){if(!box.open&&!photoActive)return;clear();box.open=false;cameraMode(false);};
+ box.ontoggle=function(){
+  if(box.open){
+   clearTimeout(expiry);clearTimeout(updatePattern);cameraMode(true);
+   start.click();
+  }else if(calMethod==='Camera'&&step){
+   clear();cameraMode(false);
+   if(!document.hidden)showPattern(1);
+  }
+ };
+ // Decode the selected File directly in sandboxed frames. Avoid blob URLs,
+ // which can fail under opaque origins. Keep a FileReader path for WebKit.
+ function decode(file,done){
+  var finished=false,reader,img;
+  var deadline=setTimeout(function(){finish(null,'Photo timed out. Try a smaller JPEG.');},15000);
+  function finish(source,message){
+   if(finished){if(source&&source.close)source.close();return;}
+   finished=true;clearTimeout(deadline);
+   if(img)img.onload=img.onerror=null;
+   if(reader&&reader.readyState===1)reader.abort();
+   try{done(source,message);}finally{if(source&&source.close)source.close();}
+  }
+  function fallback(){
+   if(finished||reader)return;
+   try{
+    reader=new FileReader();
+    reader.onerror=function(){finish(null,'Could not read the photo. Choose a local file.');};
+    reader.onload=function(){
+     if(finished)return;
+     img=new Image();
+     img.onerror=function(){finish(null,'Cannot decode this photo. Try a JPEG or PNG.');};
+     img.onload=function(){finish(img);};
+     img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+   }catch(e){finish(null,'Could not open this photo. Try a JPEG or PNG.');}
+  }
+  try{
+   if(typeof createImageBitmap==='function')createImageBitmap(file).then(function(bitmap){finish(bitmap);},fallback);
+   else fallback();
+  }catch(e){fallback();}
+ }
+ function offer(result,prefix){
+  proposal=result;
+  var details=['RGB '+result.rgb.join(' / ')+'%'];
+  if(result.gamma!=null)details.push('Gamma '+(result.gamma/100).toFixed(2));
+  if(result.brightness!=null)details.push('Brightness '+result.brightness+'%');
+  if(result.saturation!=null)details.push('Saturation '+result.saturation+'%');
+  note.textContent=(prefix||'')+details.join(' · ')+'. Other settings stay unchanged.';
+  option.hidden=details.length===1;gamma.checked=true;
+  take.hidden=multi.hidden=true;use.hidden=false;
+ }
+ function selected(files){
+  clear(true);
+  var token=revision,index=0,complete=false,results=[],reason='';
+  take.hidden=multi.hidden=true;
+  function next(){
+   if(token!==revision)return;
+   if(index===files.length){
+    complete=true;
+    if(!results.length){note.textContent=reason;take.hidden=multi.hidden=false;return;}
+    try{
+     var combined=combinePhotos(results);
+     offer(combined,files.length>1?'Used '+combined.used+' of '+files.length+' · ':'');
+    }catch(e){note.textContent=e.message;}
+    return;
+   }
+   var file=files[index++];
+   note.textContent='Measuring photo '+index+' of '+files.length+'…';
+   decode(file,function(source,message){
+    if(token!==revision)return;
+    try{
+     if(!source)throw Error(message);
+     var scale=Math.min(1,420/Math.max(source.width,source.height));
+     canvas.width=Math.round(source.width*scale);canvas.height=Math.round(source.height*scale);
+     if(Math.min(canvas.width,canvas.height)<32)throw Error('Photo too small.');
+     ctx.drawImage(source,0,0,canvas.width,canvas.height);
+     var result=(matched?tvMatch:detectPhoto)(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,saved.Brightness);
+     combinePhotos([result]);
+     results.push(result);
+     if(files.length>1){
+      var title='Photo '+index+' · ';
+      var choice=node('button',choices,title+result.rgb.join(' / '));
+      choice.type='button';choice.onclick=function(){
+       if(token!==revision)return;
+       if(!complete){revision++;choices.textContent='';}
+       offer(result,title);
+      };
+     }
+    }catch(err){
+     reason=err.message||'Could not measure this photo.';
+     if(files.length>1)node('small',choices,'Photo '+index+' · '+reason);
+    }finally{canvas.width=canvas.height=1;}
+    setTimeout(next,0);
+   });
+  }
+  next();
+ }
+
+}
+
+// FastLED color.h TypicalSMD5050 and Typical8mmPixel, converted to percentages.
+// Protocol and wire order alone cannot tell us the actual LED spectrum.
+var stripModels={
+ choose:'Select your strip…',ws2811:'WS2811 · RGB strip',pixel:'WS2811 · 8 mm pixel string',
+ ws2812b:'WS2812B · RGB strip',ws2813:'WS2813 · RGB strip',ws2815:'WS2815 · RGB strip',
+ sk6812:'SK6812 · RGBW',generic:'Generic RGB · neutral'
+};
+function stripPreset(model){
+ if(model==='choose'||!Object.prototype.hasOwnProperty.call(stripModels,model))return {note:'Select the strip you installed. Presets are starting estimates.'};
+ if(model==='sk6812'||model==='generic')return {rgb:[100,100,100],note:model==='sk6812'?'Neutral RGB. WLED handles the white channel.':'Neutral RGB. No model correction.'};
+ if(model==='pixel')return {rgb:[100,88,55],note:'FastLED 8 mm pixel preset. Use only for through-hole pixel strings.'};
+ return {rgb:[100,69,94],note:'FastLED 5050 preset. This is an estimate.'};
+}
+var calMethod='Manual';
+function setMethod(method){
+ calMethod=method;
+ var active=!!step;
+ el('calMethods').hidden=!active;
+ el('presetCal').hidden=!active||method!=='Presets';
+ el('photoCal').hidden=!active||method!=='Camera';
+ el('manualActions').hidden=el('patternSelect').hidden=el('calNote').hidden=!active||method!=='Manual';
+ Array.prototype.forEach.call(el('calMethods').querySelectorAll('[data-method]'),function(b){
+  b.setAttribute('aria-pressed',String(b.dataset.method===method));
+ });
+ el('groups').classList.toggle('assisted',active&&method!=='Manual');
+}
+function addMethods(section){
+ var bar=node('div',section);bar.id='calMethods';bar.hidden=true;
+ var auto=node('div',section);auto.id='presetCal';auto.hidden=true;
+ var label=node('label',auto,'Strip model');label.htmlFor='stripModel';
+ var model=node('select',auto);model.id='stripModel';
+ Object.keys(stripModels).forEach(function(k){node('option',model,stripModels[k]).value=k;});
+ var note=node('small',auto),preview=node('button',auto,'Preview on strip');
+ preview.type='button';preview.id='presetPreview';
+ function recommend(){
+  var p=stripPreset(model.value);
+  note.textContent=p.note+(p.rgb?' R / G / B · '+p.rgb.join(' / ')+'%. Gamma stays unchanged.':'');
+  preview.disabled=!p.rgb;
+ }
+ model.onchange=recommend;
+ preview.onclick=function(){
+  var p=stripPreset(model.value);
+  if(!p.rgb||pending)return;
+  var v=values();
+  ['Red','Green','Blue'].forEach(function(c,i){v[c]=p.rgb[i];});
+  fill(v);showPattern(1);
+ };
+ ['Camera','Presets','Manual'].forEach(function(method){
+  var b=node('button',bar,method);b.type='button';b.dataset.method=method;
+  b.onclick=function(){
+   if(pending||method===calMethod)return;
+   if(method==='Manual'){showPattern(1);return;}
+   clearTimeout(expiry);clearTimeout(updatePattern);closePhoto();sendPattern(0);
+   step=1;focusCalibration();setMethod(method);
+   if(method==='Camera')el('photoCal').open=true;
+   else recommend();
+  };
+ });
+ var cancel=node('button',auto,'Cancel');cancel.type='button';
+ cancel.onclick=function(){if(guiding)showPattern(1);else el('calCancel').click();};
+}
 function addCalibration(section){
- var bar=node('div',section);bar.className='actions';
+ addMethods(section);
+ var bar=node('div',section);bar.className='actions';bar.id='manualActions';bar.hidden=true;
  function button(id,label,fn){
   var b=node('button',bar,label);b.type='button';b.id=id;b.onclick=fn;b.hidden=true;
  }
@@ -632,11 +1258,84 @@ function addCalibration(section){
  var picker=node('select',section);picker.id='patternSelect';picker.hidden=true;
  picker.setAttribute('aria-label','Calibration target');
  picker.onchange=function(){showPattern(Number(picker.value));};
- var note=node('small',section,'Check the individual color channels, then fine-tune white balance and gamma. Each target lasts 15 seconds.');
+ var note=node('small',section,'Check white and individual channels with the same RGB gains. Each target lasts 15 seconds.');
+ addPhoto(section);
  note.id='calNote';note.setAttribute('role','status');
 }
 
-var headings={ZonesMode:'Full picture',Hdr:'HDR decoding',Fallback:'TV color sampler',Red:'White balance',Top:'Edges and LED counts',Protocol:'Streaming',HaButtons:'Home Assistant',CustomThreshold:'Custom response'};
+// Each reading covers 250 ms. Target a typical loud passage at 65% of
+// the helper's exponential meter, leaving room for stronger transients.
+function soundSettings(samples,v){
+ var audible=samples.filter(function(m){return m.rms>=13;});
+ if(samples.length<20)throw Error('Too few fresh audio readings. Check capture and try again.');
+ if(samples.every(function(m){return m.rms===0;}))throw Error('The TV audio feed is silent. If you hear sound through Alexa Home Theater, try TV speakers or a built-in TV app.');
+ if(audible.length<8)throw Error('Too little audible playback. Try a longer stretch of dialogue or music.');
+ function percentile(a,q){a.sort(function(x,y){return x-y;});return a[Math.floor((a.length-1)*q)];}
+ var levels=audible.map(function(m){return m.rms;});
+ var loud=percentile(levels,.8);
+ var spread=1-percentile(levels,.2)/loud;
+ var attacks=audible.filter(function(m){return m.rise>=35;}).length/audible.length;
+ var gaps=1-audible.length/samples.length;
+ var motion=Math.min(1,.55*spread+.30*attacks+.35*gaps);
+ var result={AudioSensitivity:Math.max(25,Math.min(300,Math.round(-Math.log(.35)*12500/loud))),
+  AudioSmoothing:Math.round(120+245*motion)};
+ if(v.Lighting==='screen-audio')result.AudioBlend=Math.round(65-32*motion);
+ return result;
+}
+var soundRun=null;
+function endSound(message){
+ if(!soundRun)return;
+ clearInterval(soundRun.timer);soundRun=null;
+ el('soundProgress').hidden=true;el('soundStart').textContent='Calibrate sound';
+ el('soundNote').textContent=message||'Play a typical scene or song for 10 seconds to tune sensitivity, smoothing and combined intensity.';
+}
+function soundSample(m){
+ if(!soundRun||!m||soundRun.seen[m.id])return;
+ soundRun.seen[m.id]=true;soundRun.samples.push(m);
+}
+function addSound(section){
+ var box=node('div',section);box.id='soundCal';
+ var start=node('button',box,'Calibrate sound');start.type='button';start.id='soundStart';
+ var note=node('small',box,'Play a typical scene or song for 10 seconds to tune sensitivity, smoothing and combined intensity.');note.id='soundNote';note.setAttribute('role','status');
+ var bar=node('progress',box);bar.id='soundProgress';bar.max=10000;bar.hidden=true;
+ var use=node('button',box,'Use calibration');use.type='button';use.hidden=true;
+ var suggestion;
+ start.onclick=function(){
+  if(soundRun){endSound();return;}
+  use.hidden=true;
+  if(values().Lighting!==saved.Lighting||!audioActive(saved)){
+   note.textContent='Apply TV audio or raise combined audio intensity and save first.';return;
+  }
+  var run={samples:[],seen:{},since:Date.now()};
+  soundRun=run;start.textContent='Cancel';bar.value=0;bar.hidden=false;
+  note.textContent='Listening to TV audio…';
+  run.timer=setInterval(function(){
+   if(soundRun!==run)return;
+   bar.value=Date.now()-run.since;
+   if(bar.value<bar.max){
+    if(run.samples.length>=8)note.textContent=run.samples.some(function(m){return m.rms>0;})?'TV audio detected · Measuring…':'No signal in the TV audio feed yet…';
+    return;
+   }
+   try{
+    suggestion=soundSettings(run.samples,values());
+    endSound('Suggested sensitivity '+suggestion.AudioSensitivity+'% · smoothing '+suggestion.AudioSmoothing+' ms'+
+     (suggestion.AudioBlend!==undefined?' · intensity '+suggestion.AudioBlend+'%':''));
+    use.hidden=false;
+   }catch(e){endSound(e.message);}
+  },200);
+ };
+ use.onclick=function(){
+  var v=values();
+  if(v.Lighting!==saved.Lighting||!audioActive(v)||(suggestion.AudioBlend!==undefined)!==(v.Lighting==='screen-audio')){
+   use.hidden=true;note.textContent='Calibrate again for this mode.';return;
+  }
+  Object.keys(suggestion).forEach(function(k){v[k]=suggestion[k];});
+  use.hidden=true;fill(v);
+  note.textContent=guiding?'Choose Next to save.':'Apply settings to save. Reset section to discard.';
+ };
+}
+
+var headings={ZonesMode:'Full picture',Hdr:'High dynamic range',Fallback:'TV color sampler',Red:'RGB gains',Top:'Edges and LED counts',Protocol:'Streaming',HaButtons:'Home Assistant'};
 function placeOutputInfo(){
  var host=guiding&&guidePage().check?el('edgeMap'):el('visual');
  var panel=el('outputInfoPanel');
@@ -648,6 +1347,12 @@ function draw(data){
  fields=data.fields.filter(function(f){return !f.hidden&&f.key!=='Sync';});saved=data.values;var sections={};
  fields.forEach(function(f){
   if(f.key==='UiView')return;
+  if(f.key==='Zones')return;
+  if(f.key==='ZonesMode'){
+   var counts=fields.filter(function(x){return x.key==='Zones';})[0].choices;
+   f.choices=['match'].concat(counts);
+   counts.forEach(function(n){f.options[n]=n+' zones';});
+  }
   var section=sections[f.group];if(!section){section=node('section',el('groups'));sections[f.group]=section;node('h2',section,f.group);
    var tab=node('button',el('tabs'),f.group);
    section.hidden=Object.keys(sections).length>1;
@@ -656,6 +1361,7 @@ function draw(data){
     activeGroup=f.group;setView();
    };}
   if(f.group==='Strip'&&!section.id){section.id='stripSection';section.appendChild(el('edgeMap'));}
+  if(f.key==='AudioSensitivity')addSound(section);
   if(f.key==='Saturation')addCalibration(section);
   if(f.key==='Blend')addProfiles(section);
   var heading=headings[f.key]?node('div',section,headings[f.key]):null;
@@ -671,6 +1377,16 @@ function draw(data){
    }
   }
   if(f.hint)node('small',left,f.hint);
+  if(f.key==='AutoGameRecovery'){
+   var recover=node('button',left,'Restore native capture');
+   recover.id='gameRecover';recover.type='button';
+   recover.onclick=function(){
+    recover.disabled=true;
+    guidePost('capture-action',{action:'restore'}).then(live,function(e){
+     recover.disabled=false;el('captureMsg').textContent=e.message;placeOutputInfo();
+    });
+   };
+  }
   var right=node('div',row);right.className='inputs';var i={field:f,heading:heading};inputs[f.key]=i;
   if(f.type==='count'){i.main=node('input',right);i.main.type='number';i.main.min=f.min;i.main.max=f.max;i.main.required=true;}
   else if(f.type==='toggle'){i.main=node('input',right);i.main.type='checkbox';}
@@ -698,9 +1414,11 @@ function draw(data){
   i.main.id=f.key;
   if(f.key==='Wled'){
    addDiscovery(right,i.main);
-   i.main.oninput=i.main.onchange=change;
+   i.main.oninput=change;
   } else {
-   i.main.oninput=i.main.onchange=function(){if(i.range)i.range.value=i.main.value;change();};
+   if(i.range)i.main.oninput=function(){i.range.value=i.main.value;change();};
+   else if(f.type==='count')i.main.oninput=change;
+   else i.main.onchange=change;
   }
  });
  document.querySelectorAll('[data-view]').forEach(function(button){
@@ -724,6 +1442,10 @@ function draw(data){
  // Paused Sync redraws the preview, which needs every input to exist first.
  fill(saved);updateSync(saved.Sync);el('defaults').disabled=false;
  if(saved.SetupDone===false)beginGuide();
+ if(saved.Wled!=='127.0.0.1'){
+  var addr=saved.Wled;
+  guidePost('wled-probe',{address:addr}).then(function(info){if(el('Wled').value===addr&&!el('connectionResult').textContent)el('connectionResult').textContent=describeOutputs(info);}).catch(function(){});
+ }
 }
 var guiding=false, page=0, guidePages=[], controllerCount=0, edgeTesting=false, edgeExpiry;
 var setupSteps=[
@@ -731,8 +1453,8 @@ var setupSteps=[
  {title:'Map your strip',groups:['Strip'],check:true,help:'Match the lights to the front view. The arrow marks LED 1 and strip direction. Count LEDs even on disabled edges.'},
  {title:'Choose your lighting',groups:['Lighting'],help:'Choose what drives the lights. Try Zen for softer transitions or Custom to tune the sliders.'},
  {title:'Choose picture capture',groups:['Capture'],keys:['Source','Bars','Hdr','Fallback'],help:'Start with full picture and fallback. Use the TV sampler if full picture is unavailable.'},
- {title:'Tune the sound response',groups:['TV audio'],help:'Play music or a video with sound. Choose a profile and effect. In combined mode, raise audio intensity to make accents more visible.'},
- {title:'Calibrate the colors',groups:['Color'],help:'Watch the strip as you step through the tests, or select a target directly. Save & continue ends calibration.'},
+ {title:'Tune the sound response',groups:['TV audio'],help:'Play music or a video with sound. Choose a lighting effect and adjust sensitivity. In combined mode, raise audio intensity to make accents more visible.'},
+ {title:'Calibrate the colors',groups:['Color'],help:'Choose Camera, Presets or Manual. Preview the colors on the strip before saving.'},
  {title:'Review your setup',groups:[],review:true,help:'Check your strip output. Go back to adjust a step or finish to return to settings.'}
 ];
 function guidePage(){return guidePages[page];}
@@ -765,7 +1487,7 @@ function captureSummary(data,text){
  if(rows!==null)captureInfo.rows=rows;
  if(columns!==null)captureInfo.columns=columns;
  var regions=text.match(/(\d+) regions/);
- var inactive={stopped:'Capture stopped',starting:'Starting capture',waiting:'No controller',failed:'Capture failed',checking:'Checking capture',stopping:'Stopping capture',backoff:'Retrying capture','validation-backoff':'Checking controller','stop-failed':'Stop failed'};
+ var inactive={stopped:'Capture stopped',starting:'Starting capture',waiting:'No controller',failed:'Capture failed',checking:'Checking capture',stopping:'Stopping capture','power-wait':'Waiting for power',backoff:'Retrying capture','validation-backoff':'Checking controller','stop-failed':'Stop failed'};
  var mode=inactive[data.state];
  if(!mode){
   if(/output suspended|waiting for picture|trying full-picture recovery/.test(text))mode='Waiting for picture';
@@ -782,7 +1504,7 @@ function showsOutput(){
  return activeGroup==='Lighting'||(activeGroup==='Color'&&!!step);
 }
 function needsPreview(){
- return fields.length&&!document.hidden&&(showsOutput()||activeGroup==='TV audio'||
+ return fields.length&&!document.hidden&&(soundRun||showsOutput()||activeGroup==='TV audio'||
   (!el('diagnosticsPanel').hidden&&el('diagnosticsPanel').open));
 }
 // Precompute the wall illumination once. Only the 48 source colors and
@@ -797,12 +1519,33 @@ function previewSlot(index,total){
  var before=Math.floor((next-1)*total/48),after=Math.floor(next*total/48);
  return index-before<=after-index?next-1:next;
 }
+// LED intensities need a display curve on a dark UI. Scale the triplet
+// together before spatial falloff so hue, black and the soft boundary survive.
+function displayStripColors(rgb){
+ for(var i=0;i<rgb.length;i+=3){
+  var peak=Math.max(rgb[i],rgb[i+1],rgb[i+2]);
+  if(!peak||peak===255)continue;
+  var gain=255*Math.pow(peak/255,1/2.2)/peak;
+  for(var k=i;k<i+3;k++)rgb[k]=Math.round(rgb[k]*gain);
+ }
+}
+// Convert LED drive levels into display colors. Saved white is the visual
+// reference while the user edits direct gains. Never modify the helper frame.
+function relativeToWhite(rgb,white){
+ var red=white.Red?100/white.Red:0, green=white.Green?100/white.Green:0, blue=white.Blue?100/white.Blue:0;
+ for(var i=0;i<rgb.length;i+=3){
+  var r=rgb[i]*red,g=rgb[i+1]*green,b=rgb[i+2]*blue;
+  var scale=255/Math.max(255,r,g,b);
+  rgb[i]=Math.round(r*scale);rgb[i+1]=Math.round(g*scale);rgb[i+2]=Math.round(b*scale);
+ }
+ return rgb;
+}
 function createWallLight(){
  var layer=document.createElement('canvas');
  layer.width=120;layer.height=82;
  var ctx=layer.getContext('2d'),image=ctx.createImageData(layer.width,layer.height);
  var pixels=[],sources=[],weights=[],ends=[],offsets=new Uint8Array(48);
- var lastFrame,lastLayout;
+ var lastFrame,lastLayout,lastLive,lastWhite;
  var lengths=[16,8,16,8];
  for(var y=0;y<layer.height;y++)for(var x=0;x<layer.width;x++){
   var px=(x+.5)*400/layer.width,py=(y+.5)*274/layer.height;
@@ -833,7 +1576,7 @@ function createWallLight(){
   }
  }
  var ids=new Uint8Array(sources),mix=new Float32Array(weights),rgb=new Uint8Array(144);
- return function(c,frame,v){
+ return function(c,frame,v,live){
   if(!frame)return;
   var counts=[v.TopCount,v.RightCount,v.BottomCount,v.LeftCount];
   var layout=counts.concat([v.StartCorner,v.Direction,v.Offset,v.CornerGap]).join('/');
@@ -855,11 +1598,15 @@ function createWallLight(){
    });
    lastLayout=layout;lastFrame=null;
   }
-  if(lastFrame!==frame){
+  var whiteKey=live?[saved.Red,saved.Green,saved.Blue].join('/'):'';
+  if(lastFrame!==frame||lastLive!==live||lastWhite!==whiteKey){
+   lastWhite=whiteKey;
    for(var channel=0;channel<144;channel++){
     var offset=offsets[Math.floor(channel/3)];
     rgb[channel]=offset===255?0:frame.charCodeAt(offset+channel%3);
    }
+   if(live)displayStripColors(relativeToWhite(rgb,saved));
+   lastLive=live;
    var data=image.data,k=0;
    for(var i=0;i<pixels.length;i++){
     var r=0,g=0,b=0;
@@ -885,10 +1632,11 @@ function previewRgb(v,r,g,b,primary){
   var sample=Math.round(y+(value-y)*amount);
   return 255*Math.pow(sample/255,v.Gamma/100)*v.Brightness*gain/10000;
  }
- var rgb=[channel(r,v.Red),channel(g,v.Green),channel(b,v.Blue)];
+ var gains=[v.Red,v.Green,v.Blue];
+ var rgb=[channel(r,gains[0]),channel(g,gains[1]),channel(b,gains[2])];
  var peak=Math.max.apply(null,rgb);
- var scale=peak>220&&Math.max(v.Red,v.Green,v.Blue)>100?(255-1225/(peak-185))/peak:1;
- return rgb.map(function(x){return Math.round(x*scale);});
+ var scale=peak>220&&Math.max.apply(null,gains)>100?(255-1225/(peak-185))/peak:1;
+ return relativeToWhite(rgb.map(function(x){return x*scale;}),saved);
 }
 function referenceGray(nits,reference){
  var light=nits/Math.max(1,reference);
@@ -928,6 +1676,42 @@ function zoneSum(list,method){
   if(method==='weighted')return 4*Math.floor((4*a+3*b+2*c+d+5)/10);
   return 4*Math.floor((x-Math.min(a,b,c,d)-Math.max(a,b,c,d)+1)/2);
  });
+}
+// Match EdgeProjection in the helper, using the illustrative frame.
+function projectEdge(rows,pos,v){
+ var length=rows[0].length,d=v.ExtensionDistance,best=Infinity,shift=0,base=0;
+ function clamp(i){return Math.max(0,Math.min(length-1,i));}
+ function diff(a,b){return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2]);}
+ if(d)for(var s=-6;s<=6;s+=2){
+  var cost=6*Math.abs(s);
+  for(var j=-d-4;j<=d+4;j+=2){
+   var x=pos+j;
+   if(x<0||x>=length)continue;
+   cost+=diff(rows[0][x],rows[1][clamp(x+s)])+diff(rows[0][x],rows[2][clamp(x+2*s)]);
+  }
+  if(!s)base=cost;
+  if(cost<best){best=cost;shift=s;}
+ }
+ var confidence=base<48?0:Math.min(1,2*(base-best)/base);
+ var center=clamp(pos+Math.round(shift*d*confidence/6)),a=rows[0][center];
+ function signal(p){return p[0]-16+Math.abs(p[1]-128)+Math.abs(p[2]-128);}
+ if(v.Footprint&&signal(a)>24){
+  var limit=2*v.Footprint+7,left=limit,right=limit;
+  for(var i=1;i<limit;i++){
+   if(left===limit&&signal(rows[0][clamp(center-i)])<=14)left=i;
+   if(right===limit&&signal(rows[0][clamp(center+i)])<=14)right=i;
+  }
+  var trim=Math.min(v.Footprint,Math.floor((left+right-7)/2));
+  if(Math.min(left,right)<=trim&&center>=3&&center<length-3)return {center:center,shift:shift*confidence,sum:[64,512,512]};
+ }
+ var radius=Math.round(v.LightDiffusion*.18),sum=[0,0,0],total=0;
+ for(var k=-radius;k<=radius;k++){
+  var b=rows[0][clamp(center+k)];
+  var weight=(radius+1-Math.abs(k))*(1-v.EdgeDefinition*.01*Math.min(1,diff(a,b)/96));
+  for(var c=0;c<3;c++)sum[c]+=weight*b[c];
+  total+=weight;
+ }
+ return {center:center,shift:shift*confidence,sum:sum.map(function(value){return 4*Math.round(value/total);})};
 }
 function zoneRgb(sum){
  var l=298*(sum[0]-64),u=sum[1]-512,v=sum[2]-512;
@@ -1032,9 +1816,30 @@ function guideArt(){
   }
   // Mirror Colour.cs: integer plane coordinates, then four inward reads per zone.
   var depth=Math.max(0,Math.min(48,v.Depth)),width=pw-2*left,height=ph-2*top;
+  var edgeRows=[],extension=mode==='extension'&&!sampler;
+  function edgePoint(side,i,d){
+   var x=[i,width-1-d,width-1-i,d][side],y=[d,i,height-1-d,height-1-i][side];
+   return [(x+.5)*316/pw,(y+.5)*178/ph];
+  }
   if(!sampler)for(var z=0;z<zones;z++){
    var id=Math.floor(z*538/zones),edge=id<172?0:id<269?1:id<441?2:3;
    var along=Math.floor((id-starts[edge]+.5)*(edge%2?height:width)/lengths[edge]);
+   if(extension){
+    var length=edge%2?height:width;
+    if(!edgeRows[edge])edgeRows[edge]=[1,7,13].map(function(distance){
+     var row=[];
+     for(var i=0;i<length;i++)row.push(previewYuv(sample(edgePoint(edge,i,distance))));
+     return row;
+    });
+    var projected=projectEdge(edgeRows[edge],along,v);
+    nativeColors.push(zoneRgb(projected.sum));
+    if(inspecting&&z===selected){
+     selectedEdge=edge;
+     focus.push(edgePoint(edge,projected.center,1));
+     focus.push(edgePoint(edge,Math.max(0,Math.min(length-1,projected.center+2*projected.shift)),13));
+    }
+    continue;
+   }
    var reads=[];
    for(var k=0;k<4;k++){
     var d=1+Math.floor(k*depth/4);
@@ -1081,7 +1886,7 @@ function guideArt(){
    el('zoneReadout').textContent=(probeSelected?'Probe '+(selected-count+1)+' of 4':'Zone '+(selected+1)+' of '+count)+' · '+edgeName+' · RGB '+selectedColor.join(' ');
    el('zoneSwatch').style.backgroundColor='rgb('+selectedColor.join(',')+')';
    el('zoneHint').textContent=probeSelected?'Hybrid motion reference · Illustrated color':sampler?(mode==='side'||mode==='accent'||mode==='highlight'?'Selected edge color':'Sample before blending'):
-    (mode==='side'?'Edge average':'Zone color')+' · '+(mode==='inner'||depth===0?'One position':'Four reads')+' · '+pw+' × '+ph;
+    (mode==='side'?'Edge average':'Zone color')+' · '+(extension?'Projected edge':mode==='inner'||depth===0?'One position':'Four reads')+' · '+pw+' × '+ph;
   }
   return {frame:frame,draw:function(){
    c.translate(42,38);c.drawImage(art,0,0,316,178);
@@ -1094,7 +1899,7 @@ function guideArt(){
    c.beginPath();c.rect(0,0,w,h);c.clip();
    if(!sampler){
     // Show the footprint up to the deepest of the four native reads.
-    var reach=1.5+Math.floor(3*depth/4);
+    var reach=extension?13.5:1.5+Math.floor(3*depth/4);
     var u=reach*316/pw,b=reach*178/ph;
     if(mode!=='inner'){
      c.beginPath();c.rect(0,0,w,h);c.rect(u,b,w-2*u,h-2*b);
@@ -1149,9 +1954,9 @@ function guideArt(){
     dot(q[0],q[1],3,'#fff');dot(q[0],q[1],1.8,'#271c39');
    }
   },caption:sampler?'TV sampler':hybrid?'Hybrid':'Full picture',
-  detail:(sampler?probes+' zones · '+(v.InterleaveSampler?'Interleaved':'Clockwise')+' · '+(v.InterpolateSampler?'Blended':'Discrete')+' · '+inputs.SamplerSpeed.field.options[v.SamplerSpeed]:
-    zones+' zones · '+v.Depth+' px · '+(hdr?'HDR10':v.Hdr==='auto'&&captureInfo.hdr===null?'Follow TV':'SDR')+(hybrid?' · 4 probes':'')+' · '+v.Fallback+' fallback zones')+
-    ' · '+(sampler?(mode==='accent'?'Most colorful per side':mode==='highlight'?'Brightest per side':mode==='side'?'One color per side':'Per zone'):inputs.SampleMode.main.selectedOptions[0].textContent)+' · '+(v.Bars==='off'?'Bars off':'Detect bars · '+inputs.Bars.field.options[v.Bars])};
+  detail:(sampler?probes+' zones · '+(v.InterleaveSampler?'Interleaved':'Clockwise')+' · '+(v.InterpolateSampler&&probes>4?'Blended':'Discrete')+' · '+inputs.SamplerSpeed.field.options[v.SamplerSpeed]:
+    zones+' zones · '+(extension?v.ExtensionDistance+' px extension':v.Depth+' px')+' · '+(hdr?'HDR10':v.Hdr==='auto'&&captureInfo.hdr===null?'Follow TV':'SDR')+(hybrid?' · 4 probes':'')+' · '+v.Fallback+' fallback zones')+
+    ' · '+(sampler?(probes===4?'One zone per side':mode==='accent'?'Most colorful per side':mode==='highlight'?'Brightest per side':mode==='side'?'One color per side':'Per zone'):inputs.SampleMode.main.selectedOptions[0].textContent)+' · '+(v.Bars==='off'?'Bars off':'Detect bars · '+inputs.Bars.field.options[v.Bars])};
  }
  function meters(combined){
   var count=combined?10:13;
@@ -1194,7 +1999,7 @@ function guideArt(){
  }
  if(group!=='Strip'&&(!review||stripFrame)){
   if(!wallLight)wallLight=createWallLight();
-  if(review)wallLight(c,stripFrame,v);
+  if(review)wallLight(c,stripFrame,v,true);
   else {
    var palette=scene?[]:color?['ff6879','6de2aa','639dff','f3ad84']:['9584dd','72d9e1','9584dd','72d9e1'];
    var example=scene?scene.frame:'';
@@ -1215,7 +2020,7 @@ function guideArt(){
   var selected=lighting?el('Lighting').value:saved.Lighting;
   var outputMode=lighting||!group;
   var zoneText=activeZones+' active zone'+(activeZones===1?'':'s');
-  var modeText=captureMode+(activeZones&&saved.Lighting==='screen-audio'?' + audio':'');
+  var modeText=captureMode+(activeZones&&saved.Lighting==='screen-audio'&&audioActive(saved)?' + audio':'');
   var summary=modeText+(activeZones?' · '+zoneText:'');
   caption=stripFrame?'Live strip preview':'Strip preview';
   detail=stripFrame?'Live edges · illustrated screen':previewState;
@@ -1236,7 +2041,7 @@ function guideArt(){
    label(patch[1]===7?'Simulated HDR10 · nits':patch[1]===5?'Dim to bright':patch[1]===6?'Warm peach':patch[1]===4?'Neutral white':patch[0]+' channel only',200,193,14,'#dad4e8');
    caption=patch[0]+' · '+step+' of '+lastStep();
    detail=summary+' · '+(stripFrame?'Live strip':previewState);
-  }else if(audio||(outputMode&&selected!=='screen')){
+  }else if(audio||(outputMode&&(selected==='tv-audio'||(selected==='screen-audio'&&Number(inputs.AudioBlend.main.value)>0)))){
    var combined=selected==='screen-audio';
    if(combined){
     c.font='600 16px system-ui';c.textAlign='center';c.fillStyle='#ede6ff';
@@ -1252,7 +2057,7 @@ function guideArt(){
   el('guideArt').setAttribute('aria-label',summary+' · '+caption);
  }else if(audio){
   meters(v.Lighting==='screen-audio');
-  caption=audioBands?'Live TV audio':'Waiting for audio';
+  caption=!audioActive(v)?'Audio off':audioBands?'Live TV audio':'Waiting for audio';
   detail=v.Lighting==='screen-audio'&&!v.AudioBlend?'Raise audio intensity to enable accents.':el('audioLevel').textContent;
  }else{
   if(group==='Strip'){
@@ -1302,7 +2107,7 @@ function renderGuide(v){
   entry('Lighting',inputs.Lighting.field.options[v.Lighting]);
   entry('Brightness',v.Brightness+'%');
   if(v.Lighting!=='tv-audio')entry('Capture',inputs.Source.field.options[v.Source]);
-  if(v.Lighting!=='screen')entry('Audio',inputs.AudioSampling.field.options[v.AudioSampling]);
+  if(audioActive(v))entry('Audio sensitivity',v.AudioSensitivity+'%');
  }
  guideArt();
  document.querySelector('.capture').hidden=!needsCapture||page===0;
@@ -1461,6 +2266,7 @@ function stopEdges(){
  el('edgeStatus').textContent='';
 }
 function leaveStep(){
+ closePhoto();
  endPattern();stopEdges();
 }
 function moveGuide(direction){
@@ -1478,7 +2284,7 @@ function startEdges(){
  edgeTesting=true;el('edgeStatus').textContent='Starting edge test…';
  queueEdges();
 }
-window.addEventListener('pagehide',suspendPreview);
+window.addEventListener('pagehide',function(){closePhoto();suspendPreview();});
 window.addEventListener('pageshow',startPreview);
 document.addEventListener('visibilitychange',function(){if(document.hidden)suspendPreview();else startPreview();});
 function advanceGuide(exit){
@@ -1501,7 +2307,7 @@ function advanceGuide(exit){
  }
  suspendPreview();pending=true;el('groups').style.pointerEvents='none';renderGuide(v);
  var probe=!done&&page===0?guidePost('wled-probe',{address:v.Wled}).then(function(info){
-  controllerCount=info.leds;
+  controllerCount=info.leds;el('connectionResult').textContent=describeOutputs(info);
  }):Promise.resolve();
  probe.then(function(){
   return Object.keys(patch).length?guidePost('settings',patch):{values:saved};
@@ -1526,19 +2332,21 @@ function addDiscovery(parent,input){
   var address=input.value;
   test.disabled=true;result.textContent='Checking '+address+'…';
   guidePost('wled-probe',{address:address}).then(function(info){
-   result.textContent=input.value===address?'Connected · '+info.name+' · '+info.leds+' LEDs'+(info.version?' · WLED '+info.version:''):'';
+   result.textContent=input.value===address?'Connected · '+describeOutputs(info):'';
   }).catch(function(error){
    result.textContent=input.value===address?error.message:'';
   }).then(function(){test.disabled=false;});
  };
  search.type='button'; results.setAttribute('aria-live','polite');
  function connect(device){
+  var detected;
   if(pending)return;
   var before=saved,draft=values();
   pending=true;input.value=device.address;search.disabled=true;
   el('groups').style.pointerEvents='none';el('defaults').disabled=true;change();
   results.textContent='Connecting to '+device.address+'…';
-  request('wled-probe',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({address:device.address})}).then(function(){
+  request('wled-probe',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({address:device.address})}).then(function(info){
+   detected=describeOutputs(info);
    return request('settings',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({Wled:device.address})});
   }).then(function(data){
    saved=data.values;
@@ -1546,7 +2354,7 @@ function addDiscovery(parent,input){
     var layout=/^(Top|Right|Bottom|Left)Count$/.test(f.key);
     next[f.key]=f.key!=='Wled'&&!(layout&&before.Wled!==saved.Wled)&&draft[f.key]!==before[f.key]?draft[f.key]:saved[f.key];
    });
-   fill(next);results.textContent='Connected to '+device.name+' · '+saved.Wled;
+   fill(next);results.textContent='Connected · '+detected;
   }).catch(function(e){input.value=before.Wled;results.textContent=e.message;}).then(function(){
    pending=false;search.disabled=false;el('groups').style.pointerEvents='';el('defaults').disabled=false;change();
   });
@@ -1567,6 +2375,7 @@ function addDiscovery(parent,input){
  };
 }
 el('defaults').onclick=function(){
+ closePhoto();
  endPattern();stopEdges();
  if(!guiding&&(activeGroup==='Strip'||activeGroup==='Connections')){
   var draft=values();
@@ -1584,6 +2393,7 @@ el('defaults').onclick=function(){
 };
 el('form').onsubmit=function(e){e.preventDefault();el(guiding?'guideNext':'apply').click();};
 el('apply').onclick=function(){
+ closePhoto();
  endPattern();stopEdges();
  if(pending)return;
  var v=values(),patch={};
@@ -1599,7 +2409,7 @@ el('apply').onclick=function(){
  }
  pending=true;el('apply').disabled=true;el('groups').style.pointerEvents='none';el('defaults').disabled=true;
  request('settings',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(patch)}).then(function(d){pending=false;liveSequence++;saved=d.values;fill(saved);el('msg').textContent='Settings saved';}).catch(function(e){pending=false;change();el('msg').textContent=e.message;}).then(function(){el('groups').style.pointerEvents='';el('defaults').disabled=false;});};
-var captureBusy=false, liveSequence=0;
+var lastRecovery="",captureBusy=false, liveSequence=0;
 function captureState(state){
  var toggle=el('captureToggle');
  var stopped=['stopped','failed','validation-backoff','waiting'].indexOf(state)>=0;
@@ -1655,13 +2465,29 @@ el('syncOutput').onclick=function(){
   syncBusy=false;updateSync(saved.Sync);startPreview();el('captureMsg').textContent=error.message;placeOutputInfo();
  });
 };
+el('historyLog').ontoggle=function(){
+ if(this.open)request('interruptions').then(function(d){
+  el('events').textContent=d.events.join('\n')||'No events yet';
+ },function(){el('events').textContent='History unavailable';});
+};
 function live(){
  if(captureBusy)return;
  var epoch=syncEpoch,sequence=++liveSequence;
  request('live').then(function(data){
   if(epoch!==syncEpoch||syncBusy||sequence!==liveSequence)return;
   captureState(data.state);
-  if(fields.length&&data.controls&&typeof data.controls.Sync==='boolean')updateSync(data.controls.Sync);
+  if(data.gameBusy)el('restartCapture').disabled=true;
+  var recover=el('gameRecover');
+  if(recover){
+   recover.disabled=!!data.gameBusy||el('restartCapture').disabled;
+   recover.textContent=data.gameBusy?'Recovering…':'Restore native capture';
+  }
+  if(data.gameRecovery!==lastRecovery){
+   lastRecovery=data.gameRecovery;
+   el('captureMsg').textContent=lastRecovery||'';
+   placeOutputInfo();
+  }
+  if(fields.length&&data.controls&&typeof data.controls.Sync==='boolean'&&saved.Sync!==data.controls.Sync)updateSync(data.controls.Sync);
   var text=data.stdout||'';
   var previousCapture=previewSignature();
   captureSummary(data,text);
@@ -1680,7 +2506,7 @@ function live(){
   metric(text,/(\d+) regions/,'zones');metric(text,/capture ([\d.]+)\/s/,'fps');metric(text,/changed ([\d.]+)\/s/,'changes');
   var audio=text.match(/audio level (\d+)/)||text.match(/audio rms (\d+)/)||text.match(/audio (\d+)/);
   if(audio)el('audioLevel').textContent=audio[1]+'/255';
-  else if(saved.Lighting==='tv-audio'||saved.Lighting==='screen-audio')el('audioLevel').textContent='Listening';
+  else if(audioActive(saved))el('audioLevel').textContent='Listening';
   else el('audioLevel').textContent='—';
   var bands=text.match(/audio bands (\d+)\/(\d+)\/(\d+)/);
 
@@ -1697,7 +2523,7 @@ function live(){
   if(bytes){var mb=Number(bytes[1])/1048576;el('audioBytes').textContent=(mb<1?'<1':mb.toFixed(1))+' MB';}
   else el('audioBytes').textContent='—';
   var samplerFailure=text.match(/TV color sampler (?:failed|unavailable): [^,]+/);
-  var issue=['backoff','stop-failed','restore-pending','failed','validation-backoff'].indexOf(data.state)>=0;
+  var issue=['power-wait','backoff','stop-failed','restore-pending','failed','validation-backoff'].indexOf(data.state)>=0;
   el('status').textContent=issue?(text||'Capture unavailable'):data.state==='stopped'?'Capture stopped':data.state==='waiting'?'Choose a WLED controller':data.state==='starting'?'Capture starting':data.state==='checking'||data.state==='stopping'?(text||'Checking capture…'):
    data.controls&&data.controls.Sync===false?'Sync output paused':samplerFailure?samplerFailure[0]+' · output suspended':
    /audio input (refused|waiting|reconnecting)/.test(text)?'TV audio input unavailable':
@@ -1715,7 +2541,8 @@ function preview(){
   return;
  }
  request('preview').then(function(data){
-  audioBands=data.bands||null;
+  soundSample(data.meter);
+  audioBands=audioActive(saved)?data.bands||null:null;
   var rgb=atob(data.rgb||'');
   el('clipping').textContent='';
   stripFrame=rgb.length===144&&saved.Sync!==false?rgb:'';
@@ -1727,7 +2554,7 @@ function preview(){
   previewState='48 samples · updated every second';
  }).catch(function(){el('clipping').textContent='';stripFrame='';audioBands=null;previewState='Preview unavailable';}).then(function(){
   if(showsOutput()||activeGroup==='TV audio')guideArt();
-  var audioMode=saved.Lighting==='screen-audio'||saved.Lighting==='tv-audio';
+  var audioMode=audioActive(saved);
   setTimeout(preview,audioMode&&!document.hidden?250:1000);
  });
 }

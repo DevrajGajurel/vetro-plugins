@@ -33,19 +33,25 @@ internal sealed class AudioAnalyzer
     private struct Energy { public double Total, Bass, Mid, Treble, Peak; }
     private Channel left, right;
     private double reference, gainDb, fast, background, lowFast, lowBackground;
-    private double cooldown, hit, hitHold, level, bass, mid, treble, beat, ambient;
-    private double pictureBed, pictureBassBed, pictureAccent;
+    private double cooldown, hit, hitHold, intensity, level, bass, mid, treble, ambient;
+    private double highBed, stereo, musicalBed;
     private bool armed = true;
 
+    // Aggregate 25 PCM blocks. The panel receives only normalized level and
+    // maximum onset strength, independent of the selected lighting effect.
+    private double windowEnergy, windowRise, variation, priorRms;
+    private int windowCount, windowRms, windowAccent;
+    private long windowId;
     internal struct Frame
     {
-        public double PictureAccent, Level, Bass, Mid, Treble, Beat, Ambient, Gain;
-        public int Rms, Peak;
+        public double Intensity, Level, Bass, Mid, Treble, Beat, Ambient, Gain, Variation;
+        public int Rms, Peak, WindowRms, WindowAccent;
+        public long WindowId;
         public static int Meter(double value) { return (int)Math.Round(255 * Unit(value)); }
         public Frame Fade(double amount)
         {
             Frame f = this;
-            f.PictureAccent *= amount; f.Level *= amount; f.Bass *= amount; f.Mid *= amount;
+            f.Intensity *= amount; f.Level *= amount; f.Bass *= amount; f.Mid *= amount;
             f.Treble *= amount; f.Beat *= amount; f.Ambient *= amount;
             return f;
         }
@@ -67,10 +73,14 @@ internal sealed class AudioAnalyzer
     public Frame Analyze(byte[] block, Tuning config)
     {
         Energy e = new Energy();
+        double sideEnergy = 0;
         for (int i = 0; i < BlockBytes; i += 4)
         {
-            left.Add((short)(block[i] | block[i+1] << 8) / 32768.0, ref e);
-            right.Add((short)(block[i+2] | block[i+3] << 8) / 32768.0, ref e);
+            double l = (short)(block[i] | block[i+1] << 8) / 32768.0;
+            double r = (short)(block[i+2] | block[i+3] << 8) / 32768.0;
+            left.Add(l, ref e);
+            right.Add(r, ref e);
+            sideEnergy += (l-r)*(l-r);
         }
         const double samples = Frames * 2;
         double raw = Math.Sqrt(e.Total / samples);
@@ -93,44 +103,77 @@ internal sealed class AudioAnalyzer
         lowFast = Follow(lowFast, low, 0.028);
         double novelty = Math.Max((fast - background) / (0.025 + background),
                                   (lowFast - lowBackground) / (0.018 + lowBackground));
+        windowEnergy += rms*rms;
+        if(rms>0.013)windowRise=Math.Max(windowRise,novelty);
+        if(++windowCount==25){
+            windowRms=(int)Math.Round(1000*Unit(Math.Sqrt(windowEnergy/windowCount)));
+            windowAccent=(int)Math.Round(100*Unit(windowRise));
+            // Learn the envelope over several seconds, outside the beat detector.
+            double jump=Math.Abs(windowRms-priorRms)/Math.Max(20,Math.Max(windowRms,priorRms));
+            double activity=windowRms<4 ? 0 : Unit(0.75*jump+0.45*windowAccent/100);
+            variation+=(activity-variation)*(activity>variation?0.12:0.05);
+            priorRms=windowRms;
+            windowId=Stopwatch.GetTimestamp();
+            windowCount=0;windowEnergy=windowRise=0;
+        }
         background = Follow(background, fast, 0.16);
         lowBackground = Follow(lowBackground, lowFast, 0.20);
+        double high = Math.Sqrt(e.Treble / samples) * gain;
+        double middle = Math.Sqrt(e.Mid / samples) * gain;
+        double trebleRise = (high - highBed) / (0.012 + highBed);
+        highBed = Follow(highBed, high, 0.12);
+        // Centered voices tend to have little L-R energy. Keep independent
+        // low and high evidence for mono soundtracks and centered effects.
+        stereo = Follow(stereo, Unit(Math.Sqrt(sideEnergy / (2*e.Total + 1e-8))), 0.07);
+        double energy = Math.Max(0.012, rms);
+        double depth = Unit((low / energy - 0.40) * 3.6);
+        double air = Unit((high / energy - 0.32) * 3);
+        double width = Unit((stereo - 0.07) * 3);
+        // Use continuous weights rather than switching detectors mid-song.
+        // A centered midrange voice has little side energy or deep bass.
+        // Require stronger evidence from isolated treble (speech sibilants).
+        double bassShare = low / energy;
+        double bassWeight = Unit((bassShare - 0.32) * 4.5);
+        double texture = Math.Max(width, Math.Max(depth, air * 0.55));
+        musicalBed = Envelope(musicalBed, texture * gate, 0.065, 0.23);
+        double presence = Math.Max(musicalBed, bassWeight * gate);
+        double rise = Math.Max(novelty, trebleRise * 0.45);
+        double evidence = Math.Max(presence, Math.Max(air, width));
         cooldown -= Dt;
-        if (novelty < 0.12) armed = true;
-        bool loudEnough = config.AudioSampling != "impact" || (rms > 0.055 && e.Peak * gain > 0.13);
-        if (armed && cooldown <= 0 && novelty > config.AccentThreshold && rms > 0.013 && loudEnough)
+        if (rise < 0.075) armed = true;
+        if (armed && cooldown <= 0 && rms > 0.013 && rise > 0.15 && evidence > 0.15)
         {
-            hit = Unit((0.28 + (novelty - config.AccentThreshold) * 0.8) * scale) * gate;
-            hitHold = 0.055;
-            cooldown = 0.145;
+            hitHold = 0.045;
+            cooldown = 0.135;
             armed = false;
+            hit = 0;
         }
-        if (hitHold > 0) hitHold -= Dt;
-        else hit = Follow(hit, 0, 0.085);
+        if (hitHold > 0)
+        {
+            hit = Math.Max(hit, Unit((0.42 + 0.8 * rise) * scale) * gate * evidence);
+            hitHold -= Dt;
+        }
+        else hit = Follow(hit, 0, 0.065);
 
-        bool impact = config.AudioSampling == "impact", music = config.AudioSampling == "music";
-        double response = Math.Max(0.04, config.AudioResponse / 1000.0);
-        double attack = Math.Max(0.015, response * (impact ? 0.18 : music ? 0.32 : 0.50));
-        double release = response * (impact ? 0.85 : music ? 1.05 : 1.40);
-        // Music keeps the sustained bed below the accents, including on loud masters.
-        double target = impact ? hit : music ? Unit(0.63 * full + 0.57 * hit) : full;
-        double bandDrive = impact ? hit : music ? 0.76 + 0.24 * hit : 1;
-        level = Envelope(level, target, attack, release);
-        beat = Envelope(beat, hit, attack * 0.70, release * 0.70);
-        bass = Envelope(bass, Display(low, scale) * gate * bandDrive, attack, release);
-        mid = Envelope(mid, Display(Math.Sqrt(e.Mid / samples) * gain, scale) * gate * bandDrive, attack, release);
-        treble = Envelope(treble, Display(Math.Sqrt(e.Treble / samples) * gain, scale) * gate * bandDrive, attack, release);
-        ambient = Envelope(ambient, level, 0.18, 0.42);
-        // Track small rhythmic changes on an established sound bed. The absolute
-        // level and sustained-bed gates keep silence and isolated hits from pumping.
-        pictureBed = Follow(pictureBed, fast, 0.9);
-        pictureBassBed = Follow(pictureBassBed, lowFast, 0.9);
-        double relativeRise = Math.Max((fast - pictureBed) / (0.015 + pictureBed),
-            (lowFast - pictureBassBed) / (0.012 + pictureBassBed));
-        double accent = Unit((relativeRise - 0.035) * 3.2) * Unit((pictureBed - 0.025) / 0.035) * gate;
-        pictureAccent = Envelope(pictureAccent, accent, Math.Max(0.022, attack * 0.55), Math.Max(0.07, release * 0.60));
-        return new Frame { PictureAccent=pictureAccent, Level=level, Bass=bass, Mid=mid, Treble=treble, Beat=beat, Ambient=ambient,
-            Gain=gain, Rms=Frame.Meter(rms * 4), Peak=Frame.Meter(e.Peak * gain) };
+        // Carry a subdued bed under the attacks. Smaller rises still move
+        // the lights on compressed music without a tempo lock.
+        double motion = Unit(novelty * 2.4) * gate * presence;
+        double accent = Math.Max(hit, motion);
+        double bed = full * musicalBed;
+        // Extend the existing envelopes once, after detection. Keep attacks
+        // short enough that even maximum smoothing still registers a kick.
+        double fade = config.AudioSmoothing * 0.001;
+        double soften = fade * 0.10;
+        level = Envelope(level, Unit(0.75 * bed + 0.65 * accent), 0.020 + soften, 0.115 + fade);
+        intensity = Envelope(intensity, Unit(0.30 * bed + 0.97 * accent), 0.016 + soften, 0.075 + fade);
+        double bandGain = gate * (0.90 * musicalBed + 1.65 * accent);
+        bass = Envelope(bass, Unit(bandGain * Display(low, scale)), 0.018 + soften, 0.13 + fade);
+        mid = Envelope(mid, Unit(bandGain * Display(middle, scale)), 0.022 + soften, 0.115 + fade);
+        treble = Envelope(treble, Unit(bandGain * Display(high, scale)), 0.015 + soften, 0.085 + fade);
+        ambient = Envelope(ambient, level, 0.12, 0.20); // Inherits smoothing from level.
+        return new Frame { WindowId=windowId, WindowRms=windowRms, WindowAccent=windowAccent,
+            Intensity=intensity, Level=level, Bass=bass, Mid=mid, Treble=treble, Beat=hit, Ambient=ambient,
+            Variation=variation, Gain=gain, Rms=Frame.Meter(rms * 4), Peak=Frame.Meter(e.Peak * gain) };
     }
 }
 
@@ -158,11 +201,27 @@ internal static class TvAudioCapture
         catch (System.ComponentModel.Win32Exception) {}
     }
 
+    // ProcessExit can race the output loop. Never let a later Update reopen ALSA.
+    private static bool closing;
+    internal static void Shutdown()
+    {
+        lock (Sync)
+        {
+            closing = true;
+            requested = false;
+            intentionalStop = true;
+            TryKill(child);
+            child = null;
+            current = default(AudioAnalyzer.Frame);
+        }
+    }
+
     // Called by the output thread. Reuse the recorder between audio-enabled modes.
     public static AudioAnalyzer.Frame Update(bool enabled, Tuning settings, bool sourceChanged)
     {
         lock (Sync)
         {
+            if (closing) return default(AudioAnalyzer.Frame);
             config = settings;
             if (!enabled || sourceChanged) suspended = false;
             requested = enabled;
@@ -182,7 +241,10 @@ internal static class TvAudioCapture
                 worker.Start();
             }
             double age = MillisecondsSince(updated);
-            return age <= 150 ? current : current.Fade(Math.Exp(-(age - 150) / 100));
+            if(age<=150)return current;
+            var faded=current.Fade(Math.Exp(-(age-150)/100));
+            if(age>350)faded.WindowId=0;
+            return faded;
         }
     }
 
@@ -194,10 +256,10 @@ internal static class TvAudioCapture
             var f = age > 350 ? default(AudioAnalyzer.Frame) : current;
             string signal = state;
             if (child != null) signal = age > 350 ? "waiting for PCM" : f.Peak == 0 ? "quiet" : "receiving";
-            return String.Format("audio input {0}, audio rms {1}, audio peak {2}, audio level {3}, audio bands {4}/{5}/{6}, beat {7}, audio normalization {8:F2}x, audio sampling {9}, audio response {10} ms, audio bytes {11}",
+            return String.Format("audio input {0}, audio rms {1}, audio peak {2}, audio level {3}, audio bands {4}/{5}/{6}, beat {7}, audio normalization {8:F2}x, adaptive audio, audio bytes {9}, picture intensity {10}",
                 signal + deviceLabel, f.Rms, f.Peak, AudioAnalyzer.Frame.Meter(f.Level), AudioAnalyzer.Frame.Meter(f.Bass),
                 AudioAnalyzer.Frame.Meter(f.Mid), AudioAnalyzer.Frame.Meter(f.Treble), AudioAnalyzer.Frame.Meter(f.Beat),
-                current.Gain, settings.AudioSampling, settings.AudioResponse, bytes);
+                current.Gain, bytes, AudioAnalyzer.Frame.Meter(f.Intensity));
         }
     }
 

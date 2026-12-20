@@ -12,10 +12,12 @@ internal sealed class PictureWorker
     private readonly Action release;
     private System.Threading.Thread owner;
     private volatile bool stopRequested;
-    internal PictureWorker(Action<Func<bool>> capture, Action release)
+    private readonly Action stopAudio;
+    internal PictureWorker(Action<Func<bool>> capture, Action release, Action stopAudio = null)
     {
         this.capture = capture;
         this.release = release;
+        this.stopAudio = stopAudio;
     }
     private readonly object sync = new object();
     private bool closing;
@@ -28,6 +30,8 @@ internal sealed class PictureWorker
             stopRequested=true;
             running=owner;
         }
+        // Stop the independent recorder even if a native picture read never returns.
+        stopAudio?.Invoke();
         // Only the worker releases native buffers, after the last call returns.
         if(running!=null && running!=System.Threading.Thread.CurrentThread) running.Join();
     }
@@ -405,7 +409,7 @@ internal static class WledAmbiPpi
     private const int LedCount = TopN + RightN + BottomN + LeftN;
     private const int TopN = 172, RightN = 97, BottomN = 172, LeftN = 97;
 
-    private static string frameStatus;
+    private static volatile string frameStatus;
     private static uint pictureSignature;
     private static int pictureWidth, pictureHeight;
     private static int zoneSampleFrame;
@@ -510,7 +514,9 @@ internal static class WledAmbiPpi
                 planeWidth=width;planeHeight=height;
                 lastPlane=Stopwatch.GetTimestamp();
                 signature=frameSignature;
-                plane=pixels;
+                // The capture thread reuses its scratch buffer after this call.
+                if(plane==null)plane=new byte[LedCount*3];
+                Buffer.BlockCopy(pixels,0,plane,0,plane.Length);
                 if (primed) Array.Copy(recent,anchor,12);
                 corrected=false;
                 Publish(pixels);
@@ -663,6 +669,100 @@ internal static class WledAmbiPpi
         }
     }
 
+    // Clockwise coordinates along each cropped edge. Three rows spaced six
+    // pixels apart let us follow slanted boundaries without a second capture.
+    internal sealed class EdgeProjection
+    {
+        internal struct Color
+        {
+            internal int Y,U,V;
+            internal int Signal { get { return Y-16+Math.Abs(U-128)+Math.Abs(V-128); } }
+            internal int Difference(Color other)
+            {
+                return Math.Abs(Y-other.Y)+Math.Abs(U-other.U)+Math.Abs(V-other.V);
+            }
+        }
+        readonly Color[] rows = new Color[960*3];
+        int length;
+        internal unsafe void Load(byte* y,byte* uv,int stride,int chromaStride,
+                                  int left,int top,int width,int height,int side)
+        {
+            length = side%2==0 ? width : height;
+            for(int row=0;row<3;row++)
+            {
+                int depth=1+6*row;
+                for(int i=0;i<length;i++)
+                {
+                    int x=left+(side==0?i:side==1?width-1-depth:side==2?width-1-i:depth);
+                    int py=top+(side==0?depth:side==1?i:side==2?height-1-depth:height-1-i);
+                    int c=py/2*chromaStride+(x & ~1);
+                    rows[row*length+i]=new Color {Y=y[py*stride+x],U=uv[c],V=uv[c+1]};
+                }
+            }
+        }
+        int Clamp(int i) { return Math.Max(0,Math.Min(length-1,i)); }
+        internal int Project(int pos,int distance)
+        {
+            if(distance==0)return pos;
+            int best=0, shift=0, baseline=0;
+            // Require a better match than the straight edge. Penalize large
+            // offsets so flat areas and repeating textures prefer no shift.
+            for(int s=-6;s<=6;s+=2)
+            {
+                int cost=Math.Abs(s)*6;
+                for(int j=-distance-4;j<=distance+4;j+=2)
+                {
+                    int x=pos+j;
+                    if(x<0 || x>=length)continue;
+                    Color a=rows[x];
+                    cost+=a.Difference(rows[length+Clamp(x+s)])+
+                          a.Difference(rows[2*length+Clamp(x+2*s)]);
+                }
+                if(s==0)baseline=cost;
+                if(s==-6 || cost<best){best=cost;shift=s;}
+            }
+            if(shift==0 || baseline<48)return pos;
+            double confidence=Math.Min(1,2.0*(baseline-best)/baseline);
+            return Clamp(pos+(int)Math.Floor(shift*distance*confidence/6+0.5));
+        }
+        internal Color Sample(int pos,Tuning t)
+        {
+            int center=Project(pos,t.ExtensionDistance);
+            Color a=rows[center];
+            // Trim only toward near-black background. Clamp at corners and
+            // keep the core of details narrower than the compensation span.
+            int span=t.Footprint;
+            if(span>0 && a.Signal>24){
+                int left=0,right=0;
+                for(int i=1;i<=2*span+6;i++){
+                    if(left==0 && rows[Clamp(center-i)].Signal<=14)left=i;
+                    if(right==0 && rows[Clamp(center+i)].Signal<=14)right=i;
+                }
+                int limit=2*span+7;
+                if(left==0)left=limit;
+                if(right==0)right=limit;
+                int trim=Math.Min(span,(left+right-1-6)/2);
+                if(Math.Min(left,right)<=trim && center>=3 && center<length-3)
+                    return new Color {Y=16,U=128,V=128};
+            }
+            int radius=(t.LightDiffusion*18+50)/100;
+            if(radius==0)return a;
+            double y=0,u=0,v=0,total=0;
+            for(int k=-radius;k<=radius;k++)
+            {
+                Color b=rows[Clamp(center+k)];
+                double weight=(radius+1-Math.Abs(k))*(1-t.EdgeDefinition*0.01*Math.Min(1,a.Difference(b)/96.0));
+                total+=weight;y+=b.Y*weight;u+=b.U*weight;v+=b.V*weight;
+            }
+            return new Color {Y=(int)(y/total+0.5),U=(int)(u/total+0.5),V=(int)(v/total+0.5)};
+        }
+    }
+    static readonly EdgeProjection projection=new EdgeProjection();
+
+    // Single picture worker. Publish copies before returning, including Hybrid.
+    static readonly byte[] zoneColors=new byte[LedCount*3], nativePixels=new byte[LedCount*3];
+    static readonly int[] sampleY=new int[4],sampleU=new int[4],sampleV=new int[4];
+    static string planeLabel;
     private static unsafe bool ReadPlane()
     {
         var config = tuning;
@@ -673,8 +773,9 @@ internal static class WledAmbiPpi
             frameStatus = frame.Status;
             return false;
         }
-        if (pictureWidth != frame.W || pictureHeight != frame.H)
+        if (planeLabel==null || pictureWidth != frame.W || pictureHeight != frame.H)
         {
+            planeLabel=frame.W+"x"+frame.H+" video plane";
             pictureWidth = frame.W;
             pictureHeight = frame.H;
             PictureRows.Reset();
@@ -699,11 +800,10 @@ internal static class WledAmbiPpi
         pictureSignature = fingerprint;
         bool measure = (++zoneSampleFrame % 32 == 0);
         int effectiveZones = config.EffectiveZones;
-        var zoneColors = new byte[effectiveZones * 3];
-        var pixels = new byte[LedCount * 3];
-        var sampleY = new int[4];
-        var sampleU = new int[4];
-        var sampleV = new int[4];
+        var pixels = nativePixels;
+        bool extend=config.SampleMode=="extension";
+        int loadedSide=-1;
+
         for (int zone = 0; zone < effectiveZones; zone++)
         {
             int i = zone * LedCount / effectiveZones;
@@ -714,20 +814,35 @@ internal static class WledAmbiPpi
             else if (horizontal) { x = left+width-1-(2*(i-TopN-RightN)+1)*width/(2*BottomN); y = top+height-2; dy = -1; }
             else { y = top+height-1-(2*(i-LedCount+LeftN)+1)*height/(2*LeftN); x = left+1; dx = 1; }
             int lum=0, u=0, v=0;
-            for (int sample=0; sample<4; sample++)
+            if(extend)
             {
-                int depth = sample*config.Depth/4;
-                int px=Math.Max(0,Math.Min(pictureWidth-1,x+dx*depth));
-                int py=Math.Max(0,Math.Min(pictureHeight-1,y+dy*depth));
-                int uv=(py/2)*frame.CStride+(px & ~1);
-                int yValue=luma[py*frame.YStride+px];
-                int uValue=chroma[uv], vValue=chroma[uv+1];
-                sampleY[sample]=yValue;sampleU[sample]=uValue;sampleV[sample]=vValue;
-                if (measure) inputChroma += Math.Sqrt((uValue-128)*(uValue-128)+(vValue-128)*(vValue-128));
+                int side=horizontal?(dy>0?0:2):(dx<0?1:3);
+                if(loadedSide!=side)
+                {
+                    projection.Load(luma,chroma,frame.YStride,frame.CStride,left,top,width,height,side);
+                    loadedSide=side;
+                }
+                int pos=side==0?x-left:side==1?y-top:side==2?left+width-1-x:top+height-1-y;
+                var color=projection.Sample(pos,config);
+                lum=4*color.Y;u=4*color.U;v=4*color.V;
             }
-            AggregateSamples(config.SampleMode,sampleY,sampleU,sampleV,out lum,out u,out v);
+            else
+            {
+                for (int sample=0; sample<4; sample++)
+                {
+                    int depth = sample*config.Depth/4;
+                    int px=Math.Max(0,Math.Min(pictureWidth-1,x+dx*depth));
+                    int py=Math.Max(0,Math.Min(pictureHeight-1,y+dy*depth));
+                    int uv=(py/2)*frame.CStride+(px & ~1);
+                    int yValue=luma[py*frame.YStride+px];
+                    int uValue=chroma[uv], vValue=chroma[uv+1];
+                    sampleY[sample]=yValue;sampleU[sample]=uValue;sampleV[sample]=vValue;
+                    if (measure) inputChroma += Math.Sqrt((uValue-128)*(uValue-128)+(vValue-128)*(vValue-128));
+                }
+                AggregateSamples(config.SampleMode,sampleY,sampleU,sampleV,out lum,out u,out v);
+            }
             int l=298*(lum-64), cb=u-512, cr=v-512;
-            if (measure) averagedChroma += Math.Sqrt(cb*cb+cr*cr);
+            if (measure && !extend) averagedChroma += Math.Sqrt(cb*cb+cr*cr);
             if (hdr)
             {
                 // The reference patches established limited-range codes on this TV.
@@ -744,14 +859,15 @@ internal static class WledAmbiPpi
                 zoneColors[3*zone+2]=Channel(l+541*cb);
             }
         }
-        for (int i=0;i<LedCount;i++)
+        if(effectiveZones==LedCount)pixels=zoneColors;
+        else for (int i=0;i<LedCount;i++)
         {
             int src = (i * effectiveZones / LedCount) * 3;
             pixels[3*i]=zoneColors[src];pixels[3*i+1]=zoneColors[src+1];pixels[3*i+2]=zoneColors[src+2];
         }
         if(config.SampleMode=="side") ApplySides(pixels);
         PublishNative(pixels,left,top);
-        frameStatus = frame.W + "x" + frame.H + " video plane";
+        frameStatus=planeLabel;
         return true;
     }
 
@@ -853,6 +969,7 @@ internal static class WledAmbiPpi
     // takes a private snapshot under the same lock before applying smoothing.
     private static readonly object pictureLock = new object();
     private static readonly byte[] latestColors = new byte[LedCount * 3];
+    private static long lastScanTicks;
     private static long pictureSequence, pictureReadyTicks;
     private static volatile int meanSendDelayUs;
 
@@ -966,9 +1083,33 @@ internal static class WledAmbiPpi
         if(checkSampler || String.IsNullOrEmpty(statusDir))return;
         lock(lifecycleLock)
         {
-            if(lifecycle.Count>=20)lifecycle.Dequeue();
+            const string file="capture-lifecycle.txt";
+            if(lifecycle.Count==0)try{
+                var f=new FileInfo(Path.Combine(statusDir,file));
+                if(f.Exists && f.Length<32768 && (f.Attributes&FileAttributes.ReparsePoint)==0)
+                    foreach(var line in File.ReadAllLines(f.FullName))lifecycle.Enqueue(line);
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            while(lifecycle.Count>=64)lifecycle.Dequeue();
             lifecycle.Enqueue(DateTime.UtcNow.ToString("O")+" pid="+ownerPid+" "+message);
-            WriteRuntimeFile(statusDir,"capture-lifecycle.txt",String.Join("\n",lifecycle)+"\n");
+            WriteRuntimeFile(statusDir,file,String.Join("\n",lifecycle)+"\n");
+        }
+    }
+    // Observe delivery, not changes in scene brightness or soundtrack volume.
+    internal sealed class Gap
+    {
+        double since=-1;
+        bool open;
+        internal void Check(double now,bool missing,string label,string reason=null,int threshold=500)
+        {
+            if(missing && since<0)since=now;
+            if(missing && !open && now-since>=threshold){
+                open=true;
+                RecordLifecycle(label+" started "+reason);
+            }
+            if(!missing){
+                if(open)RecordLifecycle(label+" ended after "+(int)(now-since)+" ms");
+                open=false;since=-1;
+            }
         }
     }
     private static void ReleasePicture()
@@ -990,6 +1131,7 @@ internal static class WledAmbiPpi
         bool ppiAvailable = PpiVeInit();
         int scans = 0, planeAttempts = 0, changed = 0, phase = 0;
         string samplerFailure = null;
+        bool fallbackLive=false;
         pictureFrameReady = false;
 
         frameStatus = TizenAmbilight.VideoPlaneCapture.Init();
@@ -1086,7 +1228,7 @@ internal static class WledAmbiPpi
                 longestReadMs = Math.Max(longestReadMs, uptime.Elapsed.TotalMilliseconds - started);
                 if (full) {
                     if(!nativeLive)RecordLifecycle("native frame received");
-                    nativeLive=true;
+                    nativeLive=true;fallbackLive=false;
                     pictureFrameReady = true;
                     samplerFailure = null;
                     consecutiveFailures = 0; fallbackInitialized = false;
@@ -1099,7 +1241,7 @@ internal static class WledAmbiPpi
                 {
                     planeErrors++;
                     consecutiveFailures++;
-                    nativeLive=false;
+                    if(consecutiveFailures==3)nativeLive=false;
                     // A timeout is not a new input. Keep the existing session
                     // and retry with backoff instead of cycling the library.
                     if(consecutiveFailures==3)RecordLifecycle("native retry backoff: "+frameStatus);
@@ -1124,7 +1266,12 @@ internal static class WledAmbiPpi
                     pictureFrameReady=false;
                     samplerFailure="TV color sampler failed: "+e.Message;
                 }
+                if(!sampled && samplerWorking)RecordLifecycle(samplerFailure);
                 samplerWorking = sampled;
+                if(sampled && !fallbackLive){
+                    RecordLifecycle(samplerOnly?"sampler active":"fallback active "+frameStatus);
+                    fallbackLive=true;
+                }
                 if(sampled) { pictureFrameReady=true; samplerFailure=null; }
                 else retryMs = Math.Min(retryMs, uptime.Elapsed.TotalMilliseconds + 500);
             }
@@ -1139,6 +1286,7 @@ internal static class WledAmbiPpi
                     difference=latestColors[i]!=previous[i];
             if (full || sampled)
             {
+                System.Threading.Interlocked.Exchange(ref lastScanTicks,Stopwatch.GetTimestamp());
                 scans++;
                 if (full ? oldSignature != pictureSignature : difference) changed++;
             }
@@ -1162,6 +1310,7 @@ internal static class WledAmbiPpi
             status += String.Format(", plane errors {0}, fallback errors {1}, longest read {2:F0} ms, UDP errors {3}",
                 planeErrors, fallbackErrors, longestReadMs, System.Threading.Interlocked.CompareExchange(ref udpErrors,0,0));
             status += String.Format(", sample to UDP {0:F2} ms", meanSendDelayUs / 1000.0);
+            if(tuning.Lighting=="screen")status+=motionReport;
             if (full && (tuning.Bars=="both" || tuning.Bars=="rows"))
                 status += ", top/bottom boundaries " + PictureRows.Near + "/" + PictureRows.Far + " px, edge Y " + PictureRows.EdgeY;
             status += ", WLED " + tuning.Wled;
@@ -1179,9 +1328,9 @@ internal static class WledAmbiPpi
             if(samplerFailure!=null) status += ", " + samplerFailure + ", output suspended until a fresh frame";
             else status += full ? (hdr ? ", HDR10 PQ BT.2020" : ", SDR BT.709") :
                 pictureRecovery ? ", trying full-picture recovery" : sampled ? ", TV sampled RGB" : ", waiting for picture capture";
-            status += ", saturation " + tuning.Saturation + "%, smoothing " + tuning.Smooth + " ms, blending " + tuning.Blend + "%, glow " + tuning.Glow + "%" + ", sampling " + tuning.SampleMode;
+            status += ", saturation " + tuning.Saturation + "%, smoothing " + tuning.Smooth + " ms, blending " + tuning.Blend + "%, glow " + tuning.Glow + "%" + ", sampling " + (sampled && tuning.SampleMode=="extension" ? "per zone" : tuning.SampleMode);
             if (inputChroma > 0) status += String.Format(", zone chroma cancellation {0:F1}%",100*Math.Max(0,1-averagedChroma/inputChroma));
-            if (tuning.Lighting == "screen-audio") status += ", " + TvAudioCapture.Status(tuning);
+            if (tuning.Lighting == "screen-audio" && tuning.WantsAudio) status += ", " + TvAudioCapture.Status(tuning);
             inputChroma = averagedChroma = 0;
             longestReadMs = 0;
             planeMilliseconds = 0;
@@ -1199,6 +1348,7 @@ internal static class WledAmbiPpi
 
     private static int Main(string[] args)
     {
+        if(args.Length==2 && args[0]=="--reference")return ReferenceWindow.Run(args[1]);
         for(int i=0;i<args.Length;i++)
         {
             if(args[i]=="--check-output")
@@ -1228,6 +1378,15 @@ internal static class WledAmbiPpi
                 Array.Clear(rgb, 0, rgb.Length);
                 filter.Render(rgb, strip, test, 60000);
                 if (rgb[0]!=51 || rgb[11]!=51 || rgb[12]!=0) return 7;
+                test.GlowColor="average";
+                Array.Clear(rgb, 0, rgb.Length);
+                rgb[0]=200; rgb[1]=100; rgb[14]=255;
+                filter.Render(rgb, strip, test, 60000);
+                if(rgb[0]!=200 || rgb[1]!=100 || rgb[3]!=51 || rgb[4]!=26 || rgb[5]!=0 || rgb[14]!=0)return 21;
+                Array.Clear(rgb, 0, rgb.Length);
+                rgb[2]=4;
+                filter.Render(rgb, strip, test, 60000);
+                if(rgb[3]!=51 || rgb[4]!=51 || rgb[5]!=51)return 22;
                 var gains=new Tuning {Red=150,Green=100,Blue=100,Gamma=100,Brightness=100,Saturation=100};
                 gains.BuildCurve();
                 byte[] highlights={220,110,55,255,128,64};
@@ -1319,7 +1478,7 @@ internal static class WledAmbiPpi
         TvAudioCapture.PlaybackDevice("/proc/asound", TvAudioCapture.Binding);
         tuning = Tuning.Read(tuning);
         Publish(new byte[LedCount * 3]);
-        var pictureWorker = new PictureWorker(Capture, ReleasePicture);
+        var pictureWorker = new PictureWorker(Capture, ReleasePicture, TvAudioCapture.Shutdown);
         EventHandler shutdown = (sender,args) => pictureWorker.Shutdown();
         AppDomain.CurrentDomain.ProcessExit += shutdown;
         RecordLifecycle("helper started");
@@ -1328,22 +1487,86 @@ internal static class WledAmbiPpi
         {
             pictureWorker.Shutdown();
             AppDomain.CurrentDomain.ProcessExit -= shutdown;
-            TvAudioCapture.Update(false,tuning,false);
             RecordLifecycle("helper stopped");
         }
     }
 
+    // Interpolate only distinct samples. Repeated buffers must never restart
+    // an unfinished transition or bias the estimate of the capture period.
+    internal sealed class PictureRamp
+    {
+        readonly byte[] last, origin;
+        internal readonly byte[] Output;
+        double start, duration, period;
+        bool ready;
+        internal PictureRamp(int size)
+        {
+            last = new byte[size]; origin = new byte[size]; Output = new byte[size];
+        }
+        internal void Reset() { ready = false; period = duration = 0; }
+        internal double Render(byte[] input, bool published, double now, int smooth, int hz)
+        {
+            double step = 1000.0 / hz;
+            if (published || !ready)
+            {
+                int changed = 0, large = 0, lightDelta = 0;
+                for (int i=0; i<input.Length; i++)
+                {
+                    lightDelta += input[i] - last[i];
+                    int delta = Math.Abs(input[i] - last[i]);
+                    if (delta != 0) changed++;
+                    if (delta >= 80) large++;
+                }
+                if (!ready || changed > 0)
+                {
+                    double gap = now - start;
+                    // Reset cadence after a still or a cut, but never snap the
+                    // output filter to black on the first falling frame.
+                    bool falling = ready && lightDelta < 0;
+                    bool cut = !ready || gap > 350 || large * 6 >= input.Length;
+                    if (cut) period = duration = 0;
+                    else
+                    {
+                        period = period == 0 ? gap : period + 0.35 * (gap - period);
+                        duration = period > 2 * step ? Math.Min(110, Math.Min(period, 2 * smooth + step)) : 0;
+                    }
+                    Buffer.BlockCopy(Output,0,origin,0,input.Length);
+                    Buffer.BlockCopy(input,0,last,0,input.Length);
+                    start = now;
+                    ready = true;
+                    if (cut) { Buffer.BlockCopy(input,0,Output,0,input.Length); return falling ? smooth : 0; }
+                }
+            }
+            double progress = duration <= 0 ? 1 : Math.Min(1,(now-start+step)/duration);
+            if (progress >= 1) Buffer.BlockCopy(last,0,Output,0,last.Length);
+            else for(int i=0;i<last.Length;i++)
+                Output[i]=(byte)Math.Round(origin[i] + progress*(last[i]-origin[i]));
+            return Math.Max(0, smooth - Math.Max(0,duration-step)*0.5);
+        }
+    }
+
+    private static volatile string motionReport = "";
     private static int RunOutput(PictureWorker pictureWorker)
     {
         var current = new double[latestColors.Length];
         var picturePixels = new byte[current.Length];
         var target = new byte[current.Length];
+        var ramp = new PictureRamp(target.Length);
+        var calibrated = new byte[target.Length];
+        bool recalibrate = true;
+        var lastSent = new byte[tuning.Leds*3];
+        var steps = new int[256];
+        var packet = new byte[ChannelsPerPacket+10];
+        var previewBuffer = new byte[48*3];
+        int sends=0, moves=0;
+        double reportAt=0;
         long rendered = 0, timed = 0, renderedReady = 0;
         long delayTicks = 0;
         int delayCount = 0;
         var delayWindow = Stopwatch.StartNew();
         var pixels = new byte[tuning.Leds * 3];
         Tuning mappedConfig = null;
+        bool hasTarget=false;
         OutputFilter outputFilter = null;
         StripPixel[] layout = null;
         var clock = Stopwatch.StartNew();
@@ -1360,6 +1583,10 @@ internal static class WledAmbiPpi
         string lastLighting = null, lastReaction = null;
         var transitionFrom = new byte[pixels.Length];
         var pictureGain = new double[tuning.Leds];
+        var audioOutput = new double[pixels.Length];
+        double audioAt=-1,lastSend=-1,watchAt=0;
+        var videoGap=new Gap();var audioGap=new Gap();var black=new Gap();
+        bool sendError=false;
         var gainFrom = new double[tuning.Leds];
         using (var udp = new UdpClient())
         {
@@ -1386,13 +1613,19 @@ internal static class WledAmbiPpi
                 var config = tuning;
                 if (config != mappedConfig)
                 {
+                    ramp.Reset();
+                    recalibrate = true;
+                    Array.Clear(steps,0,steps.Length); sends=moves=0; reportAt=now; motionReport="";
                     layout = MapStrip(config);
                     mappedConfig = config;
+                    hasTarget=config.HasTarget;
                     if (pixels.Length != config.Leds * 3)
                     {
                         pixels = new byte[config.Leds * 3];
+                        lastSent = new byte[pixels.Length];
                         transitionFrom = new byte[pixels.Length];
                         pictureGain = new double[config.Leds];
+                        audioOutput = new double[pixels.Length];
                         gainFrom = new double[config.Leds];
                         lastLighting = null;
                         transitionStart = now;
@@ -1410,20 +1643,21 @@ internal static class WledAmbiPpi
                         else for (int i = 0; i < gainFrom.Length; i++) gainFrom[i] = 1;
                     }
                     else Buffer.BlockCopy(pixels, 0, transitionFrom, 0, pixels.Length);
+                    audioAt=-1;
                     transitionStart = now;
                     lastLighting = config.Lighting;
                     lastReaction = reaction;
                 }
                 double mix = Math.Min(1, (now - transitionStart) / 180);
                 mix = mix * mix * (3 - 2 * mix);
-                pictureWorker.Update(config.HasTarget && WantsPicture(config));
-                if (!config.HasTarget)
+                pictureWorker.Update(hasTarget && WantsPicture(config));
+                if (!hasTarget)
                 {
                     TvAudioCapture.Update(false, config, false);
                     System.Threading.Thread.Sleep(250);
                     continue;
                 }
-                bool wantsAudio = config.Lighting == "tv-audio" || config.Lighting == "screen-audio";
+                bool wantsAudio = config.WantsAudio;
                 bool sourceChanged = false;
                 if (wantsAudio && now >= nextAudioSourcePoll)
                 {
@@ -1441,15 +1675,25 @@ internal static class WledAmbiPpi
                 }
                 if (!wantsAudio) activeAudioSource = previousObservation = -1;
                 var audio = TvAudioCapture.Update(wantsAudio, config, sourceChanged);
-                if (config.Lighting != "screen" && config.Lighting != "tv-audio" && config.Lighting != "screen-audio")
-                {
-                    string effectStatus = "Effect active: " + config.Lighting;
-                    WriteStatus(effectStatus);
+                bool monitor=pattern==null && config.Sync;
+                bool inspect=monitor && now>=watchAt;
+                if(now>=watchAt){
+                    watchAt=now+100;
+                    videoGap.Check(now,monitor && WantsPicture(config) && (!pictureFrameReady ||
+                        Stopwatch.GetTimestamp()-System.Threading.Interlocked.Read(ref lastScanTicks)>Stopwatch.Frequency/4),"picture feed gap",frameStatus);
+                    audioGap.Check(now,monitor && wantsAudio && audio.WindowId==0,"audio feed gap",null,1000);
                 }
+                if(!monitor || !pictureFrameReady && WantsPicture(config)){
+                    lastSend=-1;black.Check(now,false,"black output");
+                }
+                double audioAlpha=AudioAlpha(config.AudioSmoothing, audioAt<0?-1:now-audioAt, audio.Variation);
+                audioAt=wantsAudio?now:-1;
+                double smoothing = config.Smooth;
                 if (config.Lighting == "tv-audio")
                 {
                     RenderReaction(pixels, layout, now, config, audio, false);
                     config.ApplyAudio(pixels);
+                    SmoothAudio(pixels,audioOutput,layout,audioAlpha);
                     if (now >= nextAudioStatus)
                     {
                         WriteStatus("TV audio sync active, " + TvAudioCapture.Status(config));
@@ -1458,47 +1702,70 @@ internal static class WledAmbiPpi
                 }
                 else
                 {
-                    double blend = config.Smooth == 0 ? 1 : 1 - Math.Exp(-(now - previous) / config.Smooth);
-                    previous = now;
+                    bool published = false;
                     lock (pictureLock)
                     {
                         if (rendered != pictureSequence)
                         {
                             Buffer.BlockCopy(latestColors, 0, target, 0, target.Length);
+                            published = true;
                             renderedReady = pictureReadyTicks;
                             rendered = pictureSequence;
                         }
                     }
-                    if (filterOutput || config.Smooth == 0)
+                    var source = target;
+                    bool interpolate = config.FrameInterpolation && config.Smooth > 0;
+                    if (interpolate)
                     {
-                        Buffer.BlockCopy(target, 0, picturePixels, 0, target.Length);
-                        Array.Copy(target, current, target.Length);
+                        // Interpolate in LED output space so gamma and cutoff cannot
+                        // exaggerate individual steps. Never modify the capture buffer.
+                        if (published || recalibrate)
+                        {
+                            Buffer.BlockCopy(target,0,calibrated,0,target.Length);
+                            config.Apply(calibrated);
+                            recalibrate = false;
+                        }
+                        smoothing = ramp.Render(calibrated,published,now,config.Smooth,config.SendHz);
+                        source = ramp.Output;
+                    }
+                    double blend = smoothing == 0 ? 1 : 1 - Math.Exp(-(now - previous) / smoothing);
+                    previous = now;
+                    if (filterOutput || smoothing == 0)
+                    {
+                        Buffer.BlockCopy(source, 0, picturePixels, 0, target.Length);
+                        Array.Copy(source, current, target.Length);
                     }
                     else for (int i = 0; i < current.Length; i++)
                     {
-                        current[i] += (target[i] - current[i]) * blend;
+                        current[i] += (source[i] - current[i]) * blend;
                         picturePixels[i] = (byte)Math.Round(current[i]);
                     }
-                    config.Apply(picturePixels);
+                    if (!interpolate) config.Apply(picturePixels);
+                    if (!filterOutput && smoothing>0)
+                        for(int j=0;j<source.Length;j+=3)
+                            if((source[j]|source[j+1]|source[j+2])==0)EndFade(picturePixels,j);
                     for (int i = 0; i < layout.Length; i++)
                     {
                         int sample = layout[i].PictureSample;
                         if (sample < 0) Array.Clear(pixels, i * 3, 3);
                         else Buffer.BlockCopy(picturePixels, sample * 3, pixels, i * 3, 3);
                     }
-                    if (config.Lighting == "screen-audio")
-                        RenderReaction(pixels, layout, now, config, audio, true, pictureGain, gainFrom, mix);
+
                 }
                 if (mix < 1 && config.Lighting != "screen-audio")
                 {
                     for (int i = 0; i < pixels.Length; i++)
                         pixels[i] = (byte)Math.Round(transitionFrom[i] + mix * (pixels[i] - transitionFrom[i]));
                 }
-                if (filterOutput) outputFilter.Render(pixels, layout, config, now);
+                if (filterOutput) outputFilter.Render(pixels, layout, config, now, smoothing);
+                // Keep picture smoothing out of the audio envelope.
+                bool lit=inspect && config.Lighting=="screen-audio" && Array.Exists(pixels,x=>x!=0);
+                if (config.Lighting == "screen-audio")
+                    RenderReaction(pixels, layout, now, config, audio, true, pictureGain, gainFrom, mix, audioAlpha);
                 int port = config.Protocol=="dnrgb" ? 21324 : 4048;
                 try {
                     bool previewDue = now >= nextPreview;
-                    byte[] preview = previewDue ? new byte[48 * 3] : null;
+                    byte[] preview = previewDue ? previewBuffer : null;
                     bool pictureReadyForOutput = config.Sync && (pattern!=null || !WantsPicture(config) || pictureFrameReady);
                     if (config.Wled != "127.0.0.1" && pictureReadyForOutput)
                     {
@@ -1509,7 +1776,26 @@ internal static class WledAmbiPpi
                         }
                         // Keep the actual capture and smoothing buffers warm during calibration.
                         var outgoing=pattern??pixels;
-                        SendDdp(udp, endpoint, outgoing, config, preview);
+                        SendDdp(udp, endpoint, outgoing, config, preview, packet);
+                        if(sendError)RecordLifecycle("UDP sending resumed");
+                        sendError=false;
+                        if(lastSend>=0 && now-lastSend>500)RecordLifecycle("UDP send gap "+(int)(now-lastSend)+" ms");
+                        lastSend=now;
+                        if(inspect)black.Check(now,Array.TrueForAll(outgoing,x=>x==0),"black output",lit?"audio dimmed picture":config.Lighting,750);
+                        if (config.Lighting=="screen" && pattern==null)
+                        {
+                            int jump=0;
+                            for(int c=0;c<outgoing.Length;c++)jump=Math.Max(jump,Math.Abs(outgoing[c]-lastSent[c]));
+                            Buffer.BlockCopy(outgoing,0,lastSent,0,outgoing.Length);
+                            steps[jump]++; sends++;
+                            if(jump>0)moves++;
+                            if(now-reportAt>=5000){
+                                int p95=0,count=0;
+                                while(p95<255 && (count+=steps[p95])*100<sends*95)p95++;
+                                motionReport=String.Format(", LED changes {0:F1}/s, peak channel step p95 {1}/255",moves*1000/(now-reportAt),p95);
+                                Array.Clear(steps,0,steps.Length);sends=moves=0;reportAt=now;
+                            }
+                        }
                         if (WantsPicture(config) && rendered != timed)
                         {
                             delayTicks += Stopwatch.GetTimestamp() - renderedReady;
@@ -1530,10 +1816,16 @@ internal static class WledAmbiPpi
                         if (wantsAudio)
                             snapshot += "\n" + AudioAnalyzer.Frame.Meter(audio.Bass) + "," +
                                 AudioAnalyzer.Frame.Meter(audio.Mid) + "," + AudioAnalyzer.Frame.Meter(audio.Treble);
+                        if(wantsAudio && audio.WindowId>0)
+                            snapshot += "\n" + audio.WindowId + "," + audio.WindowRms + "," + audio.WindowAccent;
                         WritePreview(snapshot);
                     }
                 }
-                catch (SocketException) { System.Threading.Interlocked.Increment(ref udpErrors); }
+                catch (SocketException e) {
+                    System.Threading.Interlocked.Increment(ref udpErrors);
+                    if(!sendError)RecordLifecycle("UDP send error "+e.SocketErrorCode);
+                    sendError=true;
+                }
                 if (config.ImmediatePicture && WantsPicture(config))
                 {
                     // A fresh picture wakes the sender. Timeouts still drive audio, smoothing and config reads.
@@ -1553,10 +1845,18 @@ internal static class WledAmbiPpi
     }
     // Indexed in controller order, with coordinates in the installed TV layout.
     // Two circular box passes give a triangular blur in linear time.
+    // During a fade to black, independent byte rounding can leave a
+    // lone red or green channel visible for hundreds of milliseconds.
+    internal static void EndFade(byte[] rgb,int i)
+    {
+        if((rgb[i]|rgb[i+1]|rgb[i+2])<=1)rgb[i]=rgb[i+1]=rgb[i+2]=0;
+    }
+
     private sealed class OutputFilter
     {
         readonly double[] current, work, blurred;
         readonly int[] offsets;
+        readonly double[] tint = new double[3];
         double previous;
         public int Length { get { return current.Length; } }
         public OutputFilter(byte[] pixels, double now)
@@ -1584,9 +1884,10 @@ internal static class WledAmbiPpi
             }
         }
 
-        public void Render(byte[] pixels, StripPixel[] layout, Tuning t, double now)
+        public void Render(byte[] pixels, StripPixel[] layout, Tuning t, double now, double smoothing = -1)
         {
-            double alpha = t.Smooth == 0 ? 1 : 1 - Math.Exp(-(now-previous)/t.Smooth);
+            if (smoothing < 0) smoothing = t.Smooth;
+            double alpha = smoothing == 0 ? 1 : 1 - Math.Exp(-(now-previous)/smoothing);
             previous = now;
             int n = 0;
             for (int i = 0; i < layout.Length; i++)
@@ -1609,32 +1910,53 @@ internal static class WledAmbiPpi
                 Blur(blurred, work, n, width);
             }
             double floor = 255.0*t.Brightness*t.Glow/10000;
+            bool average = floor > 0 && t.GlowColor == "average";
+            if (average)
+            {
+                // Measure once before filling dark spots. The mapped pixels already
+                // include calibration and exclude disabled sides and corner gaps.
+                tint[0] = tint[1] = tint[2] = 0;
+                for (int j = 0; j < 3*n; j += 3)
+                {
+                    tint[0] += work[j]; tint[1] += work[j+1]; tint[2] += work[j+2];
+                }
+                double max = Math.Max(tint[0], Math.Max(tint[1], tint[2]));
+                // Do not turn near-black chroma noise into a saturated glow.
+                double confidence = Math.Max(0, Math.Min(1, (max/n - 2) / 10));
+                confidence *= confidence * (3 - 2 * confidence);
+                for (int c = 0; c < 3; c++)
+                {
+                    double white = (c == 0 ? t.Red : c == 1 ? t.Green : t.Blue) / 100.0;
+                    tint[c] = white + confidence * (tint[c] / Math.Max(1, max) - white);
+                }
+            }
             for (int i = 0; i < n; i++)
             {
                 int j = 3*i;
                 double peak = Math.Max(work[j], Math.Max(work[j+1], work[j+2]));
-                // Fade toward calibrated neutral on black, without amplifying noise.
+                // Preserve local color and add only the missing light.
                 double fill = Math.Max(0, floor-peak);
                 for (int c = 0; c < 3; c++)
                 {
                     int k = offsets[i]+c;
                     int gain = c == 0 ? t.Red : c == 1 ? t.Green : t.Blue;
-                    double target = Math.Min(255, work[j+c]+fill*gain/100);
+                    double target = Math.Min(255, work[j+c] + (average ? fill*tint[c] : fill*gain/100));
                     current[k] += (target-current[k])*alpha;
                     pixels[k] = (byte)Math.Round(current[k]);
                 }
+                if(smoothing>0 && floor==0 && peak<0.5)EndFade(pixels,offsets[i]);
             }
         }
     }
 
-    private struct StripPixel
+    internal struct StripPixel
     {
         public int PictureSample;
         public double RadialPosition;
         public double PerimeterPosition;
     }
 
-    private static StripPixel[] MapStrip(Tuning config)
+    internal static StripPixel[] MapStrip(Tuning config)
     {
         int[] counts = { config.TopCount, config.RightCount, config.BottomCount, config.LeftCount };
         bool?[] enabled = { config.Top, config.Right, config.Bottom, config.Left };
@@ -1698,8 +2020,21 @@ internal static class WledAmbiPpi
         return t * t * (3 - 2 * t);
     }
 
-    private static void RenderReaction(byte[] pixels, StripPixel[] layout, double now, Tuning config, AudioAnalyzer.Frame audio, bool picture,
-        double[] pictureGain = null, double[] gainFrom = null, double mix = 1)
+    internal static double AudioAlpha(int ms,double elapsed,double variation)
+    {
+        if(ms==0 || elapsed<0)return 1;
+        return 1-Math.Exp(-Math.Min(60,elapsed)/(ms*(0.36+0.42*variation)));
+    }
+    internal static void SmoothAudio(byte[] pixels,double[] state,StripPixel[] layout,double alpha)
+    {
+        for(int i=0;i<pixels.Length;i++){
+            state[i]=layout[i/3].PictureSample<0?0:state[i]+alpha*(pixels[i]-state[i]);
+            pixels[i]=(byte)Math.Round(state[i]);
+        }
+    }
+
+    internal static void RenderReaction(byte[] pixels, StripPixel[] layout, double now, Tuning config, AudioAnalyzer.Frame audio, bool picture,
+        double[] pictureGain = null, double[] gainFrom = null, double mix = 1, double audioAlpha = 1)
     {
         if (picture && config.AudioBlend == 0)
         {
@@ -1707,25 +2042,14 @@ internal static class WledAmbiPpi
             return; // The screen renderer already mapped the pixels and cleared disabled sides.
         }
         // Precompute position-independent values once per output frame.
-        if (picture && config.AudioSampling != "impact")
-        {
-            // Frame is a value type. Only the picture renderer gets the extra contrast.
-            double lift = 0.72 * audio.PictureAccent;
-            // Beat flash can miss accents below the onset detector's trigger threshold.
-            audio.Beat = Math.Max(audio.Beat, audio.PictureAccent * 0.85);
-            audio.Level += (1 - audio.Level) * lift;
-            audio.Ambient += (1 - audio.Ambient) * lift;
-            audio.Bass += audio.Bass * (1 - audio.Bass) * lift;
-            audio.Mid += audio.Mid * (1 - audio.Mid) * lift;
-            audio.Treble += audio.Treble * (1 - audio.Treble) * lift;
-        }
         double pulseFront = 0.10 + 1.02 * audio.Level;
-        double beat = picture ? audio.Beat : Math.Sqrt(audio.Beat) * audio.Beat;
+        double flash = audio.Level;
         double blend = config.AudioBlend / 100.0;
         double strength = blend * (1.5 - 0.5 * blend);
         bool intensityOnly = picture && config.AudioReaction == "intensity";
-        // Follow accents more closely than the sustained bed.
-        double brightness = intensityOnly ? 0.70 * audio.Level + 0.30 * (config.AudioSampling == "impact" ? audio.Beat : audio.PictureAccent) : 1;
+        // Compute once per frame. Unlike spatial masks the whole strip
+        // should retain contrast above the 55% coverage knee.
+        double intensityGain = 1 - strength * (1 - audio.Intensity);
         double bassFront = 1.12 * Math.Sqrt(audio.Bass);
         double midFront = 1.12 * Math.Sqrt(audio.Mid);
         double trebleFront = 1.12 * Math.Sqrt(audio.Treble);
@@ -1739,7 +2063,7 @@ internal static class WledAmbiPpi
             }
             double radius = layout[i].RadialPosition;
             double amount, r, g, b;
-            if (intensityOnly) { amount = brightness; r = g = b = 0; }
+            if (intensityOnly) { amount = 0; r = g = b = 0; }
             else switch (config.AudioReaction)
             {
                 case "pulse":
@@ -1754,7 +2078,7 @@ internal static class WledAmbiPpi
                     r = 24 * amount; g = 90 * amount; b = 145 * amount;
                     break;
                 case "beat":
-                    amount = beat;
+                    amount = flash;
                     r = 164 * amount; g = 196 * amount; b = 210 * amount;
                     break;
                 case "ambient":
@@ -1782,9 +2106,17 @@ internal static class WledAmbiPpi
             {
                 r = pixels[j]; g = pixels[j+1]; b = pixels[j+2];
                 // At full blend, reveal only the area covered by the reaction.
-                double gain = CombinedGain(amount, blend, strength);
+                double gain = intensityOnly ? intensityGain : CombinedGain(amount, blend, strength);
                 if (strength > 0 && mix < 1) gain = gainFrom[i] + (gain - gainFrom[i]) * mix;
-                pictureGain[i] = gain;
+                // Filter only gain. Never drag the previous picture into a new scene.
+                gain=pictureGain[i]+audioAlpha*(gain-pictureGain[i]);
+                pictureGain[i]=gain;
+                if (config.Glow > 0)
+                {
+                    double peak = Math.Max(r, Math.Max(g, b));
+                    double floor = 255.0 * config.Brightness * config.Glow / 10000;
+                    if (peak > 0) gain = Math.Max(gain, Math.Min(1, floor / peak));
+                }
                 r *= gain; g *= gain; b *= gain;
             }
             pixels[j] = (byte)Math.Round(r);
@@ -1849,13 +2181,18 @@ internal static class WledAmbiPpi
         if(side==2)rgb[j+2]=160;
     }
 
+    // Left edge RGB, right edge CMY. Moderate chroma leaves headroom for the camera.
+    internal static readonly byte[,] PhotoColors = {
+        {160,80,80},{80,160,80},{80,80,160},
+        {80,160,160},{160,80,160},{160,160,80}
+    };
     private static byte[] ReadPattern(string path,Tuning config,StripPixel[] layout)
     {
         if(!File.Exists(path))return null;
         try{
             string[] parts=File.ReadAllText(path).Split(' ');
             long until, now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if((parts.Length!=7 && parts.Length!=8 && parts.Length!=15) || !long.TryParse(parts[0],out until) || until<=now || until>now+15000)return null;
+            if((parts.Length!=7 && parts.Length!=8 && parts.Length!=15) || !long.TryParse(parts[0],out until) || until<=now || until>now+((parts[1]=="9"||parts[1]=="10")?60000:15000))return null;
             var v=new int[parts.Length-1];
             for(int i=0;i<v.Length;i++)if(!int.TryParse(parts[i+1],out v[i]) || v[i]<0)return null;
             if(v.Length==14){
@@ -1874,7 +2211,8 @@ internal static class WledAmbiPpi
                 layout=MapStrip(config);
             }
             else if(v[0]==7 ? (v.Length!=7 || v[6]<100 || v[6]>1000) : v.Length!=6)return null;
-            if(v[0]<1 || v[0]>8 || v[1]>150 || v[2]>150 || v[3]>150 ||
+            int gainMax = v[0]==8 ? 150 : 225;
+            if(v[0]<1 || v[0]>10 || v[1]>gainMax || v[2]>gainMax || v[3]>gainMax ||
                v[4]<50 || v[4]>250 || v[5]>200)return null;
             var test=new Tuning {Red=v[1],Green=v[2],Blue=v[3],Gamma=v[4],Saturation=v[5],
                                  Brightness=config.Brightness,Black=config.Black};
@@ -1886,7 +2224,21 @@ internal static class WledAmbiPpi
             for(int i=0;i<config.Leds;i++){
                 if(layout[i].PictureSample<0)continue;
                 int j=i*3;
-                if(v[0]==8){
+                if(v[0]>=9){
+                    // Three white drive levels and an ambient reference per edge, left to right or top to bottom.
+                    int logical=(int)(layout[i].PerimeterPosition*config.Leds);
+                    int top=config.TopCount,right=top+config.RightCount,bottom=right+config.BottomCount;
+                    int len=logical<top?top:logical<right?config.RightCount:logical<bottom?config.BottomCount:config.LeftCount;
+                    int local=logical<top?logical:logical<right?logical-top:logical<bottom?bottom-1-logical:config.Leds-1-logical;
+                    if(v[0]==10 && (logical>=bottom || (logical>=top && logical<right))){
+                        int color=local*3/len+(logical>=bottom?0:3);
+                        for(int c=0;c<3;c++)rgb[j+c]=PhotoColors[color,c];
+                        continue;
+                    }
+                    int band=local*4/len;
+                    rgb[j]=rgb[j+1]=rgb[j+2]=(byte)(band==0?48:band==1?192:band==2?0:108);
+                }
+                else if(v[0]==8){
                     EdgeColor(rgb,j,layout[i],config);
                 }
                 else if(v[0]<=3)rgb[j+v[0]-1]=160;
@@ -1895,7 +2247,10 @@ internal static class WledAmbiPpi
                 }else rgb[j]=rgb[j+1]=rgb[j+2]=(byte)(v[0]==4?160:GrayStep(index++,enabled,levels));
             }
             // Primaries and edge markers must isolate channels even at zero picture saturation.
-            if(v[0]<=3 || v[0]==8)test.ApplyAudio(rgb);else test.Apply(rgb);
+            if(v[0]>=9){
+                for(int i=0;i<rgb.Length;i++)rgb[i]=(byte)((rgb[i]*config.Brightness+50)/100);
+            }
+            else if(v[0]<=3 || v[0]==8)test.ApplyAudio(rgb);else test.Apply(rgb);
             return rgb;
         }catch(IOException){return null;}
         catch(UnauthorizedAccessException){return null;}
@@ -1904,9 +2259,9 @@ internal static class WledAmbiPpi
     private static int udpErrors;
     private static byte sequence = 1;
 
-    private static void SendDdp(UdpClient udp, System.Net.IPEndPoint endpoint, byte[] rgb, Tuning config, byte[] preview)
+    internal const int ChannelsPerPacket = 1440;
+    internal static void SendDdp(UdpClient udp, System.Net.IPEndPoint endpoint, byte[] rgb, Tuning config, byte[] preview, byte[] packet)
     {
-        const int ChannelsPerPacket = 1440;
         for (int offset = 0; offset < rgb.Length; offset += ChannelsPerPacket)
         {
             int count = Math.Min(ChannelsPerPacket, rgb.Length - offset);
@@ -1914,7 +2269,6 @@ internal static class WledAmbiPpi
             bool last = offset + count == rgb.Length;
             bool raw = config.Protocol=="dnrgb";
             int header = raw ? 4 : 10;
-            var packet = new byte[header + count];
             if(raw) {
                 packet[0]=4; packet[1]=2;
                 packet[2]=(byte)((offset/3)>>8); packet[3]=(byte)(offset/3);
@@ -1932,7 +2286,7 @@ internal static class WledAmbiPpi
             packet[9] = (byte)count;
             }
             Buffer.BlockCopy(rgb, offset, packet, header, count);
-            udp.Send(packet, packet.Length, endpoint);
+            udp.Send(packet, header + count, endpoint);
             if (preview != null) {
                 for (int i = 0; i < preview.Length / 3; i++) {
                     int index = (i * rgb.Length / preview.Length) * 3 - offset;
@@ -1942,4 +2296,69 @@ internal static class WledAmbiPpi
         }
     }
 
+}
+
+// Separate process: a missing or incompatible EFL engine cannot take down capture.
+internal static class ReferenceWindow {
+ const string E="libecore_evas.so.1",V="libevas.so.1";
+ [DllImport(E)] static extern int ecore_evas_init();
+ [DllImport(E)] static extern IntPtr ecore_evas_new(string engine,int x,int y,int w,int h,string options);
+ [DllImport(E)] static extern void ecore_evas_title_set(IntPtr win,string title);
+ [DllImport(E)] static extern void ecore_evas_show(IntPtr win);
+ [DllImport(E)] static extern void ecore_evas_free(IntPtr win);
+ [DllImport(E)] static extern IntPtr ecore_evas_get(IntPtr win);
+
+ [DllImport(V)] static extern IntPtr evas_object_rectangle_add(IntPtr canvas);
+ [DllImport(V)] static extern void evas_object_color_set(IntPtr obj,int r,int g,int b,int a);
+ [DllImport(V)] static extern void evas_object_move(IntPtr obj,int x,int y);
+ [DllImport(V)] static extern void evas_object_resize(IntPtr obj,int w,int h);
+ [DllImport(V)] static extern void evas_object_show(IntPtr obj);
+ [DllImport("libecore.so.1")] static extern int ecore_main_loop_iterate_may_block(int wait);
+ static void Patch(IntPtr canvas,int x,int y,int w,int h,int r,int g,int b)
+ {
+     var rect=evas_object_rectangle_add(canvas);
+     evas_object_color_set(rect,r,g,b,255);
+     evas_object_move(rect,x,y);
+     evas_object_resize(rect,w,h);
+     evas_object_show(rect);
+ }
+ public static int Run(string file)
+ {
+     IntPtr win=IntPtr.Zero;
+     try {
+         string session=File.ReadAllText(file);
+         long until;
+         bool chart=session.Split(' ')[1]=="10";
+         if((!chart && !session.Contains(" 9 ")) || !long.TryParse(session.Split(' ')[0],out until))return 2;
+         if(ecore_evas_init()<=0)return 3;
+         win=ecore_evas_new("wayland_shm",0,0,1920,1080,null);
+         if(win==IntPtr.Zero)return 4;
+         ecore_evas_title_set(win,"AmbilightReference");
+         var canvas=ecore_evas_get(win);
+         Patch(canvas,0,0,1920,1080,0,0,0);
+         // Marker centers at 15/85% across and 20/80% down.
+         Patch(canvas,208,136,160,160,88,88,88);
+         Patch(canvas,1552,136,160,160,88,88,88);
+         Patch(canvas,208,784,160,160,88,88,88);
+         Patch(canvas,1552,784,160,160,88,88,88);
+         Patch(canvas,672,378,576,324,160,160,160);
+         if(chart){
+             Patch(canvas,720,232,96,96,48,48,48);
+             Patch(canvas,912,232,96,96,108,108,108);
+             Patch(canvas,1104,232,96,96,192,192,192);
+             var colors=WledAmbiPpi.PhotoColors;
+             for(int i=0;i<6;i++)
+                 Patch(canvas,(i<3?432:1392),312+180*(i%3),96,96,colors[i,0],colors[i,1],colors[i,2]);
+         }
+         ecore_evas_show(win);
+         var clock=Stopwatch.StartNew();
+         while(clock.ElapsedMilliseconds<60000 && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()<until){
+             if(!File.Exists(file)||File.ReadAllText(file)!=session)break;
+             ecore_main_loop_iterate_may_block(0);
+             System.Threading.Thread.Sleep(45);
+         }
+         return 0;
+     } catch(Exception){return 5;}
+     finally {if(win!=IntPtr.Zero)ecore_evas_free(win);}
+ }
 }

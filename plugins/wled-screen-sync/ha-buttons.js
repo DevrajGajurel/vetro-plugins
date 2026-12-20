@@ -14,7 +14,7 @@ module.exports=function(action,load,storage,settings){
     // credentials and feature enablement are deliberately absent.
     var controls=[
         ['sync','Sync','Sync'],['mode','Lighting','Lighting mode'],
-        ['source','Source','Capture source'],['audio_profile','AudioSampling','Audio profile'],
+        ['source','Source','Capture source'],['audio_sensitivity','AudioSensitivity','Audio sensitivity'],
         ['brightness','Brightness','Brightness'],['saturation','Saturation','Saturation'],
         ['smoothing','Smooth','Smoothing'],['blend','Blend','Color blending'],
         ['glow','Glow','Minimum glow'],['audio_intensity','AudioBlend','Audio intensity']
@@ -132,14 +132,18 @@ module.exports=function(action,load,storage,settings){
         Object.keys(pending).forEach(function(id){
             var job=pending[id];
             if(!job.options||job.retry)return;
+            var c, opts={};
+            function current(){return pending[id]===job&&job.retry===c;}
+            function failed(){
+                if(!current())return;
+                job.retry=null;disconnect(c);
+            }
             try{
-                var c=new job.Client(Object.assign({},job.options,{clientId:'clean-'+id.slice(0,16),will:null}));
+                Object.keys(job.options).forEach(function(k){opts[k]=job.options[k];});
+                opts.clientId='clean-'+id.slice(0,16);
+                opts.will=null;
+                c=new job.Client(opts);
                 job.retry=c;
-                function current(){return pending[id]===job&&job.retry===c;}
-                function failed(){
-                    if(!current())return;
-                    job.retry=null;disconnect(c);
-                }
                 c.on('error',failed);
                 c.on('close',failed);
                 c.on('connect',function(){
@@ -153,6 +157,11 @@ module.exports=function(action,load,storage,settings){
                 });
                 c.on('subscribed',function(r){
                     if(!current()||r.topic!==job.command)return;
+                    // Different hostnames can reach the same broker. A delayed
+                    // tombstone may have erased the active TV's retained records.
+                    if(ready && owner && owner.topics.some(function(topic){return job.topics.indexOf(topic)>=0;})){
+                        try{owner.announce();}catch(e){failed();return;}
+                    }
                     cancel(id);
                     if(!enabled&&!Object.keys(pending).length)idle();
                 });
@@ -190,6 +199,7 @@ module.exports=function(action,load,storage,settings){
                     topics.push('homeassistant/'+item.type+'/'+id+'/ambilight_'+item.slug+'/config');
                 });
                 topics.push(base+'/state');
+                topics.push('homeassistant/select/'+id+'/ambilight_audio_profile/config');
             }
             var record={id:fingerprint,options:opts,Client:api.Client,availability:base+'/availability',command:base+'/set',topics:topics};
             if(!enabled){
@@ -210,20 +220,28 @@ module.exports=function(action,load,storage,settings){
             discovery=topics;
             var c=new api.Client(opts);
             client=c;
-            c.on('connect',function(){if(client===c)c.subscribe(command);});
-            c.on('subscribed',function(r){
-                if(client!==c||r.topic!==command)return;
-                if(!r.accepted){status='Broker refused the command subscription';return;}
-                owner=record;persist();
+            record.announce=function(){
                 actions.forEach(function(a,i){
                     var button={name:'Ambilight '+a.charAt(0).toUpperCase()+a.slice(1),
                         unique_id:id+'_ambilight_'+a,command_topic:command,payload_press:a,retain:false,
                         availability_topic:availability,device:{identifiers:[id],name:cfg.deviceName||'Vetro'}};
                     c.publish(discovery[i],JSON.stringify(button),{retain:true});
                 });
-                if(settings)configure(c,id,cfg);
-                ready=true;status='Connected';publishState();
+                if(settings){
+                    // Remove retained discovery from versions with selectable detectors.
+                    c.publish(discovery[discovery.length-1],'',{retain:true});
+                    configure(c,id,cfg);
+                }
+                lastState='';publishState();
                 c.publish(availability,'online',{retain:true});
+            };
+            c.on('connect',function(){if(client===c)c.subscribe(command);});
+            c.on('subscribed',function(r){
+                if(client!==c||r.topic!==command)return;
+                if(!r.accepted){status='Broker refused the command subscription';return;}
+                owner=record;persist();
+                ready=true;status='Connected';
+                record.announce();
             });
             c.on('message',function(m){
                 if(c!==client||!ready||m.topic!==command||m.retained||m.duplicate||m.payload.length>100)return;

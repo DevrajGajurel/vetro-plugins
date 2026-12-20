@@ -60,11 +60,15 @@ function harness(t, initial) {
         req.setTimeout=req.destroy=()=>{};
         req.end=body=>queueMicrotask(()=>{
             requests.push(opts);
+            if(opts.path==='/json/state' && power.get(opts.host)==='timeout'){
+                req.emit('error',Error('timeout'));return;
+            }
             const res=new events.EventEmitter();
             res.statusCode=200;
-            let result=opts.path==='/json/info'
+            let result=opts.port===8001?{device:{PowerState:power.get('tv')||'on'}}:opts.path==='/json/info'
                 ? {brand:opts.host===rejectInfo?'Other':'WLED',ver:'0.15.0',leds:{count:538}}
-                : {on:power.get(opts.host)||false,bri:60,seg:[{id:0,fx:77}]};
+                : opts.path==='/json/cfg'?{private:'omit',hw:{led:{ins:[{type:22,len:538,order:1,pin:[5]}]}}}
+                : {on:power.get(opts.host)??true,bri:60,seg:[{id:0,fx:77}]};
             if(body){
                 const patch=JSON.parse(body); writes.push(patch);
                 if(failRestore && patch.on===false)res.statusCode=503;
@@ -82,8 +86,8 @@ function harness(t, initial) {
         rejectPowerOn:host=>{rejectPowerOn=host;},rejectInfo:host=>{rejectInfo=host;}};
 }
 
-test('power snapshot survives lost stop, retries failed restore, never writes segment edits',async t=>{
-    const h=harness(t,{Wled:'192.168.2.1'}), create=require('../plugins/wled-screen-sync/settings');
+test('legacy off snapshot survives lost stop and retries failed restore without powering on',async t=>{
+    const h=harness(t,{Wled:'192.168.2.1',savedWledStates:{'192.168.2.1':{on:false}}}), create=require('../plugins/wled-screen-sync/settings');
     const instance=()=>create(h.ctx,()=>({}),()=>{});
     await instance().start();
     assert.deepEqual(h.ctx.config.get().savedWledStates,{'192.168.2.1':{on:false}});
@@ -92,7 +96,7 @@ test('power snapshot survives lost stop, retries failed restore, never writes se
     assert.deepEqual(h.ctx.config.get().savedWledStates,{'192.168.2.1':{on:false}});
     h.fail(false);await restart.stop();
     assert.deepEqual(h.ctx.config.get().savedWledStates,{});
-    assert.deepEqual(h.writes,[{on:true},{on:false},{on:false}]);
+    assert.deepEqual(h.writes,[{on:false},{on:false}]);
 });
 
 test('a launch acknowledgement does not reset the five-start crash budget',async t=>{
@@ -239,6 +243,8 @@ test('unreachable prior WLED controller does not lock out target switching and s
     assert.deepEqual((await routeCall(route,'GET','preview')).body,{rgb:'',bands:[0,0,25]});
     fs.writeFileSync(previewPath,rgb+'\n999,0,25');
     assert.equal((await routeCall(route,'GET','preview')).body.bands,null);
+    fs.writeFileSync(previewPath,'\n8,92,255\n123456789012345678,87,42');
+    assert.deepEqual((await routeCall(route,'GET','preview')).body.meter,{id:'123456789012345678',rms:87,rise:42});
     const oldTime = new Date(Date.now() - 10000);
     fs.utimesSync(previewPath, oldTime, oldTime);
     const stalePrev = await routeCall(route, 'GET', 'preview');
@@ -258,10 +264,10 @@ test('brightness changes never write controller state', async t => {
     assert.deepEqual(h.writes,[]);
 });
 
-test('a rejected replacement leaves the original powered on and keeps its snapshot', async t => {
+test('a rejected replacement leaves both controllers untouched', async t => {
     const previous='192.168.2.1', next='192.168.2.2';
     const h=harness(t,{Wled:previous});
-    h.rejectPowerOn(next);
+    h.rejectInfo(next);h.power.set(previous,true);h.power.set(next,false);
     const route=require('../plugins/wled-screen-sync/settings')(h.ctx,()=>({}));
     await route.start();
     const result=await routeCall(route,'POST','settings',{Wled:next});
@@ -269,7 +275,7 @@ test('a rejected replacement leaves the original powered on and keeps its snapsh
     assert.equal(h.ctx.config.get().Wled,previous);
     assert.equal(h.power.get(previous),true);
     assert.equal(h.power.get(next),false);
-    assert.deepEqual(h.ctx.config.get().savedWledStates,{[previous]:{on:false}});
+    assert.deepEqual(h.writes,[]);
 });
 
 test('capture stop and restart failures revoke the heartbeat and report failure', async t => {
@@ -367,20 +373,39 @@ test('settings show only the applicable picture, smoothing and audio controls', 
     for(const Lighting of ['screen','screen-audio','tv-audio']){
         for(const Source of ['auto','hybrid','sampler']){
             for(const Blend of [0,60]){
-                for(const AudioSampling of ['custom','balanced','impact','music']){
-                    const mode={...values,Lighting,Source,Blend,AudioSampling};
-                    const shown=fields.filter(f=>applies(f,mode)).map(f=>f.key);
-                    assert.equal(shown.includes('Smooth'),Lighting!=='tv-audio');
-                    assert.equal(shown.includes('Glow'),Lighting!=='tv-audio');
-                    assert.equal(shown.includes('ZonesMode'),Lighting!=='tv-audio'&&Source!=='sampler');
-                    assert.equal(shown.filter(k=>/Effect$|Reaction$/.test(k)).length,Lighting==='screen'?0:1);
-                }
+                const mode={...values,Lighting,Source,Blend};
+                const shown=fields.filter(f=>applies(f,mode)).map(f=>f.key);
+                assert.equal(shown.includes('Smooth'),Lighting!=='tv-audio');
+                assert.equal(shown.includes('AudioSmoothing'),Lighting!=='screen');
+                assert.equal(shown.includes('AudioSensitivity'),Lighting!=='screen');
+                assert(!fields.some(f=>f.key==='AudioSampling'));
+                assert.equal(shown.includes('Glow'),Lighting!=='tv-audio');
+                const tint=fields.find(f=>f.key==='GlowColor');
+                assert.equal(applies(tint,{...mode,Glow:0}),false);
+                assert.equal(applies(tint,{...mode,Glow:12}),Lighting!=='tv-audio');
+                assert.equal(shown.includes('ZonesMode'),Lighting!=='tv-audio'&&Source!=='sampler');
+                assert.equal(shown.filter(k=>/Effect$|Reaction$/.test(k)).length,Lighting==='screen'?0:1);
             }
         }
     }
+    function shown(key,patch){return applies(fields.find(f=>f.key===key),{...values,...patch});}
+    assert(!shown('FrameInterpolation',{Smooth:0}));
+    assert(!shown('EdgeDefinition',{SampleMode:'extension',LightDiffusion:0}));
+    assert(!shown('InterpolateSampler',{Fallback:4}));
+    assert(!shown('SampleMode',{Source:'sampler',Fallback:4}));
+    assert(shown('SampleMode',{Source:'auto',Fallback:4}));
+    assert(!shown('Zones',{ZonesMode:'custom'}));
     assert.deepEqual(fields.filter(f=>f.group==='TV audio'&&applies(f,{...values,Lighting:'screen-audio',AudioBlend:0})).map(f=>f.key),['AudioBlend']);
 });
 
+test('upgrades rhythm toggle preserving both active effects',async t=>{
+    const h=harness(t,{RhythmFocus:true,AudioSampling:'music',MusicEffect:'beat',PictureMusicEffect:'bass'});
+    const route=require('../plugins/wled-screen-sync/settings')(h.ctx,()=>({}));
+    await route.start();
+    const v=h.ctx.config.get();
+    assert.deepEqual([v.AudioSampling,v.AudioReaction,v.PictureAudioReaction],[undefined,'beat','bass']);
+    assert.equal(v.RhythmFocus,undefined);
+});
 for(const [label,old,expected] of [
     ['Zen',{Zen:true,ZenBlend:62,ZenFloor:15,ZenFade:950},[62,15,950,16]],
     ['whole strip',{Zen:false,ZenBlend:60,SampleMode:'whole'},[100,0,125,16]],
@@ -407,9 +432,11 @@ test('calibration validates temporary patterns and leaves saved gains alone',asy
     await shard.start();
     const file=path.join(h.ctx.dir,'runtime','calibration');
     const post=(step,values)=>routeCall(shard.route,'POST','calibrate',{step,values});
-    assert.equal((await post(4,[151,100,100,100,100])).code,400);
+    assert.equal((await post(4,[226,100,100,100,100])).code,400);
     assert.equal((await post(7,[120,100,100,100,100])).code,400);
     assert(!fs.existsSync(file));
+    assert.equal((await post(1,[225,100,100,100,100])).code,200);
+    assert.equal((await post(1,[226,100,100,100,100])).code,400);
     const now=Date.now();
     assert.equal((await post(4,[120,100,100,100,100])).code,200);
     const [end,...pattern]=fs.readFileSync(file,'utf8').split(' ').map(Number);
@@ -427,6 +454,12 @@ test('calibration validates temporary patterns and leaves saved gains alone',asy
     assert.equal(h.ctx.config.get().Leds,538);
     assert.equal(h.ctx.config.get().Reference,203);
     assert.equal(h.ctx.config.get().Red,130);
+    assert.equal((await post(9)).code,200);
+    const [expires,...photo]=fs.readFileSync(file,'utf8').split(' ').map(Number);
+    assert(expires>Date.now()+55000 && expires<=Date.now()+60000);
+    assert.deepEqual(photo,[9,100,100,100,100,100]);
+    assert.equal((await post(10)).code,200);
+    assert.deepEqual(fs.readFileSync(file,'utf8').split(' ').slice(1).map(Number),[10,100,100,100,100,100]);
     assert.equal((await post(0)).code,200);
     assert(!fs.existsSync(file));
 });
@@ -509,25 +542,46 @@ test('MQTT Sync and tuning controls share saved state and never expose wiring or
     }),null,{read:route.values,write:route.remote});
     t.after(()=>bridge.stop());
     await route.start();bridge.enable(true);
-    const c=clients[0],configs=c.sent.filter(x=>x.topic.endsWith('/config')).map(x=>JSON.parse(x.value));
+    const c=clients[0],configs=c.sent.filter(x=>x.value && x.topic.endsWith('/config')).map(x=>JSON.parse(x.value));
+    assert(c.sent.some(x=>x.topic.endsWith('/ambilight_audio_profile/config') && x.value==='' && x.opts.retain));
     assert.equal(configs.length,13);
     assert.equal(configs.find(x=>x.name==='Ambilight Sync').payload_off,'sync=OFF');
     const state=()=>JSON.parse(c.sent.filter(x=>x.topic.endsWith('/state')).at(-1).value);
     assert.equal(state().sync,'ON');
     const msg=(payload,opts)=>c.emit('message',{topic:c.topic,payload:Buffer.from(payload),...opts});
-    for(const payload of ['sync=OFF','brightness=62.0','mode=Screen + TV audio','source=hybrid','smoothing=2000','audio_profile=music','glow=5','blend=28','saturation=180','audio_intensity=65'])msg(payload);
+    for(const payload of ['sync=OFF','brightness=62.0','mode=Screen + TV audio','source=hybrid','smoothing=2000','audio_sensitivity=142','glow=5','blend=28','saturation=180','audio_intensity=65'])msg(payload);
     msg('sync=ON',{retained:true});msg('sync=ON',{duplicate:true});
     for(const invalid of ['brightness=101','brightness=1.5','Wled=192.168.2.2','sync=true','mode=bad','HaButtons=false'])msg(invalid);
     await new Promise(resolve=>setImmediate(resolve));
-    assert.deepEqual(state(),{sync:'OFF',brightness:62,mode:'Screen + TV audio',source:'Hybrid (full picture + TV sampler)',smoothing:2000,audio_profile:'Music',glow:5,blend:28,saturation:180,audio_intensity:65});
+    assert.deepEqual(state(),{sync:'OFF',brightness:62,mode:'Screen + TV audio',source:'Hybrid (full picture + TV sampler)',smoothing:2000,audio_sensitivity:142,glow:5,blend:28,saturation:180,audio_intensity:65});
     assert.equal(h.ctx.config.get().Wled,'192.168.2.1');
     assert.equal(h.ctx.config.get().Sync,false);
-    assert.equal(h.writes.length,1);
+    assert.equal(h.writes.length,0);
     await routeCall(route,'POST','settings',{Sync:true});
     assert.equal(state().sync,'ON');
     bridge.enable(false);
-    assert.equal(c.sent.filter(x=>x.value===''&&x.opts.retain).length,14);
+    assert.equal(c.sent.filter(x=>x.value===''&&x.opts.retain).length,16);
     await route.stop();
+});
+
+test('Screen Extension projects the illustrated stripe and hides incompatible controls',()=>{
+    const html=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const project=Function(html.slice(html.indexOf('function projectEdge('),html.indexOf('function zoneRgb('))+';return projectEdge')();
+    const rows=[0,6,12].map(d=>Array.from({length:96},(_,i)=>[Math.abs(i-48-d)<=3?210:16,128,128]));
+    const v={Lighting:'screen',SampleMode:'extension',ExtensionDistance:12,LightDiffusion:0,EdgeDefinition:75};
+    assert.equal(project(rows,36,v).sum[0],840);
+    assert.equal(project(rows,42,v).sum[0],64);
+    assert.equal(project(rows,36,{...v,Footprint:2}).sum[0],840);
+    assert.equal(project(rows,33,{...v,Footprint:16}).sum[0],840);
+    const wide=[Array.from({length:96},(_,i)=>[i>=30&&i<58?210:16,128,128])];
+    assert.equal(project(wide,35,{...v,ExtensionDistance:0,Footprint:6}).sum[0],64);
+    assert.equal(project(wide,36,{...v,ExtensionDistance:0,Footprint:6}).sum[0],840);
+    const applies=Function(html.slice(html.indexOf('function applies('),html.indexOf('function setView('))+';return applies')();
+    for(const Source of ['auto','hybrid','sampler']){
+        const visible=require('../plugins/wled-screen-sync/controls.json').filter(f=>applies(f,{...v,Source,LightDiffusion:25})).map(f=>f.key);
+        for(const key of ['ExtensionDistance','LightDiffusion','EdgeDefinition','Footprint'])assert.equal(visible.includes(key),Source!=='sampler');
+        assert(!visible.includes('Depth'));
+    }
 });
 
 test('Capture illustration uses native four-read rules and sampler per-edge selection', () => {
@@ -617,4 +671,510 @@ test('preview uses exact sampled LEDs on short strips and nearest samples on lon
         }
     }
     assert.equal(Math.floor(slot(4,5)*5/48),4);
+});
+
+test('a new controller after Stop restores Start without resuming capture',async t=>{
+    const h=harness(t,{Wled:'192.168.2.1'});
+    const shard=require('../plugins/wled-screen-sync')(h.ctx);
+    t.after(()=>shard.stop());
+    await shard.start();
+    const post=(path,body)=>routeCall(shard.route,'POST',path,body);
+    assert.equal((await post('capture-action',{action:'stop'})).body.state,'stopped');
+    assert.equal((await post('settings',{Wled:'127.0.0.1'})).code,200);
+    assert.equal(shard.status().state,'waiting');
+    assert.equal((await post('settings',{Wled:'192.168.2.2'})).code,200);
+    assert.equal((await routeCall(shard.route,'GET','live')).body.state,'stopped');
+    const heartbeat=path.join(h.ctx.dir,'runtime','capture-heartbeat');
+    assert(!fs.existsSync(heartbeat));
+    assert.equal((await post('capture-action',{action:'start'})).body.ok,true);
+    assert(fs.existsSync(heartbeat));
+});
+
+test('delayed MQTT cleanup through another broker address restores active discovery, state and availability',t=>{
+    const cfg={host:'192.168.1.10',clientId:'tv'},retained=new Map();
+    const values=Object.fromEntries(require('../plugins/wled-screen-sync/controls.json').map(f=>[f.key,f.default]));
+    let tick,recovered=false,ack;
+    t.mock.method(global,'setInterval',fn=>{tick=fn;return 1;});
+    t.mock.method(global,'clearInterval',()=>{});
+    class Client extends events.EventEmitter{
+        constructor(options){super();this.clean=options.clientId.startsWith('clean-');}
+        connect(){this.emit(this.clean&&!recovered?'close':'connect');}
+        subscribe(topic){
+            const confirm=()=>this.emit('subscribed',{topic,accepted:true});
+            if(this.clean)ack=confirm;else confirm();
+        }
+        publish(topic,value,opts){
+            assert(opts.retain);
+            if(value==='')retained.delete(topic);else retained.set(topic,value);
+        }
+        close(){}
+    }
+    const bridge=require('../plugins/wled-screen-sync/ha-buttons')(()=>assert.fail(),
+        ()=>({Client,read:()=>cfg}),null,{read:()=>values});
+    t.after(()=>bridge.stop());
+    bridge.enable(true);
+    cfg.host='broker.local';tick();
+    values.Brightness=42;bridge.publishState(values);
+    const active=new Map(retained);
+    assert.equal(active.size,15);
+    assert.equal(JSON.parse(active.get('vetro/tv/ambilight/state')).brightness,42);
+    recovered=true;tick();
+    assert.deepEqual([...retained.values()],['offline']);
+    ack();
+    assert.deepEqual(retained,active);
+});
+
+test('live strip display lifts dim colors without lighting black or changing hue',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const display=Function(panel.slice(panel.indexOf('function displayStripColors('),panel.indexOf('function createWallLight('))+';return displayStripColors')();
+    const rgb=Uint8Array.from([0,0,0,6,5,10,255,0,48,14,14,14]);
+    display(rgb);
+    assert.deepEqual(Array.from(rgb.slice(0,3)),[0,0,0]);
+    assert(rgb[5]>50 && Math.abs(rgb[3]/rgb[5]-.6)<.02 && Math.abs(rgb[4]/rgb[5]-.5)<.02);
+    assert.deepEqual(Array.from(rgb.slice(6,9)),[255,0,48]);
+    assert(rgb[9]>rgb[5] && rgb[9]===rgb[10] && rgb[10]===rgb[11]);
+});
+
+test('legacy gains become direct RGB values exactly once',async t=>{
+    const h=harness(t,{Red:90,Green:105,Blue:150,TrimRed:110,TrimGreen:80,TrimBlue:150});
+    const create=()=>require('../plugins/wled-screen-sync/settings')(h.ctx,()=>({}));
+    const route=create();
+    await route.start();
+    const v=create().values();
+    assert.deepEqual([v.Red,v.Green,v.Blue],[99,84,225]);
+    assert(!('TrimRed' in h.ctx.config.get()));
+});
+
+test('saved white is neutral in both the illustration and live glow while edits stay visible',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const funcs=(a,b)=>panel.slice(panel.indexOf(a),panel.indexOf(b));
+    const saved={Red:132,Green:99,Blue:62,Gamma:100,Brightness:100,Saturation:100,Black:0};
+    const {previewRgb,relativeToWhite}=Function('saved',funcs('function relativeToWhite(','function createWallLight(')+funcs('function previewRgb(','function referenceGray(')+';return {previewRgb,relativeToWhite}')(saved);
+    assert.deepEqual(previewRgb(saved,100,100,100),[100,100,100]);
+    assert.deepEqual(previewRgb({...saved,Red:99},100,100,100),[75,100,100]);
+    assert.deepEqual(Array.from(relativeToWhite(Uint8Array.of(132,99,62,0,0,0),saved)),[100,100,100,0,0,0]);
+    assert.deepEqual(relativeToWhite([0,99,62],{...saved,Red:0}),[0,100,100]);
+    assert.deepEqual(relativeToWhite([132,99,248],saved),[64,64,255]);
+});
+
+test('WLED probe returns only output metadata from cfg',async t=>{
+    const h=harness(t,{});
+    const route=require('../plugins/wled-screen-sync/settings')(h.ctx,()=>({}));
+    const {body}=await routeCall(route,'POST','wled-probe',{address:'192.168.1.7'});
+    assert.deepEqual(body.outputs,[{type:22,count:538,order:1}]);
+    assert(!JSON.stringify(body).includes('omit'));
+    assert.equal(h.writes.length,0);
+});
+test('photo estimator recovers neutral and weak red and rejects unusable photos',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const estimate=Function(panel.slice(panel.indexOf('function photoEstimate('),panel.indexOf('var photoActive='))+';return photoEstimate')();
+    function frame(red){
+        return [0,48,108,192].map(n=>[red,1,1].map(x=>Math.round(255*(1.055*Math.pow(.01+n*x/255,1/2.4)-.055))));
+    }
+    const neutral=estimate(frame(1)),warm=estimate(frame(.7));
+    assert.deepEqual(neutral.rgb,[100,100,100]);
+    assert(Math.abs(neutral.gamma-220)<5);
+    assert(warm.rgb[0]>warm.rgb[1] && warm.rgb[0]<=150);
+    assert.throws(()=>estimate(frame(1).reverse()));
+    assert.throws(()=>estimate([...frame(1).slice(0,3),[255,255,255]]));
+});
+
+test('photo detects tilted or mirrored wall bands without manual points and rejects blank scenes',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const detect=Function(panel.slice(panel.indexOf('function photoEstimate('),panel.indexOf('var photoActive='))+';return detectPhoto')();
+    const w=300,h=100,data=new Uint8ClampedArray(w*h*4);
+    assert.throws(()=>detect(data,w,h),/Pattern not found/);
+    for(const reverse of [true,false]){
+        data.fill(0);
+        for(let x=30;x<270;x++){
+            const level=[48,192,0,108][Math.floor(((reverse?299-x:x)-30)/60)];
+            for(let y=20;y<42;y++)for(let c=0;c<3;c++){
+                data[4*((y+Math.round(x*.035))*w+x)+c]=255*(1.055*Math.pow(.01+level*(c?1:.7)/255,1/2.4)-.055);
+            }
+        }
+        const result=detect(data,w,h);
+        assert(result.rgb[0]>result.rgb[1]&&Math.abs(result.gamma-220)<8);
+    }
+});
+
+test('camera ignores clipped rows when other rows agree on white balance',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const detect=Function(panel.slice(panel.indexOf('function photoEstimate('),panel.indexOf('var photoActive='))+';return detectPhoto')();
+    const w=200,h=60,data=new Uint8ClampedArray(w*h*4);
+    const bands=[[116,127,159],[180,201,237],[92,106,130],[153,160,198]];
+    function draw(rows){
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+            const i=Math.floor(x/50);
+            data.set(i===1&&y>=rows?[198,223,255]:bands[i],4*(y*w+x));
+        }
+    }
+    draw(0);assert.throws(()=>detect(data,w,h),/Too bright/);
+    draw(22);const result=detect(data,w,h);
+    assert(result.rgb[0]>result.rgb[1]&&result.rgb[1]>result.rgb[2]);
+});
+
+test('strip presets require an explicit selection and use package estimates',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const preset=Function(panel.slice(panel.indexOf('var stripModels='),panel.indexOf('var calMethod='))+';return stripPreset')();
+    assert.equal(preset('choose').rgb,undefined);
+    assert.equal(preset('detected').rgb,undefined);
+    assert.deepEqual(preset('ws2811').rgb,[100,69,94]);
+    assert.deepEqual(preset('pixel').rgb,[100,88,55]);
+    assert.deepEqual(preset('sk6812').rgb,[100,100,100]);
+});
+test('whole TV photo finds a small off-center halo in portrait or landscape',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const detect=Function(panel.slice(panel.indexOf('function photoEstimate('),panel.indexOf('var photoActive='))+';return detectPhoto')();
+    for(const [w,h,vertical] of [[420,240,false],[230,420,false],[420,240,true]]){
+        const data=new Uint8ClampedArray(w*h*4).fill(30);
+        for(let x=0;x<120;x++)for(let y=0;y<10;y++){
+            const level=[48,192,0,108][Math.floor(x/30)];
+            const k=vertical?(50+x)*w+170+y:(90+y)*w+68+x;
+            for(let c=0;c<3;c++)data[k*4+c]=255*(1.055*Math.pow(.01+level*(c?1:.7)/255,1/2.4)-.055);
+        }
+        const result=detect(data,w,h);
+        assert(result.rgb[0]>result.rgb[1]);
+    }
+});
+
+test('camera white gains stay stable when wall falloff changes the gamma estimate',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const estimate=Function(panel.slice(panel.indexOf('function photoEstimate('),panel.indexOf('var photoActive='))+';return photoEstimate')();
+    function sample(slope){
+        return [0,48,108,192].map(n=>[.75,1,1.15].map(g=>Math.round(255*(1.055*Math.pow(.01+.6*g*Math.pow(n/192,slope),1/2.4)-.055))));
+    }
+    const a=estimate(sample(.75)),b=estimate(sample(1.35));
+    assert.notEqual(a.gamma,b.gamma);
+    assert.deepEqual(a.rgb,b.rgb);
+});
+
+test('camera combines consistent photos, ignores extreme casts and declines conflicting estimates',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const combine=Function(panel.slice(panel.indexOf('function combinePhotos('),panel.indexOf('var photoActive='))+';return combinePhotos')();
+    const shots=[[150,94,25],[127,98,69],[130,101,55]].map((rgb,i)=>({rgb,gamma:i?null:190}));
+    const sample={rgb:[125,100,75],gamma:110,brightness:85,saturation:114};
+    assert.deepEqual(combine([sample]),{...sample,used:1});
+    assert.deepEqual(combine([sample,{...sample,brightness:89,saturation:108},shots[0]]),
+        {...sample,brightness:87,saturation:111,used:2});
+    assert.equal(combine([sample,{...sample,brightness:50}]).brightness,undefined);
+    const expected={rgb:[129,100,62],gamma:null,used:2};
+    assert.deepEqual(combine(shots,5),expected);
+    assert.deepEqual(combine(shots.slice().reverse(),5),expected);
+    assert.throws(()=>combine([shots[0]],1),/color cast/);
+    assert.deepEqual(combine([shots[1]],3),{rgb:shots[1].rgb,gamma:null,used:1});
+    assert.throws(()=>combine([shots[1],{rgb:[90,110,110],gamma:null}],2),/Photos disagree/);
+});
+
+test('TV reference compares center white to ambient-subtracted wall light and rejects missing markers',()=>{
+    const panel=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const match=Function(panel.slice(panel.indexOf('function tvMatch('),panel.indexOf('var photoActive='))+';return tvMatch')();
+    const w=420,h=300,data=new Uint8ClampedArray(w*h*4);
+    function box(x,y,bw,bh,rgb){
+        for(let j=y;j<y+bh;j++)for(let i=x;i<x+bw;i++)data.set(rgb,4*(j*w+i));
+    }
+    assert.throws(()=>match(data,w,h),/four gray/);
+    Array(4).fill([88,88,88]).forEach((rgb,i)=>{
+        box(90+224*(i%2),88+108*Math.floor(i/2),16,16,rgb);
+    });
+    box(162,107,96,54,[160,160,160]);
+    function wall(rgb){
+        [48,192,0,108].forEach((n,i)=>box(50+80*i,25,80,55,rgb.map(c=>Math.round(n*c))));
+    }
+    wall([1,1,1]);
+    assert.deepEqual(match(data,w,h).rgb,[100,100,100]);
+    // Saturated wall light outside the TV must not shift the blue marker.
+    box(180,235,80,20,[60,85,210]);
+    assert.deepEqual(match(data,w,h).rgb,[100,100,100]);
+    box(90,196,16,16,[0,0,0]);
+    assert.throws(()=>match(data,w,h),/four gray/);
+    box(90,196,16,16,[88,88,88]);
+    wall([.8,1,1.15]);
+    const result=match(data,w,h);
+    assert(result.rgb[0]>125&&result.rgb[2]<85&&result.gamma===null);
+    wall([1,1,1]);
+    [48,108,192].forEach((n,i)=>box(172+i*32,98,12,12,[n,n,n]));
+    let chart=match(data,w,h,80);
+    assert.equal(chart.gamma,100);
+    assert.equal(chart.brightness,80);
+    assert.equal(chart.saturation,null);
+    [[160,80,80],[80,160,80],[80,80,160],[80,160,160],[160,80,160],[160,160,80]].forEach((rgb,i)=>{
+        box(i<3?124:284,114+30*(i%3),12,12,rgb);
+        box(i<3?25:371,60+60*(i%3),24,50,rgb);
+    });
+    chart=match(data,w,h,80);
+    assert.equal(chart.saturation,100);
+    assert.deepEqual(chart.rgb,[100,100,100]);
+    box(162,107,96,54,[255,255,255]);
+    assert.throws(()=>match(data,w,h),/clipped/);
+});
+
+function standbyHarness(t,initial){
+    const address='192.168.2.1',h=harness(t,initial||{Wled:address,Lighting:'tv-audio'});
+    const timers=new Map();
+    t.mock.method(global,'setInterval',(fn,ms)=>{timers.set(ms,fn);return ms;});
+    t.mock.method(global,'clearInterval',ms=>timers.delete(ms));
+    let now=Date.now(),running=false;
+    t.mock.method(Date,'now',()=>now);
+    h.ctx.execute=async cmd=>{
+        h.commands.push(cmd);
+        if(cmd.includes('MainPID')){running=false;return {exit_code:0,stdout:'stopped'};}
+        if(cmd.includes('systemd-run')&&!cmd.includes('AmbilightReference'))running=true;
+        return {exit_code:0,stdout:running?'active':'inactive'};
+    };
+    const shard=require('../plugins/wled-screen-sync')(h.ctx);
+    t.after(()=>shard.stop());
+    return {shard,h,address,timers,advance:ms=>{now+=ms;},
+        launches:()=>h.commands.filter(cmd=>cmd.includes('systemd-run')&&!cmd.includes('AmbilightReference')).length};
+}
+
+test('guided setup starts capture on first controller save and accepts camera calibration',{timeout:3000},async t=>{
+    const {shard,h,address,launches}=standbyHarness(t,{});
+    await shard.start();
+    assert.equal(shard.status().state,'waiting');
+    assert.equal(h.ctx.config.get().SamplerSpeed,'adaptive');
+    const post=(path,data)=>routeCall(shard.route,'POST',path,data);
+    assert.equal((await post('settings',{Wled:address})).code,200);
+    assert.equal(launches(),1);
+    assert.equal(h.requests.filter(r=>r.path==='/json/info').length,1);
+    assert.equal((await post('calibrate',{step:10,reference:true})).body.ok,true);
+    await post('calibrate',{step:0});
+    h.power.set('192.168.2.2',false);
+    assert.equal((await post('settings',{Wled:'192.168.2.2'})).code,200);
+    assert.equal(shard.status().state,'power-wait');
+    assert.equal(launches(),1);
+});
+
+test('standby gap revalidates the controller and respects a manual stop',async t=>{
+    const {shard,h,address,timers,advance,launches}=standbyHarness(t);
+    await shard.start();
+    const beat=timers.get(2000);
+    advance(36000000);
+    await beat();
+    assert.equal(launches(),2);
+    assert.equal(h.requests.filter(r=>r.path==='/json/info').length,2);
+    h.rejectInfo(address);
+    advance(36000000);
+    await timers.get(5000)();
+    assert.equal(shard.status().state,'validation-backoff');
+    assert.equal(launches(),2);
+    await routeCall(shard.route,'POST','capture-action',{action:'stop'});
+    advance(36000000);
+    await timers.get(2000)();
+    await timers.get(5000)();
+    assert.equal(shard.status().state,'stopped');
+    const history=(await routeCall(shard.route,'GET','interruptions')).body.events;
+    assert.ok(history.some(line=>line.includes('Supervision gap')));
+    assert.ok(history.some(line=>line.includes('Capture requested stop')));
+    assert.equal(launches(),2);
+});
+
+test('active service without helper reports drains and retries within the crash budget',async t=>{
+    const {shard,timers,advance,launches}=standbyHarness(t);
+    await shard.start();
+    for(let i=0;i<24;i++){
+        advance(5000);await timers.get(2000)();await timers.get(5000)();
+    }
+    assert.equal(launches(),5);
+    assert.equal(shard.status().state,'failed');
+});
+
+test('identical fresh fallback reports keep capture alive, a frozen report recovers once',async t=>{
+    const {shard,h,timers,advance,launches}=standbyHarness(t);
+    await shard.start();
+    const file=path.join(h.ctx.dir,'runtime','rate.txt');
+    for(let i=0;i<9;i++){
+        advance(5000);
+        fs.writeFileSync(file,'vplane rc=-4, TV sampled RGB');
+        fs.utimesSync(file,new Date(Date.now()),new Date(Date.now()));
+        await timers.get(5000)();
+    }
+    assert.equal(launches(),1);
+    assert.match(shard.status().stdout,/TV sampled RGB/);
+    advance(20000);
+    await timers.get(5000)();
+    assert.equal(launches(),2);
+    assert(!fs.existsSync(file));
+});
+
+test('live polling restores suspended timers once and Stop cancels a pending wake',async t=>{
+    const {shard,timers,advance,launches}=standbyHarness(t);
+    await shard.start();
+    timers.clear();
+    advance(3600000);
+    await Promise.all(['live','live'].map(k=>routeCall(shard.route,'GET',k)));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(timers.size,2);
+    assert.equal(launches(),2);
+    advance(3600000);
+    const waking=timers.get(5000)();
+    await routeCall(shard.route,'POST','capture-action',{action:'stop'});
+    await waking;
+    assert.equal(launches(),2);
+    assert.equal(shard.status().state,'stopped');
+});
+
+test('running capture keeps its heartbeat through prolonged WLED HTTP loss and honors confirmed off',async t=>{
+    const {shard,h,address,timers,launches,advance}=standbyHarness(t);
+    const beat=async value=>{
+        h.power.set(address,value);
+        advance(2000);
+        await timers.get(2000)();
+    };
+    const active=()=>fs.existsSync(path.join(h.ctx.dir,'runtime','capture-heartbeat'));
+    await shard.start();
+    const stops=()=>h.commands.filter(cmd=>cmd.includes('MainPID')).length;
+    const before=stops();
+    for(let i=0;i<15;i++){
+        await beat(i?'timeout':'unknown');
+        assert.ok(active());
+        if(i%3===2){
+            const report=path.join(h.ctx.dir,'runtime','rate.txt');
+            fs.writeFileSync(report,'TV audio sync active');
+            fs.utimesSync(report,new Date(Date.now()),new Date(Date.now()));
+            await timers.get(5000)();
+        }
+    }
+    await beat(true);
+    assert.equal(launches(),1);
+    assert.equal(stops(),before);
+    const log=(await routeCall(shard.route,'GET','interruptions')).body.events;
+    assert.equal(log.filter(x=>x.includes('WLED power check missed')).length,1);
+    assert.ok(log.some(x=>x.includes('15 missed checks')));
+    await beat('timeout');
+    await beat(false);
+    assert.ok(!active());
+    assert.equal(h.writes.length,0);
+});
+
+test('standby and manual WLED off suspend output without any power-on writes',async t=>{
+    const {shard,h,address,timers,advance,launches}=standbyHarness(t);
+    const heartbeat=path.join(h.ctx.dir,'runtime','capture-heartbeat');
+    h.power.set(address,false);
+    await shard.start();
+    assert.equal(launches(),0);
+    assert.equal(shard.status().state,'power-wait');
+    h.power.set(address,true);
+    advance(5000);await timers.get(5000)();
+    assert.equal(launches(),1);
+    h.power.set('tv','standby');
+    await timers.get(2000)();
+    assert(!fs.existsSync(heartbeat));
+    advance(36000000);await timers.get(5000)();
+    assert.equal(launches(),1);
+    h.power.set('tv','on');
+    advance(5000);await timers.get(5000)();
+    assert.equal(launches(),2);
+    h.power.set(address,false);
+    await timers.get(2000)();
+    assert(!fs.existsSync(heartbeat));
+    await routeCall(shard.route,'POST','capture-action',{action:'stop'});
+    h.power.set(address,true);
+    advance(5000);await timers.get(5000)();
+    assert.equal(launches(),2);
+    assert.deepEqual(h.writes,[]);
+});
+
+test('sound calibration rejects silence and stale samples, preserves effects and limits gain',()=>{
+    const html=fs.readFileSync(path.join(root,'plugins/wled-screen-sync/panel.html'),'utf8');
+    const tune=Function(html.slice(html.indexOf('function soundSettings('),html.indexOf('var soundRun='))+';return soundSettings')();
+    const samples=rms=>Array.from({length:32},()=>({rms,rise:0}));
+    const v={Lighting:'tv-audio'};
+    assert.throws(()=>tune(samples(0),v));
+    assert.throws(()=>tune(samples(85).slice(0,8),v));
+    assert.deepEqual(tune(samples(85),v),{AudioSensitivity:154,AudioSmoothing:120});
+    const combined={Lighting:'screen-audio'};
+    const steady=tune(samples(85),combined);
+    const dynamic=tune(samples(15).slice(0,16).concat(samples(85).slice(16).map(m=>({...m,rise:95}))),combined);
+    assert(dynamic.AudioSmoothing>steady.AudioSmoothing && dynamic.AudioBlend<steady.AudioBlend);
+    assert.deepEqual(Object.keys(dynamic).sort(),['AudioBlend','AudioSensitivity','AudioSmoothing']);
+    assert.equal(tune(samples(14),v).AudioSensitivity,300);
+    assert.equal(tune(samples(900),v).AudioSensitivity,25);
+});
+
+for(const codes of [[-2],[-4],[-2,-4]])test('Game Mode recovery is opt-in and runs once after three reports for '+codes,async t=>{
+    const {shard,h,timers,advance,launches}=standbyHarness(t);
+    const original=h.ctx.execute;
+    let cycles=0;
+    h.ctx.execute=async cmd=>{
+        if(!cmd.includes('SetGameMode'))return original(cmd);
+        cycles++;
+        return {exit_code:0,stdout:'changed\nrestored\n'};
+    };
+    await shard.start();
+    h.ctx.config.set({...h.ctx.config.get(),Lighting:'screen',Source:'auto',Sync:true});
+    const file=path.join(h.ctx.dir,'runtime','rate.txt');
+    let index=0;
+    async function report(){
+        advance(5000);
+        fs.writeFileSync(file,'vplane rc='+codes[index++%codes.length]+' (not ready), TV sampled RGB');
+        fs.utimesSync(file,new Date(Date.now()),new Date(Date.now()));
+        await timers.get(5000)();
+        for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));
+    }
+    for(let i=0;i<4;i++)await report();
+    h.ctx.config.set({...h.ctx.config.get(),AutoGameRecovery:true});
+    await report();await report();
+    assert.equal(cycles,0);
+    await report();
+    assert.equal(cycles,1);
+    for(let i=0;i<7;i++)await report();
+    assert.equal(cycles,1);
+    assert.equal(launches(),2);
+});
+
+for(const mode of ['changed\nrestored','unsupported','sampler','audio','restart'])test('Separate native recovery and restart '+mode,async t=>{
+    const {shard,h,launches}=standbyHarness(t);
+    const execute=h.ctx.execute;
+    let cycles=0;
+    h.ctx.execute=async cmd=>{
+        if(!cmd.includes('SetGameMode'))return execute(cmd);
+        cycles++;
+        return {exit_code:mode==='unsupported'?1:0,stdout:mode};
+    };
+    await shard.start();
+    h.ctx.config.set({...h.ctx.config.get(),Lighting:mode==='audio'?'tv-audio':'screen',Source:mode==='sampler'?'sampler':'auto',Sync:true,AutoGameRecovery:false});
+    const r=await routeCall(shard.route,'POST','capture-action',{action:['audio','sampler','restart'].includes(mode)?'restart':'restore'});
+    assert.ok(r.body.ok);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(cycles,['audio','sampler','restart'].includes(mode)?0:1);
+    assert.equal(launches(),2);
+});
+
+test('Game Mode recovery never restarts after Stop or unconfirmed restoration',async t=>{
+    const {shard,h,launches}=standbyHarness(t);
+    const original=h.ctx.execute;
+    let complete;
+    h.ctx.execute=cmd=>cmd.includes('SetGameMode')?new Promise(resolve=>{complete=resolve;}):original(cmd);
+    await shard.start();
+    h.ctx.config.set({...h.ctx.config.get(),Lighting:'screen',Source:'auto',Sync:true});
+    for(const stop of [false,true]){
+        complete=null;
+        await routeCall(shard.route,'POST','capture-action',{action:'restore'});
+        for(let i=0;i<10&&!complete;i++)await new Promise(resolve=>setImmediate(resolve));
+        if(stop)await routeCall(shard.route,'POST','capture-action',{action:'stop'});
+        complete({exit_code:0,stdout:stop?'changed\nrestored':'changed\nrestore-failed'});
+        await new Promise(resolve=>setImmediate(resolve));
+        const live=await routeCall(shard.route,'GET','live');
+        assert.match(live.body.gameRecovery,stop?/cancelled/:/could not be confirmed/);
+        assert.equal(launches(),1);
+    }
+});
+
+test('TV service modules stay within the ES5 runtime subset', () => {
+    const dir = path.join(root,'plugins/wled-screen-sync');
+    function visit(node, parent, owner) {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'FunctionDeclaration' && parent.type !== 'Program')
+            assert.ok(parent.type === 'BlockStatement' && /^(FunctionDeclaration|FunctionExpression)$/.test(owner.type),
+                'Block-scoped function ' + node.id.name);
+        if (node.type === 'MemberExpression' && !node.computed)
+            assert.ok(!['Object.assign','Number.isInteger'].includes(node.object.name+'.'+node.property.name)
+                && node.property.name !== 'find', 'Unsupported method ' + node.property.name);
+        for (const child of Object.values(node)) {
+            if (Array.isArray(child)) child.forEach(item => visit(item,node,parent));
+            else visit(child,node,parent);
+        }
+    }
+    for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.js')))
+        visit(require('acorn').parse(fs.readFileSync(path.join(dir,file),'utf8'),{ecmaVersion:5}));
 });
