@@ -1,0 +1,433 @@
+'use strict';
+// Art mode tweaks: hides the date or the info card of personal photos in Samsung Art App, sets the slideshow interval
+// and sends Left/Right to Art Mode. Plain ES5 for the TV's Node 4.4. Nothing changes until Apply.
+// The DLL patches are computed on the TV from the installed Samsung files (ilpatch.js).
+// Optionally, the Vetro launcher is closed when it opens by itself as Art Mode comes on screen.
+
+var fs = require('fs');
+var path = require('path');
+var crypto = require('crypto');
+var il = require('./ilpatch.js');
+
+var APP_ID = 'org.tizen.art-app';
+var BIN = '/opt/usr/apps/org.tizen.art-app/bin';
+var NATIVE = BIN + '/.native_image';
+// Outside ctx.dir, which a Shard update replaces.
+var BACKUP = '/opt/usr/home/owner/share/art-mode-tweaks-backup';
+var INTERVAL_KEY = 'db/art-app/slideshow_test_interval';
+var MAX_INTERVAL = 604800;
+var FILES = {
+    app: { file: BIN + '/ArtApp.dll', stem: 'ArtApp' },
+    data: { file: BIN + '/ArtDataManagement.dll', stem: 'ArtDataManagement' }
+};
+// Original pairs whose patches were checked on screen, with the hashes the patches give.
+var VALIDATED = [{
+    version: '3.61.72',
+    app: 'b88343fb0d64b28bf2ade8be585c0131d67a431526e8d2af54914352c0f7787e',
+    data: 'c7eee5f16aa37fd23706591d28e25ebaaf2573f642e628b2564e9ac5542835ca',
+    card: 'de7a7696b9946f8d85f2a4114ceb1d8642389204a5c1be299e01192507846eef',
+    date: '28ede2a0de933a6a41c4a57e89e4a0ef546c8ad87e90aa09ec175fee0793dd2d'
+}];
+var MODES = { off: true, date: true, card: true };
+var ART_WINDOW = '($NF == "ArtMainWindow" || index($NF, "org.tizen.art-app/bin/ArtApp.dll") > 0)';
+// ArtMainWindow is visible when Map=V, Vis=1, Icon=0 and Vsbt is neither 2 nor negative. The Map column is NF-4,
+// or NF-5 when the TP column is filled.
+var ART_FOREGROUND_AWK = ART_WINDOW + ' ' +
+    '{ m = 0; if (NF >= 8 && $(NF-4) ~ /^[VN]$/ && $(NF-3) ~ /^[01]$/) m = NF - 4; ' +
+    'else if (NF >= 9 && $(NF-5) ~ /^[VN]$/ && $(NF-4) ~ /^[01]$/) m = NF - 5; ' +
+    'if (m && $m == "V" && $(m-1) == "1" && $(m-2) == "0" && $(m-3) ~ /^[0-9]+$/ && $(m-3) != 2) f = 1 } ' +
+    'END { exit !f }';
+// "art dock": 1 when ArtMainWindow, or the Vetro launcher's window, is mapped and not iconified (Map=V, Icon=0), even
+// when another window covers it.
+var WINDOWS_AWK = '{ m = 0; if (NF >= 8 && $(NF-4) ~ /^[VN]$/ && $(NF-3) ~ /^[01]$/) m = NF - 4; ' +
+    'else if (NF >= 9 && $(NF-5) ~ /^[VN]$/ && $(NF-4) ~ /^[01]$/) m = NF - 5; s = m && $m == "V" && $(m-2) == "0" } ' +
+    's && ' + ART_WINDOW + ' { a = 1 } s && $NF == "tvlauncher" { d = 1 } END { print a + 0, d + 0 }';
+var LAUNCHER_FIFO = '/home/owner/tvlauncher.fifo';
+var WATCH_MS = 1500;
+var LAUNCHER_GRACE_MS = 8000;   // a launcher opening this soon after Art Mode came on screen opened by itself
+
+function sh(value) { return "'" + String(value).replace(/'/g, "'\\''") + "'"; }
+function out(result) { return String((result && result.stdout) || '').trim(); }
+function hashBuffer(buffer) { return crypto.createHash('sha256').update(buffer).digest('hex'); }
+function isInteger(value) { return typeof value === 'number' && isFinite(value) && Math.floor(value) === value; }
+function failure(status, message, code) { var e = new Error(message); e.status = status; if (code) e.code = code; return e; }
+function message(error) { return String(error && error.message || error); }
+function originalPath(role, sha) { return BACKUP + '/originals/' + FILES[role].stem + '-' + sha + '.dll'; }
+function patchRecord(role, patched) { return BACKUP + '/patches/' + FILES[role].stem + '-' + patched; }
+function nativePath(app, data) { return BACKUP + '/native/' + app.slice(0, 16) + '-' + data.slice(0, 16); }
+function validatedFor(app, data) {
+    for (var i = 0; i < VALIDATED.length; i++) if (VALIDATED[i].app === app && VALIDATED[i].data === data) return VALIDATED[i];
+    return null;
+}
+
+function validSettings(body) {
+    body = body || {};
+    if (typeof body.mode !== 'string' || !MODES[body.mode]) throw failure(400, 'mode must be off, date or card');
+    if (!isInteger(body.intervalSeconds) || body.intervalSeconds < 0 || body.intervalSeconds > MAX_INTERVAL) {
+        throw failure(400, 'intervalSeconds must be an integer from 0 to ' + MAX_INTERVAL);
+    }
+    if (body.hideLauncher !== undefined && typeof body.hideLauncher !== 'boolean') throw failure(400, 'hideLauncher must be true or false');
+    return { mode: body.mode, intervalSeconds: body.intervalSeconds, allowUntested: body.allowUntested === true, hideLauncher: body.hideLauncher !== false };
+}
+
+module.exports = function (ctx) {
+    var busy = false;
+    var lastError = null;
+    var timer = null, watching = false, artSince = null, launcherHides = 0;
+
+    // ---------------------------------------------------------------- config
+    // mode, intervalSeconds: last applied. originalInterval: the key's value before the first change (null: absent),
+    // set only while a custom interval is applied. Which original a patched file came from is kept in BACKUP/patches,
+    // not here: Remove deletes the config, and Restore must still work after a reinstall.
+
+    function cfg() {
+        var c;
+        try { c = ctx.config.get(); } catch (e) { c = null; }
+        return c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+    }
+
+    function save(changes) {
+        var c = cfg();
+        Object.keys(changes).forEach(function (key) {
+            if (changes[key] === undefined) delete c[key];
+            else c[key] = changes[key];
+        });
+        ctx.config.set(c);
+    }
+
+    // ---------------------------------------------------------------- shell
+
+    function run(command, timeoutMs, allowFailure) {
+        return Promise.resolve().then(function () { return ctx.execute(command, timeoutMs || 30000); }).then(function (result) {
+            result = result || {};
+            if (result.timed_out) throw new Error('Command timed out: ' + command);
+            if (!allowFailure && result.exit_code !== 0) {
+                throw new Error(String(result.stderr || result.stdout || ('exit ' + result.exit_code)).slice(0, 600));
+            }
+            return result;
+        });
+    }
+
+    function sha(file) {
+        return run('[ -f ' + sh(file) + ' ] && sha256sum ' + sh(file) + ' || true', 10000).then(function (result) {
+            var match = /^([0-9a-f]{64})/m.exec(out(result));
+            return match ? match[1] : null;
+        });
+    }
+
+    function exists(file) {
+        return run('[ -e ' + sh(file) + ' ] && echo yes || echo no', 10000).then(function (result) { return out(result) === 'yes'; });
+    }
+
+    function getInterval() {
+        return run('vconftool get ' + sh(INTERVAL_KEY), 10000, true).then(function (result) {
+            var match = /value = (-?\d+)/.exec(out(result));
+            return match ? parseInt(match[1], 10) : null;
+        });
+    }
+
+    function writeInterval(value) {
+        return run('vconftool set -t int -f ' + sh(INTERVAL_KEY) + ' ' + value, 10000).then(getInterval).then(function (actual) {
+            if (actual !== value) throw new Error('Slideshow interval verification failed');
+        });
+    }
+
+    function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+    function isRunning(result) { return /(^|\n)\s*result:\s*running\s*(\n|$)/.test(out(result)); }
+
+    function artOnScreen() {
+        return run('enlightenment_info -topvwins 2>/dev/null | awk \'' + ART_FOREGROUND_AWK + '\'', 5000, true).then(function (result) {
+            return result.exit_code === 0;
+        });
+    }
+
+    // Read before the files change. 'screen': Art Mode is showing; 'background': running behind another app; null.
+    function appState() {
+        return run('app_launcher -r ' + APP_ID, 10000, true).then(function (result) {
+            if (!isRunning(result)) return null;
+            return artOnScreen().then(function (shown) { return shown ? 'screen' : 'background'; });
+        });
+    }
+
+    // The new files load at Art App's next start. It is started again only if Art Mode was on screen, so Apply never
+    // brings Art Mode over what is being watched; one running behind is only stopped.
+    function restartApp(was) {
+        if (!was) return Promise.resolve();
+        var stop = run('app_launcher -k ' + APP_ID, 15000, true);
+        if (was !== 'screen') return stop.then(function () { return null; });
+        return stop.then(function () { return delay(1000); }).then(function () {
+            return run('app_launcher -s ' + APP_ID, 20000, true);
+        }).then(function () { return run('app_launcher -r ' + APP_ID, 10000, true); }).then(function (result) {
+            if (!isRunning(result)) throw new Error('Art App did not restart: ' + out(result));
+        });
+    }
+
+    // A root-only file, copied into ctx.dir to be read by Node.
+    function readFromTv(file) {
+        // An unpredictable name: root copies to it, so nothing may be waiting there as a link.
+        var local = path.join(ctx.dir, 'read-' + crypto.randomBytes(8).toString('hex') + '.dll');
+        function unlink() { try { fs.unlinkSync(local); } catch (e) { /* gone */ } }
+        return run('cp ' + sh(file) + ' ' + sh(local) + ' && chmod 644 ' + sh(local), 30000).then(function () {
+            var buffer = fs.readFileSync(local);
+            unlink();
+            return buffer;
+        }, function (error) { unlink(); throw error; });
+    }
+
+    // ---------------------------------------------------------------- state
+
+    // The original behind an installed hash, and the patch it is if any.
+    function identify(role, installed) {
+        var patch = role === 'app' ? 'card' : 'date';
+        for (var i = 0; i < VALIDATED.length; i++) {
+            if (VALIDATED[i][patch] === installed) return Promise.resolve({ original: VALIDATED[i][role], patch: patch });
+        }
+        var record = patchRecord(role, installed);
+        return run('[ -f ' + sh(record) + ' ] && cat ' + sh(record) + ' || true', 10000).then(function (result) {
+            var known = out(result);
+            return /^[0-9a-f]{64}$/.test(known) ? { original: known, patch: patch } : { original: installed, patch: null };
+        });
+    }
+
+    function probe() {
+        return Promise.all([sha(FILES.app.file), sha(FILES.data.file), exists(NATIVE), getInterval()]).then(function (v) {
+            if (!v[0] || !v[1]) throw new Error('Art App DLLs not found in ' + BIN);
+            return Promise.all([identify('app', v[0]), identify('data', v[1])]).then(function (ids) { return { v: v, app: ids[0], data: ids[1] }; });
+        }).then(function (r) {
+            var v = r.v, app = r.app, data = r.data;
+            return exists(nativePath(app.original, data.original)).then(function (aside) {
+                var validated = validatedFor(app.original, data.original);
+                return {
+                    mode: app.patch || data.patch || 'off',
+                    appSha: v[0], dataSha: v[1], appOriginal: app.original, dataOriginal: data.original,
+                    validatedVersion: validated ? validated.version : null,
+                    nativePresent: v[2], nativeAside: aside, interval: v[3]
+                };
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- files
+
+    // Keeps a verified copy of each original, once.
+    function backupOriginal(role, original, installed) {
+        var target = originalPath(role, original);
+        return sha(target).then(function (kept) {
+            if (kept === original) return null;
+            if (installed !== original) throw new Error('The original of the installed ' + FILES[role].stem + '.dll is not in ' + BACKUP);
+            return run('cp -a ' + sh(FILES[role].file) + ' ' + sh(target), 15000).then(function () { return sha(target); }).then(function (hash) {
+                if (hash !== original) throw new Error('Backup of ' + FILES[role].stem + '.dll changed while it was copied');
+            });
+        });
+    }
+
+    // Copies the original next to the installed file, writes the patch into the copy (which keeps the original's owner,
+    // mode and SMACK label), checks it, then renames it over the installed file.
+    function installFile(role, original, wanted, buffer) {
+        var file = FILES[role].file, temp = file + '.art-mode-tweaks-new', local = path.join(ctx.dir, FILES[role].stem + '.patched.dll');
+        return sha(file).then(function (current) {
+            if (current === wanted) return null;
+            return run('rm -f ' + sh(temp) + ' && cp -a ' + sh(originalPath(role, original)) + ' ' + sh(temp), 15000).then(function () {
+                if (wanted === original) return null;
+                fs.writeFileSync(local, buffer, { mode: 384 });
+                return run('cat ' + sh(local) + ' > ' + sh(temp), 15000);
+            }).then(function () {
+                try { fs.unlinkSync(local); } catch (e) { /* not written */ }
+                return sha(temp);
+            }).then(function (hash) {
+                if (hash !== wanted) throw new Error('Staged ' + FILES[role].stem + '.dll SHA-256 mismatch');
+                return run('mv -f ' + sh(temp) + ' ' + sh(file) + ' && sha256sum ' + sh(file), 10000);
+            }).then(function (result) {
+                if (out(result).slice(0, 64) !== wanted) throw new Error('Installed ' + FILES[role].stem + '.dll SHA-256 mismatch');
+            });
+        });
+    }
+
+    // The patched bytes of one file, from its kept original. The card patch reads the photo types from the date code.
+    function computePatch(role, s) {
+        return Promise.all([readFromTv(originalPath('app', s.appOriginal)), readFromTv(originalPath('data', s.dataOriginal))]).then(function (b) {
+            if (hashBuffer(b[0]) !== s.appOriginal || hashBuffer(b[1]) !== s.dataOriginal) throw new Error('A kept original changed');
+            var buffer;
+            try {
+                buffer = role === 'app' ? il.patchCard(b[0], il.photoTypes(new il.Assembly(b[1]))) : il.patchDate(b[1]);
+            } catch (e) {
+                throw failure(409, 'This Art App version cannot get the ' + (role === 'app' ? 'card' : 'date') + ' patch: ' + message(e));
+            }
+            var hash = hashBuffer(buffer), from = role === 'app' ? s.appOriginal : s.dataOriginal;
+            // Recorded before the patch is installed, so an installed patch is always recognised.
+            return run('printf %s ' + sh(from) + ' > ' + sh(patchRecord(role, hash)), 10000).then(function () {
+                return { hash: hash, buffer: buffer };
+            });
+        });
+    }
+
+    // The native image runs Samsung's original code, so it is moved aside while a patch is installed. One that Art App
+    // generated since is dropped.
+    function setNative(s, patched) {
+        var aside = nativePath(s.appOriginal, s.dataOriginal);
+        if (patched) {
+            if (!s.nativePresent) return Promise.resolve();
+            return run(s.nativeAside ? 'rm -rf ' + sh(NATIVE) : 'mv ' + sh(NATIVE) + ' ' + sh(aside), 15000);
+        }
+        if (!s.nativeAside) return Promise.resolve();
+        return run('rm -rf ' + sh(NATIVE) + ' && mv ' + sh(aside) + ' ' + sh(NATIVE), 15000);
+    }
+
+    function setFiles(mode, allowUntested) {
+        return run('mkdir -p ' + sh(BACKUP + '/originals') + ' ' + sh(BACKUP + '/native') + ' ' + sh(BACKUP + '/patches') + ' && chmod 700 ' + sh(BACKUP), 10000).then(probe).then(function (s) {
+            if (mode === s.mode && (mode !== 'off' || !s.nativeAside)) return null;
+            if (mode !== 'off' && !s.validatedVersion && !allowUntested) {
+                throw failure(409, 'This Art App version was never tested with the patch', 'untested');
+            }
+            var role = mode === 'card' ? 'app' : 'data', was;
+            return appState().then(function (state) {
+                was = state;
+                return backupOriginal('app', s.appOriginal, s.appSha);
+            }).then(function () {
+                return backupOriginal('data', s.dataOriginal, s.dataSha);
+            }).then(function () {
+                return mode === 'off' ? null : computePatch(role, s);
+            }).then(function (patch) {
+                return setNative(s, mode !== 'off').then(function () {
+                    return installFile('app', s.appOriginal, role === 'app' && patch ? patch.hash : s.appOriginal, patch && patch.buffer);
+                }).then(function () {
+                    return installFile('data', s.dataOriginal, role === 'data' && patch ? patch.hash : s.dataOriginal, patch && patch.buffer);
+                });
+            }).then(function () { return restartApp(was); });
+        });
+    }
+
+    function setIntervalSeconds(seconds) {
+        var c = cfg(), captured = 'originalInterval' in c;
+        if (seconds > 0) {
+            return (captured ? Promise.resolve() : getInterval().then(function (value) { save({ originalInterval: value }); }))
+                .then(function () { return writeInterval(seconds); });
+        }
+        if (!captured) return Promise.resolve();
+        var back = c.originalInterval === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000) : writeInterval(c.originalInterval);
+        return back.then(function () { save({ originalInterval: undefined }); });
+    }
+
+    function exclusive(work) {
+        if (busy) return Promise.reject(failure(409, 'Another change is under way'));
+        busy = true;
+        lastError = null;
+        return Promise.resolve().then(work).then(function (value) {
+            busy = false;
+            return value;
+        }, function (error) {
+            busy = false;
+            lastError = message(error);
+            throw error;
+        });
+    }
+
+    function apply(settings) {
+        return exclusive(function () {
+            return setFiles(settings.mode, settings.allowUntested).then(function () {
+                return setIntervalSeconds(settings.intervalSeconds);
+            }).then(function () { save({ mode: settings.mode, intervalSeconds: settings.intervalSeconds, hideLauncher: settings.hideLauncher }); });
+        });
+    }
+
+    // The interval first: it needs no file.
+    function restore() {
+        return exclusive(function () {
+            return setIntervalSeconds(0).then(function () { return setFiles('off', true); })
+                .then(function () { save({ mode: 'off', intervalSeconds: 0 }); });
+        });
+    }
+
+    // ---------------------------------------------------------------- navigation
+
+    function navigate(direction) {
+        var key = direction === 'next' ? 'Right' : 'Left';
+        return artOnScreen().then(function (shown) {
+            if (!shown) throw failure(409, 'Art Mode is not on screen');
+            if (ctx.keys && ctx.keys.names.indexOf(key) >= 0) return ctx.keys.send(key, 'press');
+            return run('/usr/bin/input_keyevent ' + key, 5000);
+        }).then(function () { return { ok: true, key: key }; });
+    }
+
+    // ---------------------------------------------------------------- launcher over Art Mode
+
+    // The launcher opens by itself at wake and after a cold start. When that happens as Art Mode comes on screen, it is
+    // closed through its FIFO. A launcher opened later (the Home key) is left alone.
+    function watchLauncher() {
+        if (watching || cfg().hideLauncher === false) return;
+        watching = true;
+        run('enlightenment_info -topvwins 2>/dev/null | awk \'' + WINDOWS_AWK + '\'', 5000, true).then(function (result) {
+            var seen = out(result).split(/\s+/), art = seen[0] === '1', dock = seen[1] === '1', now = Date.now();
+            if (!art) { artSince = null; return null; }
+            if (artSince === null) artSince = now;
+            if (!dock || now - artSince > LAUNCHER_GRACE_MS) return null;
+            launcherHides++;
+            return run('[ -p ' + sh(LAUNCHER_FIFO) + ' ] && ( exec 3<>' + sh(LAUNCHER_FIFO) + ' && echo hide >&3 ) || true', 5000, true);
+        }).then(function () { watching = false; }, function () { watching = false; });
+    }
+
+    // ---------------------------------------------------------------- HTTP
+
+    function readBody(req) {
+        return new Promise(function (resolve, reject) {
+            var text = '';
+            req.on('data', function (chunk) {
+                text += chunk;
+                if (text.length > 65536) { req.destroy(); reject(failure(413, 'Body too large')); }
+            });
+            req.on('end', function () {
+                try { resolve(JSON.parse(text || '{}')); } catch (e) { reject(failure(400, 'Invalid JSON body')); }
+            });
+            req.on('error', reject);
+        });
+    }
+
+    function json(res, body, code) {
+        res.writeHead(code || 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+    }
+
+    function status() {
+        var c = cfg();
+        return probe().then(function (actual) {
+            return { busy: busy, lastError: lastError, launcherHides: launcherHides, actual: actual,
+                config: { mode: MODES[c.mode] ? c.mode : 'off', intervalSeconds: c.intervalSeconds || 0, hideLauncher: c.hideLauncher !== false } };
+        });
+    }
+
+    function answer(res, promise) {
+        promise.then(function (body) { json(res, body); }, function (error) {
+            json(res, { ok: false, error: message(error), code: error && error.code }, error && error.status || 500);
+        });
+    }
+
+    return {
+        start: function () { timer = setInterval(watchLauncher, WATCH_MS); },
+        stop: function () { clearInterval(timer); timer = null; },
+        status: function () { return { busy: busy, lastError: lastError, launcherHides: launcherHides }; },
+        route: function (req, res, sub) {
+            if (sub === 'ui' && req.method === 'GET') {
+                res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+                res.end(fs.readFileSync(path.join(__dirname, 'ui.html'), 'utf8'));
+                return true;
+            }
+            if (sub === 'status' && req.method === 'GET') {
+                answer(res, status());
+                return true;
+            }
+            if ((sub === 'next' || sub === 'previous') && req.method === 'POST') {
+                answer(res, navigate(sub));
+                return true;
+            }
+            if (sub === 'apply' && req.method === 'POST') {
+                answer(res, readBody(req).then(function (body) { return apply(validSettings(body)); }).then(status).then(function (s) { return { ok: true, status: s }; }));
+                return true;
+            }
+            if (sub === 'restore' && req.method === 'POST') {
+                answer(res, restore().then(status).then(function (s) { return { ok: true, status: s }; }));
+                return true;
+            }
+            return false;
+        }
+    };
+};
