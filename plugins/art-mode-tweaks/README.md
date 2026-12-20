@@ -20,6 +20,8 @@ Versions tested on screen are listed in `VALIDATED` in `index.js`, today Art App
 
 On by default. The Vetro launcher opens by itself when the TV wakes and after a cold start, which can put it over Art Mode as Art Mode comes on screen. Every 1.5 s the Shard reads the window list; when the launcher's window appears within 8 s of Art Mode coming on screen, it sends `hide` to the launcher's FIFO. A launcher opened later, with the Home key, is left alone.
 
+**Private integration:** `/home/owner/tvlauncher.fifo` is a Vetro launcher implementation detail, not Shard API. It is not supported and a Vetro update can break it; the rest of the Shard does not depend on it.
+
 ## Previous and next
 
 The dashboard buttons send Right or Left (`ctx.keys.send`, or `input_keyevent` on older Vetro), only while Art Mode is on screen.

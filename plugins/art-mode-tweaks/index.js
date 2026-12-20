@@ -304,7 +304,10 @@ module.exports = function (ctx) {
                 .then(function () { return writeInterval(seconds); });
         }
         if (!captured) return Promise.resolve();
-        var back = c.originalInterval === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000) : writeInterval(c.originalInterval);
+        // A key that is already gone is what unset wants: only a key still there is an error, so Restore can go on.
+        var back = c.originalInterval === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(getInterval).then(function (left) {
+            if (left !== null) throw new Error('Slideshow interval could not be removed');
+        }) : writeInterval(c.originalInterval);
         return back.then(function () { save({ originalInterval: undefined }); });
     }
 

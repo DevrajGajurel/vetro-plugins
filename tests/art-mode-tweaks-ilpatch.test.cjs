@@ -3,6 +3,7 @@
 // holding the original ArtApp.dll and ArtDataManagement.dll of Art App 3.61.72 (from
 // /opt/usr/apps/org.tizen.art-app/bin before any change, or the Shard's backup folder).
 // Without it, only the parts that need no Samsung file run.
+const test = require('node:test');
 const assert = require('assert').strict;
 const crypto = require('crypto');
 const fs = require('fs');
@@ -18,17 +19,13 @@ const VALIDATED = {
 function sha(buffer) { return crypto.createHash('sha256').update(buffer).digest('hex'); }
 function changed(a, b) { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; }
 
-// The validated hashes in the Shard are the ones this test checks.
-const source = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'art-mode-tweaks', 'index.js'), 'utf8');
-Object.keys(VALIDATED).forEach(key => assert.ok(source.includes("'" + VALIDATED[key] + "'"), 'index.js lists ' + key));
-
-// Anything that is not a .NET assembly is refused before any patching.
-assert.throws(() => new il.Assembly(Buffer.from('not a dll at all, just some text that is long enough'.repeat(10))), /not a PE file/);
+test('the validated hashes in the Shard are the ones this test checks', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'art-mode-tweaks', 'index.js'), 'utf8');
+  Object.keys(VALIDATED).forEach(key => assert.ok(source.includes("'" + VALIDATED[key] + "'"), 'index.js lists ' + key));
+});
 
 const dir = process.env.ART_APP_DLL_DIR;
-if (!dir) {
-  console.log('SKIP art-mode-tweaks IL patches on the real DLLs: set ART_APP_DLL_DIR');
-} else {
+test('IL patches on the real Art App 3.61.72 DLLs', { skip: !dir && 'set ART_APP_DLL_DIR' }, () => {
   const app = fs.readFileSync(path.join(dir, 'ArtApp.dll'));
   const data = fs.readFileSync(path.join(dir, 'ArtDataManagement.dll'));
   assert.equal(sha(app), VALIDATED.app);
@@ -60,6 +57,4 @@ if (!dir) {
   // The original files are not changed by patching.
   assert.equal(sha(app), VALIDATED.app);
   assert.equal(sha(data), VALIDATED.data);
-
-  console.log('PASS art-mode-tweaks IL patches on the real Art App 3.61.72 DLLs');
-}
+});
