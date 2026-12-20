@@ -54,8 +54,8 @@
         "exec"
       ],
       "url": "dist/art-mode-tweaks-1.0.0.vplugin",
-      "sha256": "350589913bf01c5dc128c03bfee84377530742ac5b82d64651e6480b1b4a37e7",
-      "size": 62519
+      "sha256": "bc87011169a309dfe9a1e5b295aa3e760aa872e3af896ad1cf3c76a2202495d3",
+      "size": 73105
     },
     {
       "id": "art-sql",

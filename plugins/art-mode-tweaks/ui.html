@@ -41,6 +41,11 @@ small{display:block;margin-top:4px;color:var(--muted);font-size:12px}
   <label><input id="hideLauncher" type="checkbox" checked> Close the launcher when it opens by itself over Art Mode</label>
   <small>The Home key still opens it.</small>
 </fieldset>
+<fieldset>
+  <legend>Previous / Next</legend>
+  <label><input id="keepSlideshow" type="checkbox" checked> Keep the slideshow going</label>
+  <small>Samsung stops the slideshow on Left/Right, the remote's and these buttons'. Patches ArtApp.dll; changing it restarts Art App if Art Mode is on screen.</small>
+</fieldset>
 <p>
   <button id="apply" type="button">Apply</button>
   <button id="restore" type="button">Restore originals</button>
@@ -62,9 +67,10 @@ function show(d){
   var s=d.status||d,a=s.actual||{},c=s.config||{};
   say(s.lastError||"",!!s.lastError);
   var installed=document.querySelector('input[name="mode"][value="'+a.mode+'"]');
-  $("state").textContent="Installed: "+(installed?installed.parentNode.textContent.trim():"?")+" · interval: "+(a.interval==null?"Samsung":a.interval+" s")+" · Art App "+(a.validatedVersion||"version not tested");
+  $("state").textContent="Installed: "+(installed?installed.parentNode.textContent.trim():"?")+(a.keepSlideshow?" · slideshow kept on Previous/Next":"")+" · interval: "+(a.interval==null?"Samsung":a.interval+" s")+" · Art App "+(a.validatedVersion||"version not tested");
   var radio=document.querySelector('input[name="mode"][value="'+c.mode+'"]');if(radio)radio.checked=true;
   if(typeof c.hideLauncher==="boolean")$("hideLauncher").checked=c.hideLauncher;
+  if(typeof c.keepSlideshow==="boolean")$("keepSlideshow").checked=c.keepSlideshow;
   if(typeof c.intervalSeconds==="number")$("interval").value=Math.round(c.intervalSeconds/60);
   return d;
 }
@@ -78,7 +84,7 @@ function twoStep(button,label,prompt,action){
   };
 }
 var untested=false;
-function settings(){return{mode:document.querySelector('input[name="mode"]:checked').value,intervalSeconds:Math.round(Number($("interval").value)*60),hideLauncher:$("hideLauncher").checked,allowUntested:untested}}
+function settings(){return{mode:document.querySelector('input[name="mode"]:checked').value,intervalSeconds:Math.round(Number($("interval").value)*60),hideLauncher:$("hideLauncher").checked,keepSlideshow:$("keepSlideshow").checked,allowUntested:untested}}
 twoStep($("apply"),"Apply",function(){return untested?"This Art App version was never tested with the patch. Press Confirm to apply it anyway.":""},function(){
   say("Applying…");
   post("apply",settings()).then(function(d){untested=d.code==="untested";show(d);if(untested)$("apply").onclick()}).catch(function(e){say(String(e),true)});

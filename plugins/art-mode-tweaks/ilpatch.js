@@ -478,4 +478,100 @@ function patchCard(buffer, types) {
     return out;
 }
 
-module.exports = { Assembly: Assembly, photoTypes: photoTypes, patchDate: patchDate, patchCard: patchCard };
+// ---------------------------------------------------------------- the slideshow patch
+
+// The int32 value of an enum member, from the Constant table.
+function enumValue(asm, typeName, memberName) {
+    var types = asm.rows[0x02] || 0, fields = asm.rows[0x04] || 0, found = [];
+    for (var t = 1; t <= types; t++) {
+        var name = asm.typeName(0x02, t);
+        if (name !== typeName && name.slice(name.lastIndexOf('.') + 1) !== typeName) continue;
+        var start = asm.row(0x02, t)[4], end = t < types ? asm.row(0x02, t + 1)[4] : fields + 1;
+        for (var f = start; f < end; f++) if (asm.string(asm.row(0x04, f)[1]) === memberName) found.push(f);
+    }
+    if (found.length !== 1) fail(typeName + '.' + memberName + ' found ' + found.length + ' times');
+    for (var c = 1; c <= (asm.rows[0x0B] || 0); c++) {
+        var r = asm.row(0x0B, c), parent = asm.decodeCoded('HasConstant', r[1]);
+        if (parent.table !== 0x04 || parent.rid !== found[0]) continue;
+        var p = asm.streams['#Blob'].offset + r[2];
+        if ((r[0] & 0xFF) !== 0x08 || asm.buffer[p] !== 4) fail(typeName + '.' + memberName + ' is not an int32 constant');
+        return asm.buffer.readInt32LE(p + 1);
+    }
+    fail(typeName + '.' + memberName + ' has no value');
+}
+
+// The RequestFullScreenType values the slideshow patch reads and writes, from ArtDataManagement.dll.
+function requestTypes(asm) {
+    return { full: enumValue(asm, 'RequestFullScreenType', 'Full'), slideShow: enumValue(asm, 'RequestFullScreenType', 'SlideShow') };
+}
+
+// ArtApp.dll, ContentControl::NavigateContentList (Left/Right in Art Mode):
+//     request = launchedFullScreenInfo.Clone();
+//     request.Type = Full;  request.Requester = navigate;  request.Content = next;
+//     ArtLog.E(string.Format("Navigate content: ...", ...));
+// A Full request is saved as a single photo, which ends the slideshow. The log call is dropped, and its bytes hold:
+//     if (request.Type != SlideShow) request.Type = Full;
+//     request.Requester = navigate;  request.Content = next;
+// so a step during a slideshow is saved as a slideshow step, with its timer started again, and any other stays Full.
+function slideshowPatchSite(asm, values) {
+    var body = asm.findMethod('ContentControl', 'NavigateContentList'), list = body.instructions, sites = [];
+    for (var i = 0; i + 9 < list.length; i++) {
+        if (!isLdloc(list[i]) || !isLdcI4(list[i + 1]) || ldcValue(list[i + 1]) !== values.full ||
+            !calls(asm, list[i + 2], OP.callvirt, 'RequestFullScreen', 'set_Type')) continue;
+        var request = localIndex(list[i]);
+        if (!(isLdloc(list[i + 3]) && localIndex(list[i + 3]) === request && isLdcI4(list[i + 4]) &&
+              calls(asm, list[i + 5], OP.callvirt, 'RequestFullScreen', 'set_Requester') &&
+              isLdloc(list[i + 6]) && localIndex(list[i + 6]) === request && isLdloc(list[i + 7]) &&
+              calls(asm, list[i + 8], OP.callvirt, 'RequestFullScreen', 'set_Content'))) fail('NavigateContentList: unexpected code after set_Type');
+        // The log statement: ldsfld ArtLog::E, then only loads, boxing, getters and string.Format, up to Log::Invoke.
+        if (!(list[i + 9].op === OP.ldsfld && sameMember(asm.memberName(list[i + 9].operand >>> 0) || '', 'ArtLog', 'E'))) fail('NavigateContentList: no log after the request');
+        var j = i + 10;
+        for (; j < list.length; j++) {
+            var ins = list[j], name = (ins.op === OP.call || ins.op === OP.callvirt || ins.op === OP.ldsfld) ? asm.memberName(ins.operand >>> 0) || '' : '';
+            if (ins.op === OP.callvirt && /::Invoke$/.test(name)) break;
+            if (ins.op === 0x72 || isLdcI4(ins) || isLdloc(ins) || (ins.op >= 0x02 && ins.op <= 0x05) || ins.op === 0x0E || ins.op === 0x8C) continue;
+            if (ins.op === OP.ldsfld || (ins.op === OP.callvirt && /::get_\w+$/.test(name)) || (ins.op === OP.call && /^System\.String::Format$/.test(name))) continue;
+            fail('NavigateContentList: unexpected instruction in the log statement at IL_' + hex(ins.at));
+        }
+        if (j === list.length) fail('NavigateContentList: log statement has no end');
+        sites.push({ body: body, from: list[i].at, to: list[j].at + list[j].size, setType: list.slice(i, i + 3), rest: list.slice(i + 3, i + 9) });
+    }
+    if (sites.length !== 1) fail('navigation request found ' + sites.length + ' times in NavigateContentList');
+    checkIncoming(body, sites[0].from, sites[0].to);
+    checkClauses(body, sites[0].from, sites[0].to);
+    return sites[0];
+}
+
+function patchSlideshow(buffer, values) {
+    if (!values || !isFinite(values.full) || !isFinite(values.slideShow) || values.full === values.slideShow) fail('no request types');
+    var out = clone(buffer);
+    var asm = new Assembly(out), site = slideshowPatchSite(asm, values), body = site.body, code = [], labels = {}, fixups = [];
+    var getType = asm.findMember('RequestFullScreen', 'get_Type');
+    function bytes() { for (var i = 0; i < arguments.length; i++) code.push(arguments[i] & 0xFF); }
+    function token(op, value) { bytes(op, value, value >>> 8, value >>> 16, value >>> 24); }
+    function copy(ins) { for (var i = 0; i < ins.size; i++) code.push(out[body.code + ins.at + i]); }
+    function branch(op, label) { bytes(op, 0); fixups.push({ at: code.length - 1, label: label }); }
+
+    copy(site.setType[0]); bytes(OP.dup); token(OP.callvirt, getType);  // request, type
+    token(OP.ldcI4, values.slideShow); branch(0x2E, 'keep');           // beq.s: request
+    copy(site.setType[1]); copy(site.setType[2]);                       // request.Type = Full
+    branch(OP.brS, 'rest');
+    labels.keep = code.length;
+    bytes(OP.pop);                                                      // a slideshow stays a slideshow
+    labels.rest = code.length;
+    site.rest.forEach(copy);                                            // Requester = navigate, Content = next
+    var room = site.to - site.from;
+    if (code.length > room) fail('not enough room for the slideshow test (' + code.length + ' > ' + room + ')');
+    while (code.length < room) code.push(OP.nop);
+    fixups.forEach(function (f) { code[f.at] = (labels[f.label] - (f.at + 1)) & 0xFF; });
+    for (var i = 0; i < code.length; i++) out[body.code + site.from + i] = code[i];
+    if (body.maxStack < 3) {                                            // request, type, SlideShow
+        if (!body.fat) fail('tiny method header: max stack 8 is enough, unexpected');
+        out.writeUInt16LE(3, body.header + 2);
+    }
+    verify(out, body, 'slideshow patch');
+    return out;
+}
+
+module.exports = { Assembly: Assembly, photoTypes: photoTypes, patchDate: patchDate, patchCard: patchCard,
+    requestTypes: requestTypes, patchSlideshow: patchSlideshow };

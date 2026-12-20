@@ -32,6 +32,11 @@ const fakeIl = {
     assert.deepEqual(types, [2, 3]);
     if (buffer.includes('NOCARD')) throw new Error('ShowAnimation found 0 times');
     return Buffer.concat([buffer, Buffer.from('+card')]);
+  },
+  requestTypes: () => ({ full: 3, slideShow: 4 }),
+  patchSlideshow(buffer, values) {
+    assert.deepEqual(values, { full: 3, slideShow: 4 });
+    return Buffer.concat([buffer, Buffer.from('+slideshow')]);
   }
 };
 const ilPath = require.resolve(path.join(ROOT, 'ilpatch.js'));
@@ -69,7 +74,7 @@ function fakeTv(options) {
       fsx.set(m[2], file(fs.readFileSync(m[1])));
       return true;
     }
-    if ((m = /^printf %s '([0-9a-f]{64})' > '([^']+)'$/.exec(part))) {
+    if ((m = /^printf %s '([0-9a-f]{64} [a-z+]+)' > '([^']+)'$/.exec(part))) {
       assert.ok(m[2].startsWith(BACKUP + '/patches/'), 'records only in the backup');
       fsx.set(m[2], file(m[1]));
       return true;
@@ -136,7 +141,7 @@ function setup(options) {
 const writes = commands => commands.filter(c => /(^|&& )(mv |cp -a |cat '[^']+' > |rm |printf )/.test(c) || c.startsWith('app_launcher'));
 const original = (stem, content) => BACKUP + '/originals/' + stem + '-' + sha(content) + '.dll';
 const aside = (app, data) => BACKUP + '/native/' + sha(app).slice(0, 16) + '-' + sha(data).slice(0, 16);
-const card = { mode: 'card', intervalSeconds: 0, allowUntested: true };
+const card = { mode: 'card', intervalSeconds: 0, allowUntested: true, keepSlideshow: false };
 
 test('bad input is refused, and an untested Art App version needs a confirmation before anything changes', async () => {
   const { tv, api } = setup();
@@ -150,14 +155,14 @@ test('bad input is refused, and an untested Art App version needs a confirmation
 
 test('interval only: no file, no restart; Restore removes a key that did not exist, or puts the first value back', async () => {
   const { tv, api } = setup();
-  assert.equal((await call(api, 'apply', { mode: 'off', intervalSeconds: 600 })).body.ok, true);
+  assert.equal((await call(api, 'apply', { mode: 'off', intervalSeconds: 600, keepSlideshow: false })).body.ok, true);
   assert.equal(tv.state.interval, 600);
   assert.equal((await call(api, 'restore')).body.ok, true);
   assert.equal(tv.state.interval, null);
   assert.deepEqual(writes(tv.state.commands), []);
   const kept = setup({ state: { interval: 30 } });
-  await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 120 });
-  await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 240 });
+  await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 120, keepSlideshow: false });
+  await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 240, keepSlideshow: false });
   await call(kept.api, 'restore');
   assert.equal(kept.tv.state.interval, 30);
 });
@@ -177,12 +182,12 @@ test('card, an interval change, date, then Restore', async () => {
   // Art App regenerated its native image: an interval change still touches no file.
   tv.fsx.set(NATIVE, { type: 'dir', tree: 'aot-patched' });
   let count = tv.state.commands.length;
-  assert.equal((await call(api, 'apply', { mode: 'card', intervalSeconds: 300 })).body.ok, true);
+  assert.equal((await call(api, 'apply', { mode: 'card', intervalSeconds: 300, keepSlideshow: false })).body.ok, true);
   assert.deepEqual(writes(tv.state.commands.slice(count)), []);
   assert.equal(tv.state.interval, 300);
 
   count = tv.state.commands.length;
-  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 300, allowUntested: true })).body.ok, true);
+  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 300, allowUntested: true, keepSlideshow: false })).body.ok, true);
   assert.equal(tv.text(APP_DLL), 'APP-1');
   assert.equal(tv.text(DATA_DLL), 'DATA-1+date');
   assert.equal(tv.fsx.has(NATIVE), false, 'the regenerated native image is dropped');
@@ -206,7 +211,7 @@ test('a patch that cannot be computed or written installs nothing and leaves the
   assert.match(refused.body.error, /cannot get the card patch: ShowAnimation found 0 times/);
   assert.equal(tv.text(APP_DLL), 'APP-NOCARD');
   assert.equal(tv.fsx.has(NATIVE), true);
-  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 0, allowUntested: true })).body.ok, true);
+  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 0, allowUntested: true, keepSlideshow: false })).body.ok, true);
 
   const failed = setup({ state: { catFails: 'ArtApp' } });
   assert.match((await call(failed.api, 'apply', card)).body.error, /write error/);
@@ -231,7 +236,7 @@ test('Art App updated while patched: the new files are new originals, with their
 
 test('removed without Restore, then installed again: the patch is still recognised and restored', async () => {
   const { tv, api } = setup();
-  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 0, allowUntested: true })).body.ok, true);
+  assert.equal((await call(api, 'apply', { mode: 'date', intervalSeconds: 0, allowUntested: true, keepSlideshow: false })).body.ok, true);
   tv.ctx.config.set({});
   const again = createPlugin(tv.ctx);
   const seen = await call(again, 'status', null, 'GET');
@@ -254,4 +259,30 @@ test('Art App is started again only if Art Mode was on screen; behind another ap
   const stopped = setup({ state: { running: false } });
   assert.equal((await call(stopped.api, 'apply', card)).body.ok, true);
   assert.equal(stopped.tv.state.commands.some(c => /^app_launcher -[ks]/.test(c)), false);
+});
+
+test('keep the slideshow: alone, with the card patch in the same file, then without; a 1.0.0 record still reads as card', async () => {
+  const { tv, api } = setup();
+  const alone = await call(api, 'apply', { mode: 'off', intervalSeconds: 0, allowUntested: true });
+  assert.equal(alone.body.ok, true, JSON.stringify(alone.body));
+  assert.equal(tv.text(APP_DLL), 'APP-1+slideshow');
+  assert.equal(tv.fsx.has(NATIVE), false, 'patched IL needs the native image aside');
+  assert.deepEqual([alone.body.status.actual.mode, alone.body.status.actual.keepSlideshow], ['off', true]);
+  assert.equal((await call(api, 'apply', card)).body.ok, true);
+  assert.equal(tv.text(APP_DLL), 'APP-1+card');
+  const both = await call(api, 'apply', Object.assign({}, card, { keepSlideshow: true }));
+  assert.equal(tv.text(APP_DLL), 'APP-1+card+slideshow');
+  assert.deepEqual([both.body.status.actual.mode, both.body.status.actual.keepSlideshow], ['card', true]);
+  assert.equal((await call(api, 'restore')).body.ok, true);
+  assert.equal(tv.text(APP_DLL), 'APP-1');
+  assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
+
+  // Patched by 1.0.0: its record holds only the original's SHA-256.
+  const old = setup({ app: 'APP-1+card' });
+  old.tv.fsx.set(original('ArtApp', 'APP-1'), { type: 'file', content: Buffer.from('APP-1') });
+  old.tv.fsx.set(BACKUP + '/patches/ArtApp-' + sha('APP-1+card'), { type: 'file', content: Buffer.from(sha('APP-1')) });
+  const seen = (await call(old.api, 'status', null, 'GET')).body.actual;
+  assert.deepEqual([seen.mode, seen.keepSlideshow, seen.appOriginal], ['card', false, sha('APP-1')]);
+  assert.equal((await call(old.api, 'apply', Object.assign({}, card, { keepSlideshow: true }))).body.ok, true);
+  assert.equal(old.tv.text(APP_DLL), 'APP-1+card+slideshow');
 });

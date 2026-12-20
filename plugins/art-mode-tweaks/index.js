@@ -1,6 +1,6 @@
 'use strict';
 // Art mode tweaks: hides the date or the info card of personal photos in Samsung Art App, sets the slideshow interval
-// and sends Left/Right to Art Mode. Plain ES5 for the TV's Node 4.4. Nothing changes until Apply.
+// and sends Left/Right to Art Mode, which can keep the slideshow going. Plain ES5 for the TV's Node 4.4. Nothing changes until Apply.
 // The DLL patches are computed on the TV from the installed Samsung files (ilpatch.js).
 // Optionally, the Vetro launcher is closed when it opens by itself as Art Mode comes on screen.
 
@@ -26,8 +26,12 @@ var VALIDATED = [{
     app: 'b88343fb0d64b28bf2ade8be585c0131d67a431526e8d2af54914352c0f7787e',
     data: 'c7eee5f16aa37fd23706591d28e25ebaaf2573f642e628b2564e9ac5542835ca',
     card: 'de7a7696b9946f8d85f2a4114ceb1d8642389204a5c1be299e01192507846eef',
-    date: '28ede2a0de933a6a41c4a57e89e4a0ef546c8ad87e90aa09ec175fee0793dd2d'
+    date: '28ede2a0de933a6a41c4a57e89e4a0ef546c8ad87e90aa09ec175fee0793dd2d',
+    slideshow: '229051db3485ae3a14e8af1dd2942a4b1928877bde197e1a8d7bd40312aec54e',
+    cardSlideshow: '86030a781a740fce9759f6e6deb26ac54f315cf6b12b1f62c9559a7b432ba0ed'
 }];
+// The patches each hash of VALIDATED carries, by file.
+var KNOWN = { app: { card: ['card'], slideshow: ['slideshow'], cardSlideshow: ['card', 'slideshow'] }, data: { date: ['date'] } };
 var MODES = { off: true, date: true, card: true };
 var ART_WINDOW = '($NF == "ArtMainWindow" || index($NF, "org.tizen.art-app/bin/ArtApp.dll") > 0)';
 // ArtMainWindow is visible when Map=V, Vis=1, Icon=0 and Vsbt is neither 2 nor negative. The Map column is NF-4,
@@ -66,8 +70,11 @@ function validSettings(body) {
     if (!isInteger(body.intervalSeconds) || body.intervalSeconds < 0 || body.intervalSeconds > MAX_INTERVAL) {
         throw failure(400, 'intervalSeconds must be an integer from 0 to ' + MAX_INTERVAL);
     }
-    if (body.hideLauncher !== undefined && typeof body.hideLauncher !== 'boolean') throw failure(400, 'hideLauncher must be true or false');
-    return { mode: body.mode, intervalSeconds: body.intervalSeconds, allowUntested: body.allowUntested === true, hideLauncher: body.hideLauncher !== false };
+    ['hideLauncher', 'keepSlideshow'].forEach(function (key) {
+        if (body[key] !== undefined && typeof body[key] !== 'boolean') throw failure(400, key + ' must be true or false');
+    });
+    return { mode: body.mode, intervalSeconds: body.intervalSeconds, allowUntested: body.allowUntested === true,
+        hideLauncher: body.hideLauncher !== false, keepSlideshow: body.keepSlideshow !== false };
 }
 
 module.exports = function (ctx) {
@@ -176,16 +183,19 @@ module.exports = function (ctx) {
 
     // ---------------------------------------------------------------- state
 
-    // The original behind an installed hash, and the patch it is if any.
+    // The original behind an installed hash, and the patches it carries ([] for an original). A record holds
+    // "<original>" (one patch: card or date, as written by 1.0.0 and before) or "<original> <patch>+<patch>".
     function identify(role, installed) {
-        var patch = role === 'app' ? 'card' : 'date';
         for (var i = 0; i < VALIDATED.length; i++) {
-            if (VALIDATED[i][patch] === installed) return Promise.resolve({ original: VALIDATED[i][role], patch: patch });
+            for (var key in KNOWN[role]) {
+                if (VALIDATED[i][key] === installed) return Promise.resolve({ original: VALIDATED[i][role], patches: KNOWN[role][key] });
+            }
         }
         var record = patchRecord(role, installed);
         return run('[ -f ' + sh(record) + ' ] && cat ' + sh(record) + ' || true', 10000).then(function (result) {
-            var known = out(result);
-            return /^[0-9a-f]{64}$/.test(known) ? { original: known, patch: patch } : { original: installed, patch: null };
+            var known = /^([0-9a-f]{64})(?: ([a-z]+(?:\+[a-z]+)*))?$/.exec(out(result));
+            if (!known) return { original: installed, patches: [] };
+            return { original: known[1], patches: known[2] ? known[2].split('+') : [role === 'app' ? 'card' : 'date'] };
         });
     }
 
@@ -198,7 +208,8 @@ module.exports = function (ctx) {
             return exists(nativePath(app.original, data.original)).then(function (aside) {
                 var validated = validatedFor(app.original, data.original);
                 return {
-                    mode: app.patch || data.patch || 'off',
+                    mode: app.patches.indexOf('card') >= 0 ? 'card' : data.patches.indexOf('date') >= 0 ? 'date' : 'off',
+                    keepSlideshow: app.patches.indexOf('slideshow') >= 0, appPatches: app.patches, dataPatches: data.patches,
                     appSha: v[0], dataSha: v[1], appOriginal: app.original, dataOriginal: data.original,
                     validatedVersion: validated ? validated.version : null,
                     nativePresent: v[2], nativeAside: aside, interval: v[3]
@@ -243,19 +254,25 @@ module.exports = function (ctx) {
         });
     }
 
-    // The patched bytes of one file, from its kept original. The card patch reads the photo types from the date code.
-    function computePatch(role, s) {
+    // The patched bytes of one file, from its kept original; null for none. The card patch reads the photo types from
+    // the date code, and the slideshow patch the request types from ArtDataManagement.dll.
+    function computePatch(role, patches, s) {
+        if (!patches.length) return Promise.resolve(null);
         return Promise.all([readFromTv(originalPath('app', s.appOriginal)), readFromTv(originalPath('data', s.dataOriginal))]).then(function (b) {
             if (hashBuffer(b[0]) !== s.appOriginal || hashBuffer(b[1]) !== s.dataOriginal) throw new Error('A kept original changed');
-            var buffer;
-            try {
-                buffer = role === 'app' ? il.patchCard(b[0], il.photoTypes(new il.Assembly(b[1]))) : il.patchDate(b[1]);
-            } catch (e) {
-                throw failure(409, 'This Art App version cannot get the ' + (role === 'app' ? 'card' : 'date') + ' patch: ' + message(e));
-            }
+            var buffer = role === 'app' ? b[0] : b[1];
+            patches.forEach(function (patch) {
+                try {
+                    if (patch === 'card') buffer = il.patchCard(buffer, il.photoTypes(new il.Assembly(b[1])));
+                    else if (patch === 'slideshow') buffer = il.patchSlideshow(buffer, il.requestTypes(new il.Assembly(b[1])));
+                    else buffer = il.patchDate(buffer);
+                } catch (e) {
+                    throw failure(409, 'This Art App version cannot get the ' + patch + ' patch: ' + message(e));
+                }
+            });
             var hash = hashBuffer(buffer), from = role === 'app' ? s.appOriginal : s.dataOriginal;
             // Recorded before the patch is installed, so an installed patch is always recognised.
-            return run('printf %s ' + sh(from) + ' > ' + sh(patchRecord(role, hash)), 10000).then(function () {
+            return run('printf %s ' + sh(from + ' ' + patches.join('+')) + ' > ' + sh(patchRecord(role, hash)), 10000).then(function () {
                 return { hash: hash, buffer: buffer };
             });
         });
@@ -273,26 +290,30 @@ module.exports = function (ctx) {
         return run('rm -rf ' + sh(NATIVE) + ' && mv ' + sh(aside) + ' ' + sh(NATIVE), 15000);
     }
 
-    function setFiles(mode, allowUntested) {
+    function setFiles(mode, keepSlideshow, allowUntested) {
+        var appPatches = (mode === 'card' ? ['card'] : []).concat(keepSlideshow ? ['slideshow'] : []);
+        var dataPatches = mode === 'date' ? ['date'] : [], patched = appPatches.length + dataPatches.length > 0;
+        function same(a, b) { return a.slice().sort().join('+') === b.slice().sort().join('+'); }
         return run('mkdir -p ' + sh(BACKUP + '/originals') + ' ' + sh(BACKUP + '/native') + ' ' + sh(BACKUP + '/patches') + ' && chmod 700 ' + sh(BACKUP), 10000).then(probe).then(function (s) {
-            if (mode === s.mode && (mode !== 'off' || !s.nativeAside)) return null;
-            if (mode !== 'off' && !s.validatedVersion && !allowUntested) {
+            if (same(appPatches, s.appPatches) && same(dataPatches, s.dataPatches) && (patched || !s.nativeAside)) return null;
+            if (patched && !s.validatedVersion && !allowUntested) {
                 throw failure(409, 'This Art App version was never tested with the patch', 'untested');
             }
-            var role = mode === 'card' ? 'app' : 'data', was;
+            var was, files;
             return appState().then(function (state) {
                 was = state;
                 return backupOriginal('app', s.appOriginal, s.appSha);
             }).then(function () {
                 return backupOriginal('data', s.dataOriginal, s.dataSha);
             }).then(function () {
-                return mode === 'off' ? null : computePatch(role, s);
-            }).then(function (patch) {
-                return setNative(s, mode !== 'off').then(function () {
-                    return installFile('app', s.appOriginal, role === 'app' && patch ? patch.hash : s.appOriginal, patch && patch.buffer);
-                }).then(function () {
-                    return installFile('data', s.dataOriginal, role === 'data' && patch ? patch.hash : s.dataOriginal, patch && patch.buffer);
-                });
+                return Promise.all([computePatch('app', appPatches, s), computePatch('data', dataPatches, s)]);
+            }).then(function (patches) {
+                files = patches;
+                return setNative(s, patched);
+            }).then(function () {
+                return installFile('app', s.appOriginal, files[0] ? files[0].hash : s.appOriginal, files[0] && files[0].buffer);
+            }).then(function () {
+                return installFile('data', s.dataOriginal, files[1] ? files[1].hash : s.dataOriginal, files[1] && files[1].buffer);
             }).then(function () { return restartApp(was); });
         });
     }
@@ -327,17 +348,19 @@ module.exports = function (ctx) {
 
     function apply(settings) {
         return exclusive(function () {
-            return setFiles(settings.mode, settings.allowUntested).then(function () {
+            return setFiles(settings.mode, settings.keepSlideshow, settings.allowUntested).then(function () {
                 return setIntervalSeconds(settings.intervalSeconds);
-            }).then(function () { save({ mode: settings.mode, intervalSeconds: settings.intervalSeconds, hideLauncher: settings.hideLauncher }); });
+            }).then(function () {
+                save({ mode: settings.mode, intervalSeconds: settings.intervalSeconds, hideLauncher: settings.hideLauncher, keepSlideshow: settings.keepSlideshow });
+            });
         });
     }
 
     // The interval first: it needs no file.
     function restore() {
         return exclusive(function () {
-            return setIntervalSeconds(0).then(function () { return setFiles('off', true); })
-                .then(function () { save({ mode: 'off', intervalSeconds: 0 }); });
+            return setIntervalSeconds(0).then(function () { return setFiles('off', false, true); })
+                .then(function () { save({ mode: 'off', intervalSeconds: 0, keepSlideshow: false }); });
         });
     }
 
@@ -394,7 +417,8 @@ module.exports = function (ctx) {
         var c = cfg();
         return probe().then(function (actual) {
             return { busy: busy, lastError: lastError, launcherHides: launcherHides, actual: actual,
-                config: { mode: MODES[c.mode] ? c.mode : 'off', intervalSeconds: c.intervalSeconds || 0, hideLauncher: c.hideLauncher !== false } };
+                config: { mode: MODES[c.mode] ? c.mode : 'off', intervalSeconds: c.intervalSeconds || 0, hideLauncher: c.hideLauncher !== false,
+                    keepSlideshow: c.keepSlideshow !== false } };
         });
     }
 

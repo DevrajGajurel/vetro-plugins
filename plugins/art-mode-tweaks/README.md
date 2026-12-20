@@ -1,15 +1,16 @@
 # Art mode tweaks
 
-For Samsung Art Mode (`org.tizen.art-app`): hides the date or the whole info card on personal photos, sets a custom slideshow interval, keeps the Vetro launcher from opening by itself over Art Mode, and adds Previous/Next photo buttons to the dashboard.
+For Samsung Art Mode (`org.tizen.art-app`): hides the date or the whole info card on personal photos, sets a custom slideshow interval, keeps the Vetro launcher from opening by itself over Art Mode, and adds Previous/Next photo buttons to the dashboard that can keep the slideshow going.
 
 Not supported by Samsung: it patches Art App's DLLs on the TV. Nothing changes until **Apply**, and **Restore originals** puts everything back. Restore before removing the Shard.
 
 ## How it works
 
-The patches are computed on the TV from the installed Samsung files by `ilpatch.js`. It finds the code by type and method names and by the shape of the IL, and rewrites a few bytes inside one method. If Samsung changed that code, the patch is refused and nothing is written.
+The patches are computed on the TV from the installed Samsung files by `ilpatch.js`. It finds the code by type and method names and by the shape of the IL, and rewrites a few bytes inside one method for each patch. If Samsung changed that code, the patch is refused and nothing is written.
 
 - **Hide the date**: in `DBControl::CreateContentObject` (`ArtDataManagement.dll`), a `br.s` jumps over the code that sets a photo's date as its title.
 - **Hide the whole card**: in `InfoCardWithGuideView::ShowAnimation` (`ArtApp.dll`), the card's fade-in is skipped for photo content types, so the card stays transparent. The photo types are Samsung's own list, read from the date code.
+- **Keep the slideshow going** (on by default): see [Previous and next](#previous-and-next).
 - **Slideshow interval**: written to the test key `db/art-app/slideshow_test_interval`, which is not a supported Samsung setting. 0 puts back the value that was there before.
 
 Apply backs up each original DLL once, moves Art App's native image (`.native_image`, precompiled original code) aside so the patched IL runs, installs the patched file by an atomic rename after checking its SHA-256, and restarts Art App if Art Mode is on screen. Art App running behind another app is only stopped, so Apply never brings Art Mode over what you are watching; the new files load the next time Art Mode starts. Changing only the interval touches no file.
@@ -26,6 +27,8 @@ On by default. The Vetro launcher opens by itself when the TV wakes and after a 
 
 The dashboard buttons send Right or Left (`ctx.keys.send`, or `input_keyevent` on older Vetro), only while Art Mode is on screen.
 
+Samsung's Art App turns Left/Right in Art Mode into a single-photo request (`ContentControl::NavigateContentList`, `ArtApp.dll`), which ends the slideshow: the photo then stays until the slideshow is started again from Art Mode's menu. This applies to the remote's arrows too. With **Keep the slideshow going**, the request keeps the slideshow type when a slideshow is running (`if (request.Type != SlideShow) request.Type = Full`, in the bytes of the log call that followed). The step is then saved as a slideshow step: the slideshow goes on from the new photo, and its timer starts again. Outside a slideshow nothing changes. The enum values are read from `ArtDataManagement.dll`. This patch goes with either info card setting, and alone it also needs the native image moved aside.
+
 ## Permissions
 
 `exec`: Art App's files, its native image and the slideshow key belong to root, as do restarting Art App, reading the window list and sending keys.
@@ -37,7 +40,7 @@ The dashboard buttons send Right or Left (`ctx.keys.send`, or `input_keyevent` o
 | `sha256sum`, `[ -f … ]`, `[ -e … ]`, `cat <backup>/patches/…` | identify the installed DLLs and the files kept |
 | `mkdir -p <backup>`, `chmod 700 <backup>` | create the backup folder |
 | `cp <dll> <ctx.dir>/… && chmod 644 …` | let the Shard read a kept original to compute a patch |
-| `printf %s <sha256> > <backup>/patches/…` | record which original a patch came from |
+| `printf %s '<sha256> <patches>' > <backup>/patches/…` | record which original a patched file came from, and its patches |
 | `cp -a`, `cat <patched> > <staged>`, `mv -f`, `rm -f` | back up originals, stage the new DLL with the original's owner and label, install it |
 | `mv`, `rm -rf` on `.native_image` | move the native image aside and back, drop one Art App regenerated meanwhile |
 | `vconftool get`, `set`, `unset` on `db/art-app/slideshow_test_interval` | read, set and restore the interval |
@@ -52,15 +55,15 @@ None.
 
 ## Data it keeps
 
-- `config.json`: the applied mode, interval and launcher option, and the interval found before the first change.
-- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patch computed, the SHA-256 of the original it came from (`patches/<stem>-<patched sha256>`). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
+- `config.json`: the applied mode, interval, launcher and slideshow options, and the interval found before the first change.
+- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`; a record from 1.0.0 or earlier holds only the SHA-256, of a card or date patch). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
 
 ## Supporting another Art App version
 
-1. Apply on the TV. If the code shape changed, the error says what was not found: adapt `datePatchSite` or `cardPatchSite` in `ilpatch.js`.
-2. Check on screen, from a cold start (power button held or unplugged): Art Mode on the first press, no date or card on photos, Previous/Next.
+1. Apply on the TV. If the code shape changed, the error says what was not found: adapt `datePatchSite`, `cardPatchSite` or `slideshowPatchSite` in `ilpatch.js`.
+2. Check on screen, from a cold start (power button held or unplugged): Art Mode on the first press, no date or card on photos, Previous/Next during a slideshow, which must go on.
 3. Add the original and patched hashes to `VALIDATED` in `index.js` and to `tests/art-mode-tweaks-ilpatch.test.cjs`, then run that test with `ART_APP_DLL_DIR` set to a folder holding the originals.
 
 ## Tested
 
-The Frame, Tizen 6.5, Art App 3.61.72, Vetro 0.7.7, from cold starts: Art Mode shows on the first power press, without the date (Hide the date) or the card (Hide the whole card); the interval applies, Previous/Next work right after a photo appears, and Restore puts the originals back. Off-device: `tests/art-mode-tweaks.test.cjs` (fake TV) and `tests/art-mode-tweaks-ilpatch.test.cjs` (real DLLs, with `ART_APP_DLL_DIR`).
+The Frame, Tizen 6.5, Art App 3.61.72, Vetro 0.7.7, from cold starts: Art Mode shows on the first power press, without the date (Hide the date) or the card (Hide the whole card); the interval applies, Previous/Next work right after a photo appears, and Restore puts the originals back. With Keep the slideshow going and a 1 min interval: the slideshow advances on its own, Next moves on and keeps it going, and the next step comes 1 min after Next. Off-device: `tests/art-mode-tweaks.test.cjs` (fake TV) and `tests/art-mode-tweaks-ilpatch.test.cjs` (real DLLs, with `ART_APP_DLL_DIR`).
