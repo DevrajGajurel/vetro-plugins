@@ -74,8 +74,8 @@ function fakeTv(options) {
       fsx.set(m[2], file(fs.readFileSync(m[1])));
       return true;
     }
-    if ((m = /^printf %s '([0-9a-f]{64} [a-z+]+)' > '([^']+)'$/.exec(part))) {
-      assert.ok(m[2].startsWith(BACKUP + '/patches/'), 'records only in the backup');
+    if ((m = /^printf %s '([0-9a-f]{64} [a-z+]+|-?\d+|none)' > '([^']+)'$/.exec(part))) {
+      assert.ok(m[2].startsWith(BACKUP + '/'), 'records only in the backup');
       fsx.set(m[2], file(m[1]));
       return true;
     }
@@ -104,6 +104,7 @@ function fakeTv(options) {
       const entry = fsx.get(m[1]);
       result.stdout = entry && entry.type === 'file' ? entry.content.toString() : '';
     } else if ((m = /^\[ -e '([^']+)' \] && echo yes \|\| echo no$/.exec(command))) result.stdout = fsx.has(m[1]) ? 'yes\n' : 'no\n';
+    else if (/^\[ -f '[^']+' \] && tr /.test(command)) result.stdout = '';   // Art App's preferences: not set
     else for (const part of command.split(' && ')) if (!step(part, result)) return fail('write error');
     return Promise.resolve(result);
   }
@@ -159,12 +160,29 @@ test('interval only: no file, no restart; Restore removes a key that did not exi
   assert.equal(tv.state.interval, 600);
   assert.equal((await call(api, 'restore')).body.ok, true);
   assert.equal(tv.state.interval, null);
-  assert.deepEqual(writes(tv.state.commands), []);
+  assert.deepEqual(writes(tv.state.commands).filter(c => !c.includes('/interval-original')), [], 'no DLL, no restart');
   const kept = setup({ state: { interval: 30 } });
   await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 120, keepSlideshow: false });
   await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 240, keepSlideshow: false });
   await call(kept.api, 'restore');
   assert.equal(kept.tv.state.interval, 30);
+
+  // Removed and installed again while a custom interval is applied: the first value is still the one put back.
+  const again = setup({ state: { interval: 30 } });
+  await call(again.api, 'apply', { mode: 'off', intervalSeconds: 120, keepSlideshow: false });
+  again.tv.ctx.config.set({});
+  const reinstalled = createPlugin(again.tv.ctx);
+  await call(reinstalled, 'apply', { mode: 'off', intervalSeconds: 60, keepSlideshow: false });
+  await call(reinstalled, 'restore');
+  assert.equal(again.tv.state.interval, 30);
+  assert.equal(again.tv.fsx.has(BACKUP + '/interval-original'), false);
+
+  // Applied by 1.0.0, which kept the first value in the config.
+  const old = setup({ state: { interval: 60 } });
+  old.tv.ctx.config.set({ mode: 'off', intervalSeconds: 60, originalInterval: null });
+  await call(old.api, 'restore');
+  assert.equal(old.tv.state.interval, null);
+  assert.equal('originalInterval' in old.tv.config(), false);
 });
 
 test('card, an interval change, date, then Restore', async () => {

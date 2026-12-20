@@ -52,9 +52,11 @@ small{display:block;margin-top:4px;color:var(--muted);font-size:12px}
 </p>
 <fieldset>
   <legend>Navigate</legend>
+  <p id="slideshow">Slideshow: …</p>
   <button id="previous" type="button">Previous photo</button>
   <button id="next" type="button">Next photo</button>
-  <small>Art Mode must be on screen.</small>
+  <button id="start" type="button">Start slideshow</button>
+  <small>Art Mode must be on screen. Start slideshow plays the category on screen, at the interval in use.</small>
 </fieldset>
 <div id="msg"></div>
 <small id="state"></small>
@@ -72,8 +74,14 @@ function show(d){
   if(typeof c.hideLauncher==="boolean")$("hideLauncher").checked=c.hideLauncher;
   if(typeof c.keepSlideshow==="boolean")$("keepSlideshow").checked=c.keepSlideshow;
   if(typeof c.intervalSeconds==="number")$("interval").value=Math.round(c.intervalSeconds/60);
+  showSlideshow(s.slideshow);
   return d;
 }
+function every(seconds){return seconds%60?seconds+" s":seconds/60+" min"}
+function showSlideshow(w){
+  $("slideshow").textContent=!w||!w.known?"Slideshow: unknown":w.running?"Slideshow: on"+(w.category?", "+w.category:"")+(w.interval?", every "+every(w.interval):""):"Slideshow: off, a single photo"+(w.category?" from "+w.category:"");
+}
+function refresh(){fetch("status").then(function(r){return r.json()}).then(function(d){if(d.ok!==false)showSlideshow(d.slideshow)}).catch(function(){})}
 // Two presses: the frame is sandboxed without modals, so confirm() is not available.
 function twoStep(button,label,prompt,action){
   var armed=false,timer=null;
@@ -93,8 +101,10 @@ twoStep($("restore"),"Restore originals",function(){return"Press Confirm to rest
   say("Restoring…");untested=false;
   post("restore").then(show).catch(function(e){say(String(e),true)});
 });
-function navigate(direction){post(direction).then(function(d){say(d.ok===false?d.error:"",d.ok===false)}).catch(function(e){say(String(e),true)})}
+// Art App saves what it shows a moment after the key.
+function navigate(direction){post(direction).then(function(d){say(d.ok===false?d.error:"",d.ok===false);setTimeout(refresh,3000)}).catch(function(e){say(String(e),true)})}
 $("previous").onclick=function(){navigate("previous")};
 $("next").onclick=function(){navigate("next")};
+$("start").onclick=function(){navigate("slideshow")};
 fetch("status").then(function(r){return r.json()}).then(show).catch(function(e){say(String(e),true)});
 </script>

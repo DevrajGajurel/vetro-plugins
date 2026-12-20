@@ -15,6 +15,11 @@ var NATIVE = BIN + '/.native_image';
 // Outside ctx.dir, which a Shard update replaces.
 var BACKUP = '/opt/usr/home/owner/share/art-mode-tweaks-backup';
 var INTERVAL_KEY = 'db/art-app/slideshow_test_interval';
+// The interval key's value before the first change: a number, or "none" when the key was absent. Kept while a custom
+// interval is applied.
+var INTERVAL_ORIGINAL = BACKUP + '/interval-original';
+// Art App's preferences: one file per key, named by the key's SHA-1, holding the key and its string value.
+var PREFS = '/opt/usr/home/owner/apps_rw/org.tizen.art-app/data/.pref';
 var MAX_INTERVAL = 604800;
 var FILES = {
     app: { file: BIN + '/ArtApp.dll', stem: 'ArtApp' },
@@ -83,9 +88,9 @@ module.exports = function (ctx) {
     var timer = null, watching = false, artSince = null, launcherHides = 0;
 
     // ---------------------------------------------------------------- config
-    // mode, intervalSeconds: last applied. originalInterval: the key's value before the first change (null: absent),
-    // set only while a custom interval is applied. Which original a patched file came from is kept in BACKUP/patches,
-    // not here: Remove deletes the config, and Restore must still work after a reinstall.
+    // mode, intervalSeconds and the options: last applied. The interval found before the first change and which original
+    // a patched file came from are kept in BACKUP, not here: Remove deletes the config, and Restore must still work
+    // after a reinstall. 1.0.0 kept the interval as config.originalInterval (null: absent), still read.
 
     function cfg() {
         var c;
@@ -318,18 +323,32 @@ module.exports = function (ctx) {
         });
     }
 
+    // The interval found before the first change: a number, null for an absent key, undefined when none is kept.
+    function originalInterval() {
+        return run('[ -f ' + sh(INTERVAL_ORIGINAL) + ' ] && cat ' + sh(INTERVAL_ORIGINAL) + ' || true', 10000).then(function (result) {
+            var text = out(result), c = cfg();
+            if (text === 'none') return null;
+            if (/^-?\d+$/.test(text)) return parseInt(text, 10);
+            return 'originalInterval' in c ? c.originalInterval : undefined;
+        });
+    }
+
     function setIntervalSeconds(seconds) {
-        var c = cfg(), captured = 'originalInterval' in c;
-        if (seconds > 0) {
-            return (captured ? Promise.resolve() : getInterval().then(function (value) { save({ originalInterval: value }); }))
-                .then(function () { return writeInterval(seconds); });
-        }
-        if (!captured) return Promise.resolve();
-        // A key that is already gone is what unset wants: only a key still there is an error, so Restore can go on.
-        var back = c.originalInterval === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(getInterval).then(function (left) {
-            if (left !== null) throw new Error('Slideshow interval could not be removed');
-        }) : writeInterval(c.originalInterval);
-        return back.then(function () { save({ originalInterval: undefined }); });
+        return originalInterval().then(function (original) {
+            if (seconds > 0) {
+                return (original !== undefined ? Promise.resolve() : getInterval().then(function (value) {
+                    return run('printf %s ' + sh(value === null ? 'none' : String(value)) + ' > ' + sh(INTERVAL_ORIGINAL), 10000);
+                })).then(function () { return writeInterval(seconds); });
+            }
+            if (original === undefined) return null;
+            // A key that is already gone is what unset wants: only a key still there is an error, so Restore can go on.
+            var back = original === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(getInterval).then(function (left) {
+                if (left !== null) throw new Error('Slideshow interval could not be removed');
+            }) : writeInterval(original);
+            return back.then(function () { return run('rm -f ' + sh(INTERVAL_ORIGINAL), 10000); }).then(function () {
+                save({ originalInterval: undefined });
+            });
+        });
     }
 
     function exclusive(work) {
@@ -362,6 +381,45 @@ module.exports = function (ctx) {
             return setIntervalSeconds(0).then(function () { return setFiles('off', false, true); })
                 .then(function () { save({ mode: 'off', intervalSeconds: 0, keepSlideshow: false }); });
         });
+    }
+
+    // ---------------------------------------------------------------- slideshow
+
+    // One of Art App's preferences, as a string; null when it is not set.
+    function readPref(key) {
+        var file = PREFS + '/' + crypto.createHash('sha1').update(key).digest('hex');
+        return run('[ -f ' + sh(file) + ' ] && tr ' + sh('\\000-\\037') + ' ' + sh('\\n') + ' < ' + sh(file) + ' || true', 10000).then(function (result) {
+            var lines = String(result.stdout || '').split('\n').filter(function (line) { return line; });
+            return lines[0] === key && lines.length > 1 ? lines[1] : null;
+        });
+    }
+
+    // What Art Mode shows: a slideshow (Samsung's saved type 1) or a single photo, from which category, and the interval
+    // the slideshow uses: the test key when set, else Samsung's setting (seconds).
+    function slideshowState() {
+        return Promise.all([readPref('ArtLatestFullScreenData'), readPref('ArtSlideShowInterval'), getInterval()]).then(function (v) {
+            var saved = null;
+            try { saved = JSON.parse(v[0]); } catch (e) { /* not set or unreadable */ }
+            var samsung = /^\d+$/.test(v[1] || '') ? parseInt(v[1], 10) : null;
+            if (!saved || typeof saved !== 'object') return { known: false };
+            var category = saved.Category || {};
+            return { known: true, running: saved.Type === 1, categoryId: category.CategoryID || null,
+                category: category.CategoryName || category.EnglishName || null,
+                interval: v[2] > 0 ? v[2] : samsung };
+        });
+    }
+
+    // Starts the slideshow of the category on screen, as the SmartThings app does. The interval passed is the one in
+    // use, so Art App changes no setting.
+    function startSlideshow() {
+        return artOnScreen().then(function (shown) {
+            if (!shown) throw failure(409, 'Art Mode is not on screen');
+            return slideshowState();
+        }).then(function (state) {
+            if (!state.categoryId) throw failure(409, 'No category on screen to start a slideshow from');
+            if (!state.interval) throw failure(409, 'Slideshow interval unknown: start the slideshow once from Art Mode');
+            return run('launch_app ' + APP_ID + ' mode slideshow categoryid ' + sh(state.categoryId) + ' interval ' + state.interval, 15000);
+        }).then(function () { return { ok: true }; });
     }
 
     // ---------------------------------------------------------------- navigation
@@ -415,8 +473,9 @@ module.exports = function (ctx) {
 
     function status() {
         var c = cfg();
-        return probe().then(function (actual) {
-            return { busy: busy, lastError: lastError, launcherHides: launcherHides, actual: actual,
+        return Promise.all([probe(), slideshowState()]).then(function (v) {
+            var actual = v[0];
+            return { busy: busy, lastError: lastError, launcherHides: launcherHides, actual: actual, slideshow: v[1],
                 config: { mode: MODES[c.mode] ? c.mode : 'off', intervalSeconds: c.intervalSeconds || 0, hideLauncher: c.hideLauncher !== false,
                     keepSlideshow: c.keepSlideshow !== false } };
         });
@@ -440,6 +499,10 @@ module.exports = function (ctx) {
             }
             if (sub === 'status' && req.method === 'GET') {
                 answer(res, status());
+                return true;
+            }
+            if (sub === 'slideshow' && req.method === 'POST') {
+                answer(res, startSlideshow());
                 return true;
             }
             if ((sub === 'next' || sub === 'previous') && req.method === 'POST') {

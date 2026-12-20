@@ -1,6 +1,6 @@
 # Art mode tweaks
 
-For Samsung Art Mode (`org.tizen.art-app`): hides the date or the whole info card on personal photos, sets a custom slideshow interval, keeps the Vetro launcher from opening by itself over Art Mode, and adds Previous/Next photo buttons to the dashboard that can keep the slideshow going.
+For Samsung Art Mode (`org.tizen.art-app`): hides the date or the whole info card on personal photos, sets a custom slideshow interval, keeps the Vetro launcher from opening by itself over Art Mode, and adds Previous/Next and Start slideshow buttons to the dashboard, with the slideshow's state, and can keep the slideshow going on Previous/Next.
 
 Not supported by Samsung: it patches Art App's DLLs on the TV. Nothing changes until **Apply**, and **Restore originals** puts everything back. Restore before removing the Shard.
 
@@ -11,7 +11,7 @@ The patches are computed on the TV from the installed Samsung files by `ilpatch.
 - **Hide the date**: in `DBControl::CreateContentObject` (`ArtDataManagement.dll`), a `br.s` jumps over the code that sets a photo's date as its title.
 - **Hide the whole card**: in `InfoCardWithGuideView::ShowAnimation` (`ArtApp.dll`), the card's fade-in is skipped for photo content types, so the card stays transparent. The photo types are Samsung's own list, read from the date code.
 - **Keep the slideshow going** (on by default): see [Previous and next](#previous-and-next).
-- **Slideshow interval**: written to the test key `db/art-app/slideshow_test_interval`, which is not a supported Samsung setting. 0 puts back the value that was there before.
+- **Slideshow interval**: written to the test key `db/art-app/slideshow_test_interval`, which is not a supported Samsung setting. Art App reads it in seconds and checks every 10 s whether the photo is due, and only while a slideshow runs: on a single photo, nothing moves. 0 puts back the value that was there before.
 
 Apply backs up each original DLL once, moves Art App's native image (`.native_image`, precompiled original code) aside so the patched IL runs, installs the patched file by an atomic rename after checking its SHA-256, and restarts Art App if Art Mode is on screen. Art App running behind another app is only stopped, so Apply never brings Art Mode over what you are watching; the new files load the next time Art Mode starts. Changing only the interval touches no file.
 
@@ -28,6 +28,8 @@ On by default. The Vetro launcher opens by itself when the TV wakes and after a 
 The dashboard buttons send Right or Left (`ctx.keys.send`, or `input_keyevent` on older Vetro), only while Art Mode is on screen.
 
 Samsung's Art App turns Left/Right in Art Mode into a single-photo request (`ContentControl::NavigateContentList`, `ArtApp.dll`), which ends the slideshow: the photo then stays until the slideshow is started again from Art Mode's menu. This applies to the remote's arrows too. With **Keep the slideshow going**, the request keeps the slideshow type when a slideshow is running (`if (request.Type != SlideShow) request.Type = Full`, in the bytes of the log call that followed). The step is then saved as a slideshow step: the slideshow goes on from the new photo, and its timer starts again. Outside a slideshow nothing changes. The enum values are read from `ArtDataManagement.dll`. This patch goes with either info card setting, and alone it also needs the native image moved aside.
+
+The dashboard shows whether a slideshow runs, of which category, and its interval, from Art App's saved state (`ArtLatestFullScreenData` in its preferences). **Start slideshow** plays the category on screen, as the SmartThings app does (`launch_app org.tizen.art-app mode slideshow categoryid … interval …`). The interval passed is the one in use, so Art App changes no setting; when neither the test key nor Samsung's setting is known, start it once from Art Mode's menu.
 
 ## Permissions
 
@@ -48,6 +50,9 @@ Samsung's Art App turns Left/Right in Art Mode into a single-photo request (`Con
 | `enlightenment_info -topvwins \| awk …` | check that Art Mode is on screen before sending a key or restarting Art App, and whether the launcher is open over it |
 | `echo hide` into `/home/owner/tvlauncher.fifo` | close the launcher when it opened by itself over Art Mode |
 | `/usr/bin/input_keyevent Right` / `Left` | send the key when `ctx.keys` is not available |
+| `tr … < <Art App data>/.pref/<sha1>` | read Art App's saved state and slideshow interval for the dashboard |
+| `launch_app org.tizen.art-app mode slideshow categoryid <id> interval <s>` | start the slideshow of the category on screen |
+| `printf %s <value> > <backup>/interval-original`, `rm -f` | keep the interval found before the first change, until it is put back |
 
 ## Network
 
@@ -55,8 +60,8 @@ None.
 
 ## Data it keeps
 
-- `config.json`: the applied mode, interval, launcher and slideshow options, and the interval found before the first change.
-- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`; a record from 1.0.0 or earlier holds only the SHA-256, of a card or date patch). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
+- `config.json`: the applied mode, interval, launcher and slideshow options.
+- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`; a record from 1.0.0 or earlier holds only the SHA-256, of a card or date patch). While a custom interval is applied, `interval-original` holds the value found before the first change (`none`: no key). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
 
 ## Supporting another Art App version
 
