@@ -218,11 +218,11 @@ test('POST play plays a sound without a notification, and refuses unknown names'
     assert.deepEqual((await call(s, 'GET', 'notifications')).json.notifications, [], 'no notification was queued');
 }));
 
-test('the Shard has no other use of exec: the only command string in the source is the paplay one', () => {
+test('the Shard has no other use of exec: one call site only, the paplay one', () => {
     const source = fs.readFileSync(path.join(folder, 'index.js'), 'utf8');
     const calls = source.match(/ctx\.execute\(/g) || [];
     assert.equal(calls.length, 1);
-    assert.match(source, /ctx\.execute\('paplay --volume=' \+ v \+ ' ' \+ SOUND_DIR \+ SOUND_FILES\[name\]/);
+    assert.match(source, /ctx\.execute\('paplay --volume=' \+ v \+ ' ' \+ \(has\(SOUND_FILES, name\) \? SOUND_DIR \+ SOUND_FILES\[name\] : customDir\(\) \+ '\/' \+ name \+ '\.wav'\), 8000\)/);   // a system file, or a file of the own-sounds folder named by a validated name
     assert.deepEqual(Object.keys(rules.SOUNDS), ['chime', 'soft', 'reward', 'success', 'alert', 'rotation', 'open', 'poweron']);
     assert.ok(!fs.readFileSync(path.join(folder, 'rules.js'), 'utf8').includes('execute'));
 });

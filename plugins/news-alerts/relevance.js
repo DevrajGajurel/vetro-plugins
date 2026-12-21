@@ -54,6 +54,25 @@ function ignored(title, list) {
     }
     return false;
 }
+// True when the folded title contains at least one folded keep entry as a substring (not a
+// regex). An empty list - or one with no usable entry - keeps every headline, so a config
+// without `keep` behaves exactly as before.
+function kept(title, list) {
+    var t = foldText(title), i, e, any = false;
+    if (!list || !list.length) { return true; }
+    for (i = 0; i < list.length; i++) {
+        e = foldText(list[i]);
+        if (!e) { continue; }
+        any = true;
+        if (t && t.indexOf(e) >= 0) { return true; }
+    }
+    return !any;
+}
+// The full news filter: an ignore entry drops a headline even when a keep entry matches (the
+// ignore list wins); with entries in `keep`, a headline matching none of them is dropped too.
+function filtered(title, ignoreList, keepList) {
+    return ignored(title, ignoreList) || !kept(title, keepList);
+}
 // The strong phrase found in the folded title, or '' when none.
 function strongWord(title) {
     var t = foldText(title), i;
@@ -90,6 +109,6 @@ function isBreaking(item, recentItems, now) {
 }
 
 module.exports = {
-    foldText: foldText, tokens: tokens, ignored: ignored, strongWord: strongWord,
-    similar: similar, isBreaking: isBreaking, STRONG: STRONG
+    foldText: foldText, tokens: tokens, ignored: ignored, kept: kept, filtered: filtered,
+    strongWord: strongWord, similar: similar, isBreaking: isBreaking, STRONG: STRONG
 };

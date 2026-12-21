@@ -5,15 +5,15 @@
     {
       "id": "anynet",
       "name": "Anynet+ inputs",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "author": "sSpeaker",
       "description": "The TV's inputs as a Control center card (CEC devices, also behind a soundbar, and plain HDMI ports), plus an HDMI-CEC log and frame sender.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/anynet-0.8.2.vplugin",
-      "sha256": "05769dc842370c8737bf5dd2306009e6de47435673c30204173b83cd190cf54c",
-      "size": 104214,
+      "url": "dist/anynet-0.8.3.vplugin",
+      "sha256": "8913bb7140379205f52b76ca0ee3d5073d6734314cbcec050684b77436d63736",
+      "size": 114334,
       "controlCenter": {
         "label": "Inputs"
       }
@@ -193,13 +193,13 @@
     {
       "id": "news-alerts",
       "name": "News",
-      "version": "1.0.0",
+      "version": "1.0.54",
       "author": "mclaudiopt",
       "description": "News, weather and civil-protection (IPMA/ANEPC/Fogos.pt) alerts as banners and scenes on Samsung TVs via the Notification Center.",
       "permissions": [],
-      "url": "dist/news-alerts-1.0.0.vplugin",
-      "sha256": "f33ae2be8b3b701849daec5ad0605d192ea4e8f1366253c06c9d2dd30ae1b16f",
-      "size": 352988,
+      "url": "dist/news-alerts-1.0.54.vplugin",
+      "sha256": "8534aaa1c75adc0d70b40c9d7b3b743522d3740330b1f0b57d5e5b8dca57767e",
+      "size": 461055,
       "controlCenter": {
         "label": "News"
       }
@@ -207,15 +207,15 @@
     {
       "id": "notification-center",
       "name": "Notification Center",
-      "version": "0.6.1",
+      "version": "0.26.2",
       "author": "mclaudiopt",
-      "description": "Native TV banners for notifications from any LAN device, with optional sounds. Runs one fixed paplay command; fetches a sender's image URL only if sent.",
+      "description": "Notification hub: native TV banners and full-screen cards from LAN devices, with sounds. Runs one fixed command; fetches an image only if sent.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/notification-center-0.6.1.vplugin",
-      "sha256": "b5058d089b227c3aee55b39aca3857c6ba50a9b8e270de4e695a04b487bb1060",
-      "size": 369315
+      "url": "dist/notification-center-0.26.2.vplugin",
+      "sha256": "ad68680acc36a9469d34db3c523015e47095769a2311c0e6377718c00a581254",
+      "size": 458868
     },
     {
       "id": "prometheus",

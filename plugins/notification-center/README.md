@@ -13,19 +13,36 @@ a few seconds. Everything runs on the TV.
 returns the same description as JSON. Apps that already publish to [ntfy](https://ntfy.sh) can point at `POST .../api/ntfy` instead (headers `Title`,
 `Priority`, `Tags`).
 
-**Sources and rules** (tab in the panel, and the routes `profiles`, `settings`, `hooks` in [API.md](API.md)): each sender can have its own defaults, on/off switch,
+**Senders and rules** (tab in the panel, and the routes `profiles`, `settings`, `hooks` in [API.md](API.md)): each sender can have its own defaults, on/off switch,
 rate limit and key (`X-NC-Key`); quiet hours hold back everything below a chosen level; identical repeats are counted instead of shown again; and **webhooks**
 (`POST hook/<name>`) turn any JSON, such as a GitHub or Home Assistant payload, into a notification with `{{path}}` templates.
 
-**Sounds** (optional): a request can ask for one of the TV's system sounds with `sound` (and `volume`); the default is silence. This Shard plays it with one fixed `paplay` command (see Permissions), at most one sound every 0.8 s, with a volume you set next to the selector (the system sounds are quiet, so 100 % is already boosted), and in time with the banner (the sound starts a delay after the request that you tune by ear, because the Shard cannot see when the banner appears). The **Testing** tab has the sound tests, the timing, and a goodie: 10 seconds of a well-known tune played only with the notification sounds.
+**Copy the setup to another TV:** in Settings, "Show the setup" gives the settings, senders, webhooks and (if you tick it) your own sounds as one JSON text to copy; "Load a setup file" on another TV that has the Notification Center takes that text, or a file with it, and puts them there (`GET export` and `POST import` in the API). The sender keys are left out unless you tick it.
 
-The panel (tab **Notifications**) is bilingual (English by default, Portuguese optional) and has a form, a request generator, an API explorer, an icon
+**Sounds** (optional): a request can ask for one of the TV's system sounds with `sound` (and `volume`); the default is silence. This Shard plays it with one fixed `paplay` command (see Permissions), at most one sound every 0.8 s, with a volume you set next to the selector (the system sounds are quiet, so 100 % is already boosted), and in time with the banner (the sound starts a delay after the request that you tune by ear, because the Shard cannot see when the banner appears). The **Try it** tab has one-click examples, a check that everything works, the sound tests and a goodie (10 seconds of a well-known tune played only with the notification sounds); the timing and your own sounds are in **Settings**.
+
+The panel (tabs **Send**, **Try it**, **Senders and rules**, **Settings** and **System**) is bilingual (English by default, Portuguese optional) and has a form, a request generator, an API explorer, an icon
 picker (emoji list bundled in `emoji.json`: Unicode CLDR data from [emojibase-data](https://github.com/milesj/emojibase), MIT, no network) and an
 installation status card.
 
+## Interface rules
+
+The panel looks and behaves like the Vetro dashboard, and new controls must too. Source:
+[Vetro's design system](https://github.com/andrearicci93/vetro/tree/main/app/design-system) (`DESIGN.md`, `tokens.css`) and, for the controls
+themselves, the styles in `app/service/dashboard.js`.
+
+- **No checkboxes:** an on/off option is Vetro's switch, a real `<input type="checkbox" role="switch">` styled as a pill, the name on the left and
+  **On / Off** on the right.
+- Dark only, solid surfaces, Vetro's colours; cards with a 16 px radius; controls at least 44 px high with an 8 px radius; a 2 px focus ring.
+- One main button per view, the others quiet, delete buttons in the danger colour; underlined tabs; segmented views and filter chips that expose
+  their pressed state; status chips with a dot.
+- Vetro defines no slider: the native one, with the accent colour.
+- The preview sits on the left of the settings it shows. One card per group with a purpose icon; labels tied to their fields; success in a toast, errors
+  in place; an inline confirmation before anything is deleted; an empty list is one sentence; long explanations behind a disclosure.
+
 ## Permissions
 
-`exec`, for **one fixed command** and only to play a sound: `paplay --volume=<integer> /usr/share/feedback/sound/operation/<file>`, where `<file>` is one of eight fixed names of the TV's own system sounds (`chime soft reward success alert rotation open poweron`) and the volume is a clamped integer. A request can only pick a name from that list: no text from a request ever reaches the command, and there is no other use of `exec` in the code (a test checks this). Sounds are never played unless a request asks for one.
+`exec`, for **one fixed command**: playing a sound (one of the eight system sounds, or a WAV you uploaded to the Shard's own sound folder on the TV, chosen by a validated name). The command: `paplay --volume=<integer> /usr/share/feedback/sound/operation/<file>`, where `<file>` is one of eight fixed names of the TV's own system sounds (`chime soft reward success alert rotation open poweron`) and the volume is a clamped integer. A request can only pick a name from that list: no text from a request ever reaches the command, and there is no other use of `exec` in the code (a test checks this). Sounds are never played unless a request asks for one.
 
 ## Commands it runs
 
