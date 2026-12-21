@@ -13,26 +13,32 @@ The token and the profiles, keys included, are kept on the TV only and never sho
 click to confirm) turns the VPN off and deletes the token, every profile, the settings and the log, as after a fresh
 install; the VPN program stays.
 
-> [!NOTE]
-> **Some firmware runs only programs signed by Samsung (UEP/SFD).** The VPN program is not signed, so on those TVs
-> the kernel logs `file … is not signed` and a direct start fails with *Operation not permitted*. The Shard first
-> tries it from `/dev/shm`; if that probe does not exit 0 and print the pinned version (`1.2.0`), it falls back to
-> the in-memory loader: the TV's signed `/usr/bin/dotnet` reads the same pinned program as data, maps anonymous
-> executable memory and jumps to it, so UEP has no unsigned file to execute. The Shard checks the version printed,
-> not only the exit status: on the TVs in [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
-> [#70](https://github.com/andrearicci93/vetro-plugins/issues/70) an interactive shell returned 0 for the refused
-> direct exec. The loader is installed automatically and only runs the program whose SHA-256 the Shard pins.
+> [!IMPORTANT]
+> **The in-memory fallback works around the TV firmware's signature check.** Some firmware runs only native
+> programs signed by Samsung (UEP/SFD): even as root, executing an unsigned program fails with *Operation not
+> permitted* and the kernel logs `file … is not signed`. `vpn` is not signed by Samsung. When a direct `vpn version`
+> probe from `/dev/shm/vpn.d` does not exit 0 and print the pinned version (`1.2.0`), the Shard instead uses the
+> TV's Samsung-signed `/usr/bin/dotnet` to run `uep-loader`, a small **unsigned managed assembly**, as root. That
+> assembly reads the pinned unsigned native `vpn` ELF as data, maps writable and executable anonymous memory, copies
+> the program and a native ARM thunk into it, and jumps to its entry point. In plain terms: **it lets the unsigned
+> `vpn` program execute with root privileges on a TV whose firmware would otherwise refuse it, without Samsung
+> having verified a signature for that native code.** It is not a kernel patch and does not disable signature checks
+> globally, but it is deliberately a bypass of that firmware gate. Samsung does not support this. A firmware update
+> may block anonymous executable memory or managed loading and stop the fallback from working.
 >
-> It was verified end to end on the Q60B (Tizen 6.5) with a split profile. **It was then validated on firmware that
-> enforces signatures:** a reporter's Tizen 9 TV in #49 ran the loader, an S99H on Tizen 10 in #70 selected it
-> automatically and **connected through a WireGuard profile**, and a QN85D on Tizen 8 in #49/#70 **connected through
-> the loader** with the final 1.1.3 test build (then still named `nordtv`). Catalog VPN 1.1.3 has the probe and PATH
-> fixes. Version 1.2.0 is the neutral-name release: same loader, new executable and state paths. Its
-> signature-enforcement path has not yet been field-tested under the new name. The QN85F (2025) in #49 and
+> It is used only after the direct probe is refused, and the loader is accepted only when its own `vpn version`
+> probe prints the pinned version and exits 0. The only program it runs is the one whose SHA-256 the Shard pins. The
+> version printed is checked, not just the exit status: on the TVs in
+> [#49](https://github.com/andrearicci93/vetro-plugins/issues/49) and
+> [#70](https://github.com/andrearicci93/vetro-plugins/issues/70) the shell returned 0 for the refused direct exec.
+> If both paths are refused, the tab says so and the Shard stops trying to connect.
+>
+> **Confirmed working:** Q60B (Tizen 6.5, split profile), S99H (Tizen 10, WireGuard profile), QN85D (Tizen 8,
+> connected through the loader), and the loader ran successfully on a reporter's Tizen 9 TV. The first three used
+> the final 1.1.3 build, then still named `nordtv`; 1.2.0 is the same loader with neutral names and paths and has
+> not yet been field-tested under the new name. **Not yet confirmed end to end:** the QN85F (2025) in #49,
 > [vetro#364](https://github.com/andrearicci93/vetro/issues/364) and the S90H on Tizen 10 in
-> [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1) have **not been confirmed end to end**. If both
-> paths are refused, the tab says so and the Shard stops trying to connect. The loader is not a kernel patch or a
-> general UEP disable.
+> [piecifra/nordtv#1](https://github.com/piecifra/nordtv/issues/1).
 
 ## What changed in 1.2.0
 
@@ -211,14 +217,21 @@ in Go on userspace [wireguard-go](https://git.zx2c4.com/wireguard-go). Its full 
   exit 0 with `1.2.0` on stdout, the Shard uses the in-memory loader described next. The exit status alone is not
   enough: some Tizen shells return 0 for the refused exec.
 - **The in-memory fallback:** `helpers/uep-loader` (source) builds the two small files that the bundle carries as
-  `loader-data.js` (gzip+base64, about 10 KiB): `uep-loader.dll`, a managed assembly, and its runtimeconfig. The
-  Shard installs them under `/opt/vpn/uep-loader`, checks both SHA-256 values, and uses them only when the direct
-  probe does not report the pinned version. The loader is accepted only when its own `version` probe exits 0 and
-  prints the pinned version as well. The signed `/usr/bin/dotnet` loads the assembly; it reads `/opt/vpn/vpn` as
-  data, checks the pinned program SHA-256, maps anonymous executable memory at the ELF's link base, copies the image
-  and jumps to its entry point. The Go program keeps its own `/dev/shm/vpn.d` lock and pid files. `/dev/shm/vpn.d/loader`
+  `loader-data.js` (gzip+base64, about 10 KiB): `uep-loader.dll`, an unsigned managed assembly, and its
+  runtimeconfig. The Shard installs them under `/opt/vpn/uep-loader`, checks both SHA-256 values, and uses them only
+  when the direct probe does not report the pinned version. It is used to **work around the firmware's signature
+  check** as described in the note at the top: the signed `/usr/bin/dotnet` runs this assembly as root, and it maps
+  executable anonymous memory to run the pinned unsigned native `vpn` ELF without a Samsung signature. It is
+  accepted only when its own `version` probe exits 0 and prints the pinned version. The assembly reads
+  `/opt/vpn/vpn` as data, checks the pinned program SHA-256, maps memory at the ELF's link base, copies the image and
+  jumps to its entry point. The Go program keeps its own `/dev/shm/vpn.d` lock and pid files. `/dev/shm/vpn.d/loader`
   marks the choice for the current boot. The loader needs .NET 3.1 or later (the TV's root agent already uses .NET
   3.1; the runtimeconfig rolls forward to a newer major version).
+  - `uep-loader.dll` (13,824 bytes) SHA-256: `6b4b47118dcc61a54de4165dc54b6fa8262764534dc81c39ff1599f4bfcd428b`
+  - `uep-loader.runtimeconfig.json` (329 bytes) SHA-256: `fe281e6de4ad75ec046c20c6160953a5317b082ee9932efb88194641b5d554dc`
+  - These hashes sit next to the `vpn` helper/program hashes above. `helpers/uep-loader/README.md` states the same
+    values. The catalog CI job `uep-loader-helper` pins .NET SDK 6.0.418, rebuilds the DLL, runtimeconfig and
+    172-byte ARM thunk from source and compares them byte for byte with `loader-data.js` and `Program.cs`.
 - Any change to the binary gets a new file in `helpers/`, a new hash and a new version of this Shard.
 
 ## Commands it runs
@@ -227,7 +240,7 @@ All through `ctx.execute`, as root.
 
 | When | Command | Why |
 | --- | --- | --- |
-| before every command below | `PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH`; `umask 077`; `chmod 700 /opt/vpn`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/vpn/vpn` and `/opt/vpn/profiles`; `stat -c %u /dev/shm/vpn.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/vpn/vpn` and `/dev/shm/vpn.d/vpn`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/vpn.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/vpn.d/loader` exists, `dotnet /opt/vpn/uep-loader/uep-loader.dll --sha256 <program hash> /opt/vpn/vpn`; after a new copy, or while `/dev/shm/vpn.d/refused` exists, `vpn version` once directly and requires exit 0 with `1.1.3` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | put the system administration directories first so `vpn`, the loader and the Shard's `iptables` / `ip` checks find networking tools even when the root agent's `PATH` omits them (#70); keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
+| before every command below | `PATH=/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}; export PATH`; `umask 077`; `chmod 700 /opt/vpn`, `chmod 600` on each plain file in it except the binary (and one being unpacked), `chmod 700` on `/opt/vpn/vpn` and `/opt/vpn/profiles`; `stat -c %u /dev/shm/vpn.d`, and unless it is a folder owned by root: `rm -rf`, `mkdir -m 700`; `md5sum` of `/opt/vpn/vpn` and `/dev/shm/vpn.d/vpn`; when they differ `cp`, `chmod 700`, `mv` inside `/dev/shm/vpn.d`; define `vpnrun()`, which runs the `/dev/shm` copy or, when `/dev/shm/vpn.d/loader` exists, `dotnet /opt/vpn/uep-loader/uep-loader.dll --sha256 <program hash> /opt/vpn/vpn`; after a new copy, or while `/dev/shm/vpn.d/refused` exists, `vpn version` once directly and requires exit 0 with `1.2.0` on stdout; otherwise it tries the loader once and requires the same exit status and version from it, then writes `loader` or `refused` and stops the command with `__REFUSED__`; a verified direct run removes `refused` | put the system administration directories first so `vpn`, the loader and the Shard's `iptables` / `ip` checks find networking tools even when the root agent's `PATH` omits them (#70); keep the folders root-only, stage the program where it runs, and choose direct or in-memory execution. The status alone is unreliable: some Tizen shells return 0 for the refused exec (#49, #70), so the version printed is checked too (see the note at the top) |
 | 15 s after the Shard starts, then every 2 minutes while it has not worked, and on **Download and install**; one at a time, never during another change | `mkdir -p /opt/vpn/uep-loader`; unless `uep-loader.dll` and `uep-loader.runtimeconfig.json` match their pinned SHA-256: `base64 -d \| gunzip` the embedded DLL into a new file, `base64 -d` the config, check both SHA-256s, `chmod 600`, `mv`; remove the `loader` and `refused` markers; `mkdir -p /opt/vpn`; if the binary or its pinned hash is missing: `find` removes leftovers of an interrupted install older than 5 minutes; `mktemp` twice in `/opt/vpn`, `curl -fsSL --max-time 90` the URL above into the first, `sha256sum` check of that file, `gunzip` of that same file into the second, `chmod 700`, `mv` to `/opt/vpn/vpn`, write the hash to `/opt/vpn/.source` | install the in-memory fallback, then the pinned binary (nothing is downloaded when it is already there) |
 | page opens, **Refresh**, every 60 s | `cat /opt/vpn/.source`, `vpnrun state` (page: `vpnrun status -json`) | read the state and the profiles (never their keys), and whether the pinned binary is the one installed; `status` also asks NordVPN for the public IP |
 | country list (NordVPN only) | `vpnrun countries` | names for the country picker |
