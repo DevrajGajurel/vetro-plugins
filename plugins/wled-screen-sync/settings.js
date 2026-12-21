@@ -99,7 +99,8 @@ module.exports = function(ctx, status, onModeChange) {
     function readInfo(address){
         return wledRequest(address,'/json/info',null).then(function(info){
             var count=info && info.leds && info.leds.count;
-            if(!info || info.brand!=='WLED' || typeof info.ver!=='string' || !info.ver ||
+            // Vendor builds (GLEDOPTO, Athom, ...) change brand; vid is in every WLED build.
+            if(!info || typeof info.brand!=='string' || typeof info.vid!=='number' || typeof info.ver!=='string' || !info.ver ||
                 typeof count!=='number' || count!==Math.floor(count) || !isFinite(count) || count<1)
                 throw Error('Invalid WLED response');
             return info;
