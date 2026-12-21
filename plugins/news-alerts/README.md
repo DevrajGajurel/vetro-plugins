@@ -19,6 +19,9 @@ Shard** below copies the user's choices over in one step.
   and municipality and by level. Civil-protection warnings are sent with high priority, so the Notification Center can
   show them even during quiet hours.
 
+With urgent headlines on, the feeds are read every 5 minutes (`URGENT_MINUTES`), or sooner if `news.interval` is
+shorter; other headlines still go out only every `news.interval` minutes.
+
 ## Changes since 1.0.0
 
 - Weather through the day: a side bar in the morning (today, sunrise, sunset, wind, rain chance, felt temperature, next hours, animated icons), a ticker during the day and, in the evening, a ticker plus a bottom bar.
@@ -27,7 +30,7 @@ Shard** below copies the user's choices over in one step.
 - A notice is retried while the Notification Center is stopped or busy, only while it is still current.
 - The pictures named `prociv` and `fogo-icons` are optional: upload your own with the Notification Center's `api/symbol-upload`, otherwise the scene goes without them.
 
-Needs Notification Center 0.37 or later for the drawn layouts.
+Needs Notification Center 0.37 or later for the drawn layouts; with an older one they show as plain banners.
 
 ## Network and permissions
 
