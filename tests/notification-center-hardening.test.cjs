@@ -10,7 +10,7 @@ const create = require(path.join(folder, 'index.js'));
 const rules = require(path.join(folder, 'rules.js'));
 
 function start() {
-    let config = {};
+    let config = {settings: {defaultMode: 'banner'}};   // these tests exercise the banner queue
     const shard = create({
         id: 'notification-center', dir: fs.mkdtempSync(path.join(os.tmpdir(), 'nc-hard-')),
         config: {get: () => JSON.parse(JSON.stringify(config)), set: v => { config = JSON.parse(JSON.stringify(v)); }},
@@ -185,7 +185,7 @@ test('at most 2 picture downloads run at once, the rest wait, and stop() aborts 
 test('the queue file is written under a temporary name and renamed, leaving no temp files', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-qf-'));
     const target = path.join(dir, 'queue.json');
-    let config = {};
+    let config = {settings: {defaultMode: 'banner'}};   // these tests exercise the banner queue
     const s = create({id: 'notification-center', dir, config: {get: () => config, set: v => { config = v; }}, execute: () => Promise.reject(new Error('no exec')), queueFile: target});
     if (s.start) s.start();
     try {
@@ -194,5 +194,25 @@ test('the queue file is written under a temporary name and renamed, leaving no t
         assert.match(JSON.parse(fs.readFileSync(target, 'utf8')).notifications[0].message, /file/);
         assert.deepEqual(fs.readdirSync(dir).filter(f => /\.tmp$/.test(f)), [], 'no temp file is left behind');
         if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o022, 0, 'not writable by group or others');
+    } finally { if (s.stop) s.stop(); }
+});
+
+test('malformed image URL does not throw and does not crash the Shard', async () => {
+    const s = start();
+    try {
+        // Send a notification with a malformed image URL (would throw URIError in url.parse)
+        const badUrls = [
+            'http://%@a.com/xxxx',  // invalid percent encoding
+            'http://',               // incomplete
+            'not-a-url',             // no protocol
+            'http://[invalid]',      // invalid IPv6
+        ];
+        for (const url of badUrls) {
+            const r = await call(s, 'POST', 'notify', {message: 'test', image: url, open: false});
+            assert.ok(r.code === 200 || r.code === 400, 'malformed URL ' + url + ' => ' + r.code);
+        }
+        // Shard should still be alive
+        const r = await call(s, 'POST', 'notify', {message: 'still alive'});
+        assert.equal(r.code, 200);
     } finally { if (s.stop) s.stop(); }
 });

@@ -2,7 +2,7 @@
   "id": "match-alerts",
   "apiVersion": 1,
   "name": "Desporto",
-  "version": "1.0.0",
+  "version": "1.0.28",
   "description": "Football only (ESPN / API-Football): goals, cards, subs, next fixture. For news, weather and civil protection install News. Other sports removed.",
   "author": "mclaudiopt",
   "permissions": [],

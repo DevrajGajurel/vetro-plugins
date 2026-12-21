@@ -5,13 +5,54 @@
 // (String({toString: 1}) throws), and names are looked up with hasOwnProperty (so "__proto__" and "constructor" are not levels or modes).
 var LEVEL_RANK = { info: 0, ok: 0, warn: 1, alert: 2 };
 var LEVELS = { info: 1, ok: 1, warn: 1, alert: 1 };
-var MODES = { both: 1, banner: 1, full: 1 };
+var MODES = { both: 1, banner: 1, full: 1, overlay: 1, glass: 1, panel: 1, ticker: 1 };
+// Default wallpapers of the full-screen card, shipped with the Shard as small SVG texts (assets.json).
+var THEMES = { sport: 1, news: 1 };
+// Wallpaper themes the user added (names only; the Shard keeps this in step with its configuration). A theme is a built-in one or one of these.
+var CUSTOM_THEMES = {};
+function hasTheme(n) { return has(THEMES, n) || has(CUSTOM_THEMES, n); }
+// high: first in the queue, shown even in quiet hours, never merged as a repeat. Anything else is normal.
+var PRIORITIES = { normal: 1, high: 1 };
 // The sounds of the notification-sound Shard (a closed list: a request can only pick one of these names, never a file).
 var SOUNDS = { chime: 1, soft: 1, reward: 1, success: 1, alert: 1, rotation: 1, open: 1, poweron: 1 };
+// WAV files the user uploaded to the TV (names only; the Shard keeps this in step with its folder). A sound is a built-in one or one of these.
+var CUSTOM = {};
+function hasSound(n) { return has(SOUNDS, n) || has(CUSTOM, n); }
 var SOURCE_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 var HOOK_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
 var KEY_RE = /^[A-Za-z0-9._~-]{8,64}$/;
-var MAX_SOURCES = 20, MAX_HOOKS = 10, MAX_TEMPLATE = 200, MAX_RATE = 600;
+var MAX_SOURCES = 20, MAX_HOOKS = 10, MAX_TEMPLATE = 200, MAX_RATE = 600, MAX_CATEGORIES = 48;
+var CATEGORY_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+function cleanCategory(v) { var s = str(v).trim().toLowerCase(); return CATEGORY_RE.test(s) ? s : ''; }
+// A rule of the user for a sender or one of its categories: {mode?, position?, sound?, volume?, duration?, force?}. What is set fills in what a
+// request leaves out; with force it also wins over what the request says. mode 'off' turns the notices off; sound 'none' is silence.
+function cleanRule(c) {
+    var e = {};
+    c = isObj(c) ? c : {};
+    if (has(MODES, c.mode) || c.mode === 'off') { e.mode = c.mode; }
+    if (c.position === 'top' || c.position === 'bottom') { e.position = c.position; }
+    if (c.sound === 'none' || hasSound(c.sound)) { e.sound = c.sound; }
+    if (storedVolume(c.volume)) { e.volume = storedVolume(c.volume); }
+    if (clampInt(c.duration, 1, 60, 0)) { e.duration = clampInt(c.duration, 1, 60, 0); }
+    if (c.force === true && Object.keys(e).length) { e.force = true; }
+    return e;
+}
+// The rule of a category; a category ending in -<digits> (one of several of the same kind, e.g. "news-12") without its own rule uses the one without the number.
+function categoryRule(cats, cat) {
+    if (has(cats, cat)) { return cats[cat]; }
+    var m = /^(.+?)-\d+$/.exec(cat);
+    return m && has(cats, m[1]) ? cats[m[1]] : null;
+}
+// Per-category rules of a sender: {name: rule}; entries with nothing set are dropped.
+function sanitizeCategories(v) {
+    var out = {}, k, e, n = 0;
+    for (k in (isObj(v) ? v : {})) {
+        if (!has(v, k) || cleanCategory(k) !== k || !isObj(v[k]) || n >= MAX_CATEGORIES) { continue; }
+        e = cleanRule(v[k]);
+        if (Object.keys(e).length) { out[k] = e; n += 1; }
+    }
+    return out;
+}
 
 // Text from the outside: only strings, numbers and booleans are accepted; objects, arrays and null become ''.
 function str(v) {
@@ -62,11 +103,19 @@ function sanitizeProfile(p, cleanIcon, old) {
         enabled: p.enabled === false ? false : (p.enabled === true ? true : old.enabled !== false),
         icon: has(p, 'icon') ? cleanIcon(p.icon) : (old.icon || ''),
         level: has(LEVELS, p.level) ? p.level : (has(p, 'level') && !p.level ? '' : (old.level || '')),
-        mode: has(MODES, p.mode) ? p.mode : (has(p, 'mode') && !p.mode ? '' : (old.mode || '')),
+        mode: has(MODES, p.mode) || p.mode === 'off' ? p.mode : (has(p, 'mode') && !p.mode ? '' : (old.mode || '')),
+        position: has(p, 'position') ? (p.position === 'top' || p.position === 'bottom' ? p.position : '') : (old.position || ''),
+        force: has(p, 'force') ? p.force === true : old.force === true,
         duration: has(p, 'duration') ? clampInt(p.duration, 1, 60, 0) : (old.duration || 0),
         rate: has(p, 'rate') ? clampInt(p.rate, 0, MAX_RATE, 0) : (old.rate || 0),
-        sound: has(p, 'sound') ? (has(SOUNDS, p.sound) ? p.sound : '') : (old.sound || ''),
+        sound: has(p, 'sound') ? (p.sound === 'none' || hasSound(p.sound) ? p.sound : '') : (old.sound || ''),
         volume: has(p, 'volume') ? storedVolume(p.volume) : (old.volume || 0),
+        theme: hasTheme(p.theme) ? p.theme : (has(p, 'theme') && !p.theme ? '' : (old.theme || '')),
+        priority: has(p, 'priority') ? (p.priority === 'high' ? 'high' : '') : (old.priority || ''),
+        allowSound: has(p, 'allowSound') ? p.allowSound !== false : old.allowSound !== false,
+        allowMode: has(p, 'allowMode') ? p.allowMode !== false : old.allowMode !== false,
+        allowUrgent: has(p, 'allowUrgent') ? p.allowUrgent !== false : old.allowUrgent !== false,
+        categories: has(p, 'categories') ? sanitizeCategories(p.categories) : (old.categories || {}),
         key: old.key || ''
     };
     if (has(p, 'key')) {
@@ -78,19 +127,31 @@ function sanitizeProfile(p, cleanIcon, old) {
 }
 // What GET returns: everything except the key itself.
 function publicProfile(p) {
-    return { enabled: p.enabled !== false, icon: p.icon || '', level: p.level || '', mode: p.mode || '', duration: p.duration || 0, rate: p.rate || 0, sound: p.sound || '', volume: p.volume || 0, hasKey: !!p.key };
+    return { enabled: p.enabled !== false, icon: p.icon || '', level: p.level || '', mode: p.mode || '', position: p.position || '', force: p.force === true, duration: p.duration || 0, rate: p.rate || 0, sound: p.sound || '', volume: p.volume || 0, theme: p.theme || '', priority: p.priority || '', allowSound: p.allowSound !== false, allowMode: p.allowMode !== false, allowUrgent: p.allowUrgent !== false, categories: p.categories || {}, hasKey: !!p.key };
 }
-// Fills in what the sender left out with the source's defaults. The sender's own values always win.
+// Fills in what the sender left out with the defaults of its category and then of the source. The sender's own values win, except where
+// the source does not allow it (allowSound, allowMode, allowUrgent false): then what is set here is used, and nothing means the plain default.
 function applyProfile(body, p) {
     var out = {}, k;
     for (k in body) { if (has(body, k) && k !== '__proto__') { out[k] = body[k]; } }
+    delete out.ruled;   // only a rule of the user may set it
     if (!p) { return out; }
+    var c = categoryRule(p.categories, cleanCategory(out.category)) || {};
+    function forced(f) { return c[f] ? (c.force ? c[f] : '') : (p.force && p[f]) || ''; }
+    if (p.allowSound === false) { delete out.sound; delete out.volume; }
+    if (p.allowMode === false) { delete out.mode; }
+    if (p.allowUrgent === false) { delete out.priority; }
+    ['mode', 'sound', 'volume', 'duration'].forEach(function (f) { if ((out[f] == null || out[f] === '') && c[f]) { out[f] = c[f]; } });
     if ((out.icon == null || out.icon === '') && p.icon) { out.icon = p.icon; }
     if (!out.level && p.level) { out.level = p.level; }
     if (!out.mode && p.mode) { out.mode = p.mode; }
     if ((out.duration == null || out.duration === '') && p.duration) { out.duration = p.duration; }
     if ((out.sound == null || out.sound === '') && p.sound) { out.sound = p.sound; }
     if ((out.volume == null || out.volume === '') && p.volume) { out.volume = p.volume; }
+    if ((out.theme == null || out.theme === '') && p.theme) { out.theme = p.theme; }
+    if ((out.priority == null || out.priority === '') && p.priority) { out.priority = p.priority; }
+    ['mode', 'sound', 'volume', 'duration'].forEach(function (f) { if (forced(f)) { out[f] = forced(f); } });
+    out.ruled = { off: (c.mode || p.mode) === 'off', mode: forced('mode'), sound: !!forced('sound'), duration: forced('duration'), position: c.position || p.position || '' };
     return out;
 }
 
@@ -122,6 +183,23 @@ function sanitizeSettings(s, old) {
         groupSeconds: has(s, 'groupSeconds') ? clampInt(s.groupSeconds, 0, 3600, 0) : (has(old, 'groupSeconds') ? old.groupSeconds : 60),
         strict: has(s, 'strict') ? s.strict === true : old.strict === true,
         soundVolume: has(s, 'soundVolume') && !isNaN(num(s.soundVolume)) ? clampVolume(s.soundVolume) : (has(old, 'soundVolume') ? clampInt(old.soundVolume, 10, 100, 100) : 100),
+        overlayOpacity: has(s, 'overlayOpacity') ? clampInt(s.overlayOpacity, 20, 100, has(old, 'overlayOpacity') ? clampInt(old.overlayOpacity, 20, 100, 88) : 88) : (has(old, 'overlayOpacity') ? clampInt(old.overlayOpacity, 20, 100, 88) : 88),
+        // The overlay bar: near which edge, whether it slides and fades, and its seconds when a request names none.
+        overlayPosition: (has(s, 'overlayPosition') ? s.overlayPosition : old.overlayPosition) === 'top' ? 'top' : 'bottom',
+        overlayMotion: has(s, 'overlayMotion') ? s.overlayMotion === true : old.overlayMotion !== false,
+        overlayDuration: clampInt(s.overlayDuration, 1, 60, clampInt(old.overlayDuration, 1, 60, 8)),
+        // The `ticker` look (the default look): a strip with the picture and the text running across it, at the top or the bottom, with this letter size in pixels.
+        tickerPosition: (has(s, 'tickerPosition') ? s.tickerPosition : old.tickerPosition) === 'bottom' ? 'bottom' : 'top',
+        tickerSize: clampInt(s.tickerSize, 24, 72, clampInt(old.tickerSize, 24, 72, 46)),
+        // One sound for everything: replaces whatever sound a notification asks for; '' = each keeps its own. Silent ones stay silent.
+        oneSound: has(s, 'oneSound') ? (hasSound(s.oneSound) ? s.oneSound : '') : str(old.oneSound),
+        // The look of a request that names none (and whose sender sets none), and whether a banner with a picture is drawn as the bar.
+        defaultMode: has(MODES, s.defaultMode) ? s.defaultMode : (has(MODES, old.defaultMode) ? old.defaultMode : 'ticker'),
+        // Start the screen helper together with the Shard, before any notification (off unless asked).
+        warmStart: has(s, 'warmStart') ? s.warmStart === true : old.warmStart === true,
+        bannerImageAsBar: has(s, 'bannerImageAsBar') ? s.bannerImageAsBar === true : old.bannerImageAsBar === true,
+        // For a TV whose native banner does not show: `banner` requests (also the ones without a mode) are drawn as the overlay bar.
+        bannerAsOverlay: has(s, 'bannerAsOverlay') ? s.bannerAsOverlay === true : old.bannerAsOverlay === true,
         soundDelayMs: has(s, 'soundDelayMs') ? clampInt(s.soundDelayMs, 0, 10000, has(old, 'soundDelayMs') ? clampInt(old.soundDelayMs, 0, 10000, 3000) : 3000) : (has(old, 'soundDelayMs') ? clampInt(old.soundDelayMs, 0, 10000, 3000) : 3000)
     };
 }
@@ -157,7 +235,7 @@ function sanitizeHook(h) {
     return {
         title: t(h.title), message: t(h.message), level: t(h.level, 40), icon: t(h.icon, 40),
         mode: has(MODES, h.mode) ? h.mode : '', duration: clampInt(h.duration, 1, 60, 0), source: cleanSource(h.source),
-        sound: has(SOUNDS, h.sound) ? h.sound : '', volume: storedVolume(h.volume)
+        sound: hasSound(h.sound) ? h.sound : '', volume: storedVolume(h.volume)
     };
 }
 // Builds the notify body from a hook definition and the posted data.
@@ -173,8 +251,9 @@ function buildFromHook(hook, data) {
 }
 
 module.exports = {
+    cleanCategory: cleanCategory, cleanRule: cleanRule, categoryRule: categoryRule,
     clampVolume: clampVolume, storedVolume: storedVolume,
-    LEVEL_RANK: LEVEL_RANK, LEVELS: LEVELS, MODES: MODES, SOUNDS: SOUNDS, MAX_SOURCES: MAX_SOURCES, MAX_HOOKS: MAX_HOOKS, MAX_TEMPLATE: MAX_TEMPLATE, MAX_RATE: MAX_RATE,
+    LEVEL_RANK: LEVEL_RANK, LEVELS: LEVELS, MODES: MODES, THEMES: THEMES, CUSTOM_THEMES: CUSTOM_THEMES, hasTheme: hasTheme, PRIORITIES: PRIORITIES, SOUNDS: SOUNDS, CUSTOM: CUSTOM, hasSound: hasSound, MAX_SOURCES: MAX_SOURCES, MAX_HOOKS: MAX_HOOKS, MAX_TEMPLATE: MAX_TEMPLATE, MAX_RATE: MAX_RATE,
     str: str, num: num, has: has, isObj: isObj,
     cleanSource: cleanSource, cleanHookName: cleanHookName, sameKey: sameKey, KEY_RE: KEY_RE,
     sanitizeProfile: sanitizeProfile, publicProfile: publicProfile, applyProfile: applyProfile, makeLimiter: makeLimiter,

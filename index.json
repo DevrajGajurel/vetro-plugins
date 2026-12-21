@@ -5,15 +5,15 @@
     {
       "id": "anynet",
       "name": "Anynet+ inputs",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "author": "sSpeaker",
       "description": "The TV's inputs as a Control center card (CEC devices, also behind a soundbar, and plain HDMI ports), plus an HDMI-CEC log and frame sender.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/anynet-0.8.2.vplugin",
-      "sha256": "05769dc842370c8737bf5dd2306009e6de47435673c30204173b83cd190cf54c",
-      "size": 104214,
+      "url": "dist/anynet-0.8.3.vplugin",
+      "sha256": "8913bb7140379205f52b76ca0ee3d5073d6734314cbcec050684b77436d63736",
+      "size": 114334,
       "controlCenter": {
         "label": "Inputs"
       }
@@ -110,6 +110,17 @@
       "size": 65608
     },
     {
+      "id": "epg-alerts",
+      "name": "EPG alerts",
+      "version": "0.5.15",
+      "author": "mclaudiopt",
+      "description": "TV guide reminders on Samsung TVs: pick programmes from an XMLTV guide and get a notice through Notification Center before they start.",
+      "permissions": [],
+      "url": "dist/epg-alerts-0.5.15.vplugin",
+      "sha256": "7193cb1f464833d8377515ba42dd8418caf34c85315e8d72d97d06d610899c94",
+      "size": 173930
+    },
+    {
       "id": "home-assistant",
       "name": "Home Assistant",
       "version": "0.1.1",
@@ -139,15 +150,15 @@
     {
       "id": "ir",
       "name": "IR remote",
-      "version": "0.15.3",
+      "version": "0.16.0",
       "author": "sSpeaker",
       "description": "Universal IR remote: 292,000 devices from four databases as virtual remotes, 219 IRP protocols, live IR log; sends from the TV or the Samsung smart remote.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/ir-0.15.3.vplugin",
-      "sha256": "38f8b9b075e1eab254ad03af28a7ce1962ffa66a32ae0bf36d068422df2c2c7f",
-      "size": 315204,
+      "url": "dist/ir-0.16.0.vplugin",
+      "sha256": "246b5645476c966a4a6f3126c68816e6f7792018c824402b37c0d8d6975561cd",
+      "size": 350608,
       "controlCenter": {
         "label": "IR remote"
       }
@@ -181,13 +192,13 @@
     {
       "id": "match-alerts",
       "name": "Desporto",
-      "version": "1.0.0",
+      "version": "1.0.28",
       "author": "mclaudiopt",
       "description": "Football only (ESPN / API-Football): goals, cards, subs, next fixture. For news, weather and civil protection install News. Other sports removed.",
       "permissions": [],
-      "url": "dist/match-alerts-1.0.0.vplugin",
-      "sha256": "4066549d2748ab8aa66e8fb5df12347371570dddbdc864b4095e9d09a7840d83",
-      "size": 270555,
+      "url": "dist/match-alerts-1.0.28.vplugin",
+      "sha256": "57f8bfbc5bbb068aa48bbf824d9cb0933f882d36f1a35a914a90f24919336909",
+      "size": 339681,
       "controlCenter": {
         "label": "Desporto"
       }
@@ -195,13 +206,13 @@
     {
       "id": "news-alerts",
       "name": "News",
-      "version": "1.0.0",
+      "version": "1.0.54",
       "author": "mclaudiopt",
       "description": "News, weather and civil-protection (IPMA/ANEPC/Fogos.pt) alerts as banners and scenes on Samsung TVs via the Notification Center.",
       "permissions": [],
-      "url": "dist/news-alerts-1.0.0.vplugin",
-      "sha256": "f33ae2be8b3b701849daec5ad0605d192ea4e8f1366253c06c9d2dd30ae1b16f",
-      "size": 352988,
+      "url": "dist/news-alerts-1.0.54.vplugin",
+      "sha256": "8534aaa1c75adc0d70b40c9d7b3b743522d3740330b1f0b57d5e5b8dca57767e",
+      "size": 461055,
       "controlCenter": {
         "label": "News"
       }
@@ -209,15 +220,15 @@
     {
       "id": "notification-center",
       "name": "Notification Center",
-      "version": "0.6.1",
+      "version": "0.37.5",
       "author": "mclaudiopt",
-      "description": "Native TV banners for notifications from any LAN device, with optional sounds. Runs one fixed paplay command; fetches a sender's image URL only if sent.",
+      "description": "Banners, bars and scenes from LAN devices. Opens any rtsp/http(s) video or image address a sender gives. Fixed commands only.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/notification-center-0.6.1.vplugin",
-      "sha256": "b5058d089b227c3aee55b39aca3857c6ba50a9b8e270de4e695a04b487bb1060",
-      "size": 369315
+      "url": "dist/notification-center-0.37.5.vplugin",
+      "sha256": "7401db9f99cb9796adb59cf8fff8c814fe3173dc5686e225c28f02f0347980dc",
+      "size": 494396
     },
     {
       "id": "prometheus",
@@ -325,15 +336,15 @@
     {
       "id": "wled-screen-sync",
       "name": "Ambilight Studio",
-      "version": "0.9.13",
+      "version": "0.9.138",
       "author": "KalelAlx",
-      "description": "Discovers WLED controllers and syncs TV picture or TV audio to the selected controller.",
+      "description": "WLED TV sync. On-demand mDNS. Requires 127.0.0.1:8001/api/v2/ (2s polls). Optional Home Assistant uses Vetro internals and credentials for a second MQTT client.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/wled-screen-sync-0.9.13.vplugin",
-      "sha256": "01198aa42a6c70445e57d531ab573c9a947e75da9d14362e1760f1a7b25dbf93",
-      "size": 281736
+      "url": "dist/wled-screen-sync-0.9.138.vplugin",
+      "sha256": "6f0068ec1f73a05cb5e8bd377ff84b09f9e748f77d3300c4dbcd10542d368d8d",
+      "size": 344859
     },
     {
       "id": "youtube",
