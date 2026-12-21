@@ -91,7 +91,7 @@ label.f { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; }
 .switch input:checked { background:var(--action); border-color:var(--accent); }
 .switch input:checked::before { transform:translateX(16px); background:var(--text); }
 .switch input:disabled { opacity:.45; cursor:default; }
-/* No On/Off labels: only the switch itself. */
+/* No On/Off labels: only the switch itself (VETRO-UI-SHARDS.md). */
 .switch span { display:none; }
 @media (forced-colors:active) { .switch input { appearance:auto; -webkit-appearance:auto; } .switch input::before { display:none; } }
 .modgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px 14px; margin-top:10px; }
@@ -119,6 +119,8 @@ button.fail { border-color:var(--bad); }
 .msg { font-size:12px; color:var(--dim); min-height:16px; margin-top:8px; }
 .msg.ok { color:var(--ok); }
 .msg.err { color:var(--bad); }
+.msg.warn { color:var(--warn); }
+#last-notify { margin:0 0 8px; font-size:11px; }
 .club { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
 .club-head { display:flex; align-items:center; gap:8px; }
 .club-head b { flex:1; font-size:14px; }
@@ -149,6 +151,7 @@ details.sec .grid { margin-top:8px; }
 @media (max-width:620px) { #w-slots, .wslot-row { grid-template-columns:1fr; } }
 .tabnav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; }
 pre { white-space:pre-wrap; word-break:break-word; margin:0; font:11px/1.5 var(--mono,monospace); }
+#config-input { font-family:var(--mono,monospace); }
 .hidden { display:none !important; }
 #toast[hidden] { display:none !important; }
 
