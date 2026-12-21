@@ -53,9 +53,9 @@ async function withShards(fn) {
     try { await fn(a.shard, b.shard, a.dir, b.dir); } finally { if (a.shard.stop) a.shard.stop(); if (b.shard.stop) b.shard.stop(); }
 }
 async function fill(s) {
-    await call(s, 'POST', 'settings', {groupSeconds: 15, soundVolume: 60, strict: true});
+    await call(s, 'POST', 'settings', {groupSeconds: 15, soundVolume: 60, overlayOpacity: 70, strict: true});
     await call(s, 'POST', 'sound-upload?name=golo', wav(1));
-    await call(s, 'POST', 'profiles', {source: 'match-alerts', level: 'ok', mode: 'full', theme: 'sport', sound: 'golo', volume: 80, key: 'secret-key-1234'});
+    await call(s, 'POST', 'profiles', {source: 'match-alerts', level: 'ok', mode: 'overlay', theme: 'sport', sound: 'golo', volume: 80, key: 'secret-key-1234'});
     await call(s, 'POST', 'hooks', {name: 'github', title: '{{repository.name}}', message: '{{pusher.name}} pushed', level: 'info'});
 }
 
@@ -69,6 +69,7 @@ test('the export is one JSON file: settings, sources without keys, webhooks, no 
     assert.equal(d.formatVersion, 1);
     assert.equal(d.keysIncluded, false);
     assert.equal(d.settings.soundVolume, 60);
+    assert.equal(d.settings.overlayOpacity, 70);
     assert.equal(d.sources['match-alerts'].theme, 'sport');
     assert.equal('key' in d.sources['match-alerts'], false);
     assert.equal('hasKey' in d.sources['match-alerts'], false);
@@ -117,8 +118,8 @@ test('only a real setup file is read, and each part is checked again', () => wit
     assert.equal((await call(b, 'POST', 'import', {format: 'notification-center-setup', formatVersion: 2})).code, 400);
     const hostile = {
         format: 'notification-center-setup', formatVersion: 1,
-        settings: {soundVolume: 9999, groupSeconds: '99999', quiet: {enabled: true, from: 'xx', to: '07:00', allow: 'evil'}},
-        sources: {'__proto__': {level: 'ok'}, '../x': {level: 'ok'}, 'fine': {level: 'nope', mode: 'full', sound: '../../etc/passwd', volume: 5, theme: 'cats', key: 'k'}},
+        settings: {soundVolume: 9999, overlayOpacity: {toString: 1}, groupSeconds: '99999', quiet: {enabled: true, from: 'xx', to: '07:00', allow: 'evil'}},
+        sources: {'__proto__': {level: 'ok'}, '../x': {level: 'ok'}, 'fine': {level: 'nope', mode: 'overlay', sound: '../../etc/passwd', volume: 5, theme: 'cats', key: 'k'}},
         webhooks: {'bad name': {message: 'x'}, ok: {message: ''}, good: {message: 'm', sound: 'nope', mode: 'full'}},
         sounds: {'../evil': Buffer.from('x').toString('base64'), chime: wav().toString('base64'), junk: Buffer.from('not a wav').toString('base64'), fine: wav().toString('base64')}
     };
@@ -128,10 +129,11 @@ test('only a real setup file is read, and each part is checked again', () => wit
     assert.ok(r.json.skipped.length >= 6);
     const s = (await call(b, 'GET', 'settings')).json.settings;
     assert.equal(s.soundVolume, 100);
+    assert.equal(s.overlayOpacity, 88);
     assert.equal(s.quiet.allow, 'alert');
     const profiles = (await call(b, 'GET', 'profiles')).json.profiles;
     assert.deepEqual(Object.keys(profiles), ['fine']);
-    assert.deepEqual([profiles.fine.level, profiles.fine.mode, profiles.fine.sound, profiles.fine.theme, profiles.fine.hasKey], ['', 'full', '', '', false]);
+    assert.deepEqual([profiles.fine.level, profiles.fine.mode, profiles.fine.sound, profiles.fine.theme, profiles.fine.hasKey], ['', 'overlay', '', '', false]);
     assert.deepEqual(Object.keys((await call(b, 'GET', 'hooks')).json.hooks), ['good']);
     assert.equal((await call(b, 'GET', 'hooks')).json.hooks.good.sound, '');
     assert.deepEqual(fs.readdirSync(bdir), ['fine.wav']);

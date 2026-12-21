@@ -44,6 +44,29 @@ test('every enum value GET api lists is documented in API.md', () => {
     for (const [name, values] of Object.entries(api.enums || {})) for (const v of values) assert.ok(apiMd.includes(String(v)), 'API.md does not mention ' + name + ' value ' + v);
 });
 
+test('the panel links to the request generator and the documentation, without the removed blocks or orphan ids', () => {
+    const ui = read('ui.html');
+    assert.match(ui, /href="https:\/\/mclaudiopt\.github\.io\/tv-notification-center\/gerador\.html" id="link-gen"/);
+    assert.match(ui, /href="https:\/\/github\.com\/mclaudiopt\/tv-notification-center" id="link-doc"/);
+    assert.doesNotMatch(ui, /data-copy=/, 'the addresses are plain text: no copy buttons');
+    assert.doesNotMatch(ui, /id="(scene|dyn|reqtabs|reqcode|doclist|hooklist|h_save|hurl)"|preview\(|api\("hooks"/);
+    const ids = new Set((ui.match(/\bid="[\w-]+"/g) || []).map(m => m.slice(4, -1)).concat((ui.match(/\bsw\("[\w-]+"/g) || []).map(m => m.slice(4, -1))));   // sw("id", ...) builds a switch with that id
+    const used = (ui.match(/\$\("[\w-]+"\)/g) || []).map(m => m.slice(3, -2));
+    assert.deepEqual(used.filter(id => !ids.has(id)), []);
+    for (const id of ['g_secs', 'g_ok', 'g_save']) assert.ok(ids.has(id), 'repeats and unknown senders stays: ' + id);
+    for (const route of ['hooks', 'hook/<name>']) assert.ok(api.endpoints.some(e => e.path === route), 'route stays: ' + route);
+});
+
+test('no block of the panel shows a scrollbar or has a scroll of its own, except the icon drawer', () => {
+    const ui = read('ui.html');
+    assert.match(ui, /\*\s*\{[^}]*scrollbar-width:\s*none/);
+    assert.match(ui, /\*::-webkit-scrollbar\s*\{\s*display:\s*none/);
+    assert.doesNotMatch(ui, /scrollbar-width:\s*auto|::-webkit-scrollbar[^\n]*display:\s*block|::-webkit-scrollbar-(thumb|track)/);
+    assert.doesNotMatch(ui, /max-height:|overflow-[xy]:\s*(auto|scroll)/);
+    const scrolling = (ui.match(/[^{}\n]+\{[^}]*overflow:\s*(auto|scroll)[^}]*\}/g) || []).map(r => r.trim().split(/\s*\{/)[0]);
+    assert.deepEqual(scrolling, ['.dlg']);
+});
+
 test('the README points at API.md and the CHANGELOG', () => {
     assert.match(readme, /\(API\.md\)/);
     assert.match(readme, /\(CHANGELOG\.md\)/);

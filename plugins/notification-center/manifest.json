@@ -1,15 +1,15 @@
 {
   "id": "notification-center",
   "name": "Notification Center",
-  "version": "0.26.2",
+  "version": "0.37.5",
   "apiVersion": 1,
   "permissions": [
     "exec"
   ],
   "author": "mclaudiopt",
-  "description": "Notification hub: native TV banners and full-screen cards from LAN devices, with sounds. Runs one fixed command; fetches an image only if sent.",
+  "description": "Banners, bars and scenes from LAN devices. Opens any rtsp/http(s) video or image address a sender gives. Fixed commands only.",
   "main": "index.js",
   "ui": {
-    "label": "Notifications"
+    "label": "Notification Center"
   }
 }

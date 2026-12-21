@@ -207,15 +207,15 @@
     {
       "id": "notification-center",
       "name": "Notification Center",
-      "version": "0.26.2",
+      "version": "0.37.5",
       "author": "mclaudiopt",
-      "description": "Notification hub: native TV banners and full-screen cards from LAN devices, with sounds. Runs one fixed command; fetches an image only if sent.",
+      "description": "Banners, bars and scenes from LAN devices. Opens any rtsp/http(s) video or image address a sender gives. Fixed commands only.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/notification-center-0.26.2.vplugin",
-      "sha256": "ad68680acc36a9469d34db3c523015e47095769a2311c0e6377718c00a581254",
-      "size": 458868
+      "url": "dist/notification-center-0.37.5.vplugin",
+      "sha256": "7401db9f99cb9796adb59cf8fff8c814fe3173dc5686e225c28f02f0347980dc",
+      "size": 494396
     },
     {
       "id": "prometheus",
