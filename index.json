@@ -310,15 +310,15 @@
     {
       "id": "vpn",
       "name": "VPN",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "author": "piecifra",
       "description": "WireGuard VPN on the TV: NordVPN, or your own configs from any provider or server. Kill switch, split tunnel. Talks to api.nordvpn.com, your VPN and GitHub.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/vpn-1.1.1.vplugin",
-      "sha256": "e185e7c62f2b628fa2366de2b2e5b7307b78a4fb0d569824f6c77b4c0241ae5f",
-      "size": 141552
+      "url": "dist/vpn-1.2.0.vplugin",
+      "sha256": "5e03a05a0cf3c13424fc8119d4d4730533ffc65c001c0f9aada4d3f07a66f9d7",
+      "size": 182427
     },
     {
       "id": "wled-screen-sync",
