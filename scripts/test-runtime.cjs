@@ -131,7 +131,12 @@ if (process.argv[2] === '--proxy-pipelined') {
     var config = {}, create = require(path.join(folder, manifest.main || 'index.js'));
     if (typeof create !== 'function') create = create && create.create;
     assert(typeof create === 'function', 'entry must export a plugin factory');
-    function context() { return {id:manifest.id,dir:tempDir,config:{get:function(){return JSON.parse(JSON.stringify(config));},set:function(v){config=JSON.parse(JSON.stringify(v));}},execute:function(){return manifest.permissions && manifest.permissions.indexOf('exec') >= 0 ? Promise.resolve({exit_code:0,stdout:'12345.0 0.0\n',stderr:''}) : Promise.reject(Error('exec was not declared'));}}; }
+    function mockStdout(cmd) {
+        // Model a shell probe that prints a literal immediately before a successful exit.
+        var success = /\becho\s+([\w.-]+)\s*;\s*exit\s+0\b/.exec(cmd);
+        return success ? success[1] + '\n' : '12345.0 0.0\n';
+    }
+    function context() { return {id:manifest.id,dir:tempDir,config:{get:function(){return JSON.parse(JSON.stringify(config));},set:function(v){config=JSON.parse(JSON.stringify(v));}},execute:function(cmd){return manifest.permissions && manifest.permissions.indexOf('exec') >= 0 ? Promise.resolve({exit_code:0,stdout:mockStdout(cmd),stderr:''}) : Promise.reject(Error('exec was not declared'));}}; }
     function cycle() {
         var instance = create(context()); assert(instance && typeof instance === 'object', 'factory must return an instance');
         ['start','stop','status','route'].forEach(function(k){assert(instance[k] == null || typeof instance[k] === 'function',k+' must be a function');});

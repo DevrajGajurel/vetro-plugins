@@ -6,8 +6,9 @@
 // are \uXXXX escapes).
 var scenes = require('./shared/scenes');
 var W = 720, H = 360;
-var COL = { bg: '0b1832', bg2: '173560', white: 'ffffff', dim: 'b9c8de', line: '2a4a7a' };
-var BREAK = 'e0283c';   // red of the "ULTIMA HORA"/"BREAKING" label
+var COL = scenes.CARD;
+var BREAK = scenes.CARD.alert;   // red of the "ULTIMA HORA"/"BREAKING" label
+var R = scenes.R, box = scenes.box, txt = scenes.txt, txtFit = scenes.txtFit;
 // A short fixed palette of readable accent colours: one per source, chosen from its name, so the
 // same source keeps the same colour across news items (and is never a random colour).
 var PALETTE = ['e74c3c', 'e67e22', 'f1c40f', '2ecc71', '1abc9c', '4aa3df', '9b59b6', 'e84393'];
@@ -27,7 +28,6 @@ var SIZES = {
 // so the headline keeps the full card width and its three lines whatever the logo.
 var LOGO_MAXW = 420, LOGO_MAXH = 90, LOGO_PAD = 18, LOGO_BELOW = 12;
 
-function R(v) { return Math.round(v); }
 function sourceColor(name) {
     var s = String(name || ''), h = 0, i;
     for (i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
@@ -58,17 +58,6 @@ function ageLabel(at, lang) {
     }
     n = Math.min(99, Math.floor(ms / 3600000));
     return pt ? 'h\u00E1 ' + n + ' ' + w.h : n + ' ' + w.h;
-}
-function box(els, x, y, w, h, c, r, c2) {
-    var e = { t: 'box', x: R(x), y: R(y), w: Math.max(1, R(w)), h: Math.max(1, R(h)), c: c };
-    if (c2) { e.c2 = c2; }
-    if (r) { e.r = Math.min(60, R(r)); }
-    els.push(e);
-}
-function txt(els, x, y, w, h, c, s, v, al) {
-    var t = String(v === undefined || v === null || v === '' ? '-' : v);
-    var max = Math.max(1, Math.floor((w - 6) / (0.56 * s)));
-    els.push({ t: 'text', x: R(x), y: R(y), w: R(w), h: R(h), c: c, s: s, v: (t.length > max ? t.slice(0, max - 1) + '\u2026' : t).slice(0, 64), al: al || 'l' });
 }
 // Width of a text in pixels, from a width per character (em fractions of a common sans-serif),
 // so a line can use the whole column instead of a fixed character count with a wide safety margin.
@@ -119,10 +108,6 @@ function linesPx(text, widthPx, n, size) {
         out[out.length - 1] = last + '\u2026';
     }
     return out;
-}
-// A text element that is not cut by a character count: it is already measured in pixels.
-function txtFit(els, x, y, w, h, c, s, v, al) {
-    els.push({ t: 'text', x: R(x), y: R(y), w: R(w), h: R(h), c: c, s: s, v: String(v || '-').slice(0, 64), al: al || 'l' });
 }
 // Words are folded into at most 'n' lines of 'max' characters. A word that does not fit in the
 // space left on a line is broken with a hyphen (at least four letters on each side) instead of
@@ -190,11 +175,11 @@ function build(item, o) {
     var S = SIZES[o.size] || SIZES.normal;
     // A logo is only drawn when it is a usable address: the hub fetches the notify body's "image"
     // field at draw time, so an invalid one would leave the img blank.
-    var logo = /^https?:\/\//.test(String(it.logo || '')) && String(it.logo).length <= 290 ? String(it.logo) : '';
+    var logo = scenes.url(it.logo);
     var els = [], ls, i, hold, scene, r, key, x0, colW, headMax, ratio, lh = 0, lw = 0, dy = 0, H2;
     var breaking = !!it.breaking, blabel = breaking ? breakLabel(lang) : '', blw = blabel ? R(textW(blabel, BS)) + 36 : 0;
     if (!title) { return { ok: false, error: 'no headline' }; }
-    hold = typeof o.hold === 'number' && o.hold % 1 === 0 && o.hold >= 3 && o.hold <= 300 ? o.hold : 10;
+    hold = scenes.holdOf(o, 10, 300);
     // The logo band: width/height ratio of the logo (default square), fitted into 420 x 90.
     if (logo) {
         ratio = typeof it.logoRatio === 'number' && it.logoRatio >= 0.5 && it.logoRatio <= 12 ? it.logoRatio : 1;
@@ -215,7 +200,10 @@ function build(item, o) {
     // The dark blue glass card: gradient plate, rounded, with a coloured source dot on top.
     box(els, 0, 0, W, H2, COL.bg, 28, COL.bg2);
     // The logo is an img whose src is the notify body's "image" field, in the band at the top.
-    if (logo) { els.push({ t: 'img', x: LOGO_PAD, y: LOGO_PAD, w: lw, h: lh, src: 'image' }); }
+    if (logo) {
+        if (it.plate) { box(els, LOGO_PAD - 8, LOGO_PAD - 4, lw + 16, lh + 8, 'eef2f8', 12); }   // pale plate behind a dark-ink logo
+        els.push({ t: 'img', x: LOGO_PAD, y: LOGO_PAD, w: lw, h: lh, src: 'image' });
+    }
     // With a logo the logo says the source: no dot and no name, only the age, level with the logo.
     if (!logo) {
         if (breaking) {
@@ -238,15 +226,111 @@ function build(item, o) {
     box(els, x0, 62 + dy, colW, 3, COL.line, 1);
     ls = linesPx(title, colW - 6, 3, S.text);
     for (i = 0; i < ls.length; i++) { txtFit(els, x0, 78 + dy + i * S.line, colW, S.line, COL.white, S.text, ls[i], 'l'); }
-    for (i = 0; i < els.length; i++) {
-        els[i].until = hold - 0.8;
-        els[i].anim = { t: 'slide', from: 'r', d: 0.45, dist: 400, out: true };
-    }
+    scenes.slideAll(els, hold, 0.8);
     scene = { v: 1, area: { w: W, h: H2, anchor: 'tr' }, opacity: 88, hold: hold, els: els };
     r = scenes.validate(scene);
     if (!r.ok) { return { ok: false, error: r.error }; }
-    key = String(o.key || 'news').replace(/[^A-Za-z0-9:_-]/g, '').slice(0, 24) || 'news';
+    key = scenes.cleanKey(o.key, 'news');
     return { ok: true, body: { scene: r.scene, lane: 'corner', replace: 'news-' + key, ttl: Math.min(3600, hold + 30) },
         elements: r.elements, bytes: r.bytes };
 }
-module.exports = { abbr: abbr, build: build, lines: lines, linesPx: linesPx, textW: textW, sourceColor: sourceColor, ageLabel: ageLabel, breakLabel: breakLabel, BREAK: BREAK };
+// Several headlines in ONE scene (news.sequence): the card frame (background plate and divider)
+// stays on screen for the whole scene and only the logo and text of each headline change. The hub
+// has no element-level start time, so a headline group appears through its slide animation delayed
+// with anim.at (the hub holds the element displaced until that second) and disappears through
+// until, exactly the per-slot version of the single headline's slide in/out above. The catch is
+// the hub limit of 12 animated elements (shared/scenes.js LIMITS): three groups can move at most
+// four elements each, so a sequence group is leaner than a single card - with no logo the source
+// badge, name and age are merged into one header text instead of box + badge text + name + age,
+// and a breaking group drops the age. The headline is tried with 3 lines and retried with 2
+// before giving up; when even that does not fit, the scene is refused and the caller sends the
+// headlines one by one exactly as before.
+var SLOT_SRC = scenes.SRCS;
+var slotLogo = scenes.url;
+function sequenceScene(items, o, maxLines) {
+    var lang = o.lang === 'pt' ? 'pt' : 'en';
+    var S = SIZES[o.size] || SIZES.normal;
+    var hold = scenes.holdOf(o, 10, 300);
+    var n = items.length, total = hold * n, i, it, ratio, lh, lw, blabel, blw;
+    var infos = [], logos = [], lhSeq = 0, dy = 0, H2, x0 = LOGO_PAD, colW = W - 2 * LOGO_PAD;
+    var els = [], g0, k, ls, jj, r, scene;
+    if ((n - 1) * hold > 60) { return { ok: false, error: 'a later headline would start past the anim.at limit' }; }
+    for (i = 0; i < n; i++) {
+        it = items[i] || {};
+        var title = String(it.title || '').replace(/\s+/g, ' ').trim();
+        if (!title) { return { ok: false, error: 'no headline' }; }
+        var logo = slotLogo(it.logo);
+        lh = 0; lw = 0;
+        if (logo) {
+            ratio = typeof it.logoRatio === 'number' && it.logoRatio >= 0.5 && it.logoRatio <= 12 ? it.logoRatio : 1;
+            lh = Math.min(LOGO_MAXH, R(LOGO_MAXW / ratio)); lw = Math.min(LOGO_MAXW, R(lh * ratio));
+            if (lh > lhSeq) { lhSeq = lh; }
+            logos.push(logo);
+        }
+        var breaking = !!it.breaking;
+        blabel = breaking ? breakLabel(lang) : '';
+        blw = blabel ? R(textW(blabel, BS)) + 36 : 0;
+        if (breaking && logo && LOGO_PAD + lw + 12 + blw > W - 148 - 8) {
+            return { ok: false, error: 'breaking label has no room beside the logo' };
+        }
+        infos.push({ plate: !!it.plate, title: title, source: String(it.source || '').replace(/\s+/g, ' ').trim() || 'News',
+            at: typeof it.at === 'number' ? it.at : (Date.parse(String(it.date || '')) || 0),
+            logo: logo, lh: lh, lw: lw, breaking: breaking, blabel: blabel, blw: blw });
+    }
+    if (lhSeq) { dy = lhSeq + LOGO_BELOW - 44; }
+    for (i = 0; i < n; i++) { if (infos[i].breaking && !infos[i].logo) { dy = Math.max(dy, BH - 34); } }
+    H2 = H + dy;
+    // The frame: background plate and divider, no anim and no until, so they stay for the whole scene.
+    box(els, 0, 0, W, H2, COL.bg, 28, COL.bg2);
+    box(els, x0, 62 + dy, colW, 3, COL.line, 1);
+    var slot = 0;
+    for (i = 0; i < n; i++) {
+        it = infos[i];
+        g0 = els.length;
+        if (it.logo) {
+            if (it.plate) { box(els, LOGO_PAD - 8, LOGO_PAD - 4, it.lw + 16, it.lh + 8, 'eef2f8', 12); }
+            els.push({ t: 'img', x: LOGO_PAD, y: LOGO_PAD, w: it.lw, h: it.lh, src: SLOT_SRC[slot] });
+            slot++;
+        }
+        if (it.breaking) {
+            var bx = it.logo ? W - 148 - 8 - it.blw : LOGO_PAD;
+            var by = it.logo ? R(LOGO_PAD + (it.lh - BH) / 2) : 12;
+            box(els, bx, by, it.blw, BH, BREAK, 14);
+            txtFit(els, bx + 18, by + 4, it.blw - 36, BH - 8, COL.white, BS, it.blabel, 'l');
+        } else if (it.logo) {
+            txt(els, W - 148, R(LOGO_PAD + (lhSeq - 32) / 2), 130, 32, COL.dim, 20, ageLabel(it.at, lang), 'r');
+        } else {
+            txt(els, x0, 18, colW, 32, COL.white, 26, abbr(it.source) + ' \u00B7 ' + it.source + ' \u00B7 ' + ageLabel(it.at, lang), 'l');
+        }
+        ls = linesPx(it.title, colW - 6, maxLines, S.text);
+        for (jj = 0; jj < ls.length; jj++) { txtFit(els, x0, 78 + dy + jj * S.line, colW, S.line, COL.white, S.text, ls[jj], 'l'); }
+        for (k = g0; k < els.length; k++) {
+            // The frame stays; only logo and text change. The first headline appears with the frame
+            // (no anim); the next ones replace the previous at once with a tiny shift, never a second entry.
+            els[k].until = (i + 1) * hold;
+            if (i > 0) { els[k].anim = { t: 'slide', from: 'r', d: 0.2, dist: 24, at: i * hold }; }
+        }
+    }
+    scene = { v: 1, area: { w: W, h: H2, anchor: 'tr' }, opacity: 88, hold: total, els: els };
+    r = scenes.validate(scene);
+    if (!r.ok) { return { ok: false, error: r.error }; }
+    return { ok: true, scene: r.scene, bytes: r.bytes, elements: r.elements, logos: logos, hold: total };
+}
+// items: 2 or 3 of { title, source, at or date, logo, logoRatio, breaking } (the build() item shape).
+// o: { hold: seconds of reading time per headline (3-300), key: replace-key suffix, lang, size }
+// Returns { ok: true, body: { scene, lane, replace, ttl, image3? }, bytes, elements, logos, hold } or
+// { ok: false, error }. logos holds the valid logo URLs in scene-slot order (image, image2, image3):
+// the caller puts the first two in the notify body's image/image2 fields, the third (when there is
+// one) already travels in body.image3, which the sender forwards from the scene body.
+function buildSequence(items, o) {
+    o = o || {};
+    if (!Array.isArray(items) || items.length < 2 || items.length > 3) { return { ok: false, error: 'sequence needs 2 or 3 headlines' }; }
+    var r = sequenceScene(items, o, 3);
+    if (!r.ok) { r = sequenceScene(items, o, 2); }
+    if (!r.ok) { return { ok: false, error: r.error }; }
+    var key = scenes.cleanKey(o.key, 'news');
+    var body = { scene: r.scene, lane: 'corner', replace: 'news-' + key, ttl: Math.min(3600, r.hold + 30) };
+    if (r.logos[2]) { body.image3 = r.logos[2]; }
+    return { ok: true, body: body, bytes: r.bytes, elements: r.elements, logos: r.logos, hold: r.hold };
+}
+module.exports = { abbr: abbr, build: build, buildSequence: buildSequence, lines: lines, linesPx: linesPx, textW: textW, sourceColor: sourceColor, ageLabel: ageLabel, breakLabel: breakLabel, BREAK: BREAK };

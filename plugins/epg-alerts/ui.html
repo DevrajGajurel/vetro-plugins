@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>EPG alerts</title>
+<style>
+/* Vetro dashboard look: tokens from app/design-system/tokens.css and controls from
+   app/service/dashboard.js (andrearicci93/vetro). Dark only, as the dashboard. */
+:root { color-scheme: dark;
+  --bg: #080f23; --surface: #101c35; --raised: #192943; --text: #f5f8ff; --muted: #aab8d1; --border: #344360; --control: #7183a2;
+  --action: #123bb5; --action-hover: #0e3095; --accent: #8fbaff; --accent-soft: rgba(143, 186, 255, .14); --accent-line: rgba(143, 186, 255, .4);
+  --ok: #7fcba0; --ok-soft: rgba(127, 203, 160, .12); --ok-line: rgba(127, 203, 160, .4);
+  --warn: #e2b867; --warn-soft: rgba(226, 184, 103, .12); --warn-line: rgba(226, 184, 103, .4);
+  --danger: #ef8a80; --danger-soft: rgba(239, 138, 128, .12); --danger-line: rgba(239, 138, 128, .4);
+  --r: 8px; --r-surface: 16px; --pill: 999px; --fast: 120ms; --ease: cubic-bezier(.2, 0, 0, 1);
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace; }
+* { box-sizing: border-box; scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { width: 0; height: 0; display: none; }
+/* The blocks that scroll keep their scrollbar hidden, as in the News Shard: no block shows its own. */
+.list, .days, .dtabs { scrollbar-width: none; -ms-overflow-style: none; }
+.list::-webkit-scrollbar, .days::-webkit-scrollbar, .dtabs::-webkit-scrollbar { width: 0; height: 0; display: none; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+.app { max-width: 1240px; margin: 0 auto; padding: 24px 24px 48px; }
+h1, h2 { font-weight: 500; margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: 1.25rem; line-height: 1.2; }
+.cardtitle { font-size: 1.125rem; padding: 16px 16px 8px; }
+p { margin: 0; }
+pre { font-family: var(--mono); font-size: .875rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); padding: 12px 16px; white-space: pre-wrap; word-break: break-all; margin: 0; }
+[hidden] { display: none !important; }
+
+/* controls (Vetro dashboard) */
+button, input, select, textarea { font: inherit; color: var(--text); border: 1px solid var(--control); border-radius: var(--r); background: var(--raised); }
+button, select, input[type=text], input[type=number] { min-height: 44px; padding: 8px 16px; }
+button { cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+button:hover:not(:disabled) { background: var(--border); }
+button:disabled { opacity: .45; cursor: default; }
+input[type=text], input[type=number], select { width: 100%; min-width: 0; margin-bottom: 8px; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+textarea { display: block; width: 100%; padding: 12px; margin-top: 8px; font: .875rem/1.5 var(--mono); resize: vertical; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.send { background: var(--action); border-color: var(--action); font-weight: 500; }
+.send:hover:not(:disabled) { background: var(--action-hover); border-color: var(--action-hover); }
+.ghost { font-size: .875rem; }
+.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
+.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+button.done { color: var(--ok) !important; border-color: var(--ok-line) !important; background: var(--ok-soft) !important; }
+button.fail { color: var(--danger) !important; border-color: var(--danger) !important; background: var(--danger-soft) !important; }
+
+/* switch: the name on the left, the switch and On / Off on the right */
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0; }
+.setting > label:first-child { flex: 1; min-width: 0; cursor: pointer; color: var(--text); font-size: 1rem; }
+.switch { display: flex; min-height: 44px; align-items: center; gap: 12px; cursor: pointer; flex: none; }
+.switch input { appearance: none; -webkit-appearance: none; width: 40px; height: 24px; margin: 0; padding: 0; border: 1px solid var(--control); border-radius: var(--pill); background: var(--raised); position: relative; flex-shrink: 0; cursor: pointer; transition: background var(--fast) var(--ease); }
+.switch input::before { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform var(--fast) var(--ease), background var(--fast) var(--ease); }
+.switch input:checked { background: var(--action); border-color: var(--accent); }
+.switch input:checked::before { transform: translateX(16px); background: var(--text); }
+.switch input:disabled { opacity: .45; cursor: default; }
+/* No On/Off labels: only the switch itself. */
+.switch span { display: none; }
+@media (forced-colors: active) { .switch input { appearance: auto; -webkit-appearance: auto; } .switch input::before { display: none; } }
+
+/* header: one line (brand | chips | language) */
+.top { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand chips lang"; align-items: center; gap: 16px; min-height: 50px; margin: 0 0 12px; }
+.brand { grid-area: brand; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.logo { width: 44px; height: 44px; border-radius: 22%; background: linear-gradient(135deg, #00115b 0%, #123bb5 48%, #1674fb 100%); display: grid; place-items: center; flex: none; }
+.lead { font-size: .875rem; color: var(--muted); }
+.chips { grid-area: chips; display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.lang { grid-area: lang; display: flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.lang button { border: 0; background: transparent; color: var(--muted); min-height: 32px; padding: 4px 12px; }
+.lang button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.lang button.on, .lang button.on:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+@media (max-width: 620px) { .top { grid-template-columns: 1fr auto; grid-template-areas: "brand lang" "chips chips"; gap: 8px; } .lead { display: none; } .chips { flex-wrap: wrap; justify-content: flex-start; } }
+
+/* tabs, chips, cards */
+.dtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 24px; overflow: auto hidden; }
+.dtabs button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); white-space: nowrap; margin-bottom: -1px; }
+.dtabs button:focus-visible { outline-offset: -2px; }
+.dtabs button:hover:not(:disabled) { color: var(--text); background: transparent; }
+.dtabs button.on, .dtabs button.on:hover:not(:disabled) { color: var(--text); font-weight: 500; border-bottom-color: var(--accent); }
+.chip { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--pill); font-size: .875rem; line-height: 1.35; color: var(--muted); white-space: nowrap; }
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.chip.g { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.chip.y { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+.chip.r { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
+.chip.plain::before { display: none; }
+button.chip { cursor: pointer; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-surface); margin-bottom: 16px; overflow: hidden; }
+.inner { padding: 16px; }
+.notifylayout { display: flex; gap: 8px; align-items: stretch; }
+.notifylayout > .inner:first-child { flex: 0 0 250px; }
+.notifylayout > .inner:last-child { flex: 1; min-width: 0; }
+.notifylayout .cardtitle { padding: 0 0 8px; }
+@media (max-width: 760px) { .notifylayout { display: block; } .notifylayout > .inner:first-child { flex: none; } }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+details.more { border-bottom: 1px solid var(--border); }
+details.more:last-child { border-bottom: 0; }
+details.more > summary { cursor: pointer; min-height: 44px; padding: 12px 16px; color: var(--muted); font-weight: 500; display: flex; align-items: center; gap: 8px; }
+details.more > summary:hover, details.more[open] > summary { color: var(--text); }
+details.more[open] > summary { border-bottom: 1px solid var(--border); }
+details.more > .inner { padding: 16px; }
+.hint { color: var(--muted); font-size: .875rem; line-height: 1.6; margin: 8px 0 0; }
+.hint.warn { color: var(--warn); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row > input, .row > select, .row > div { margin-bottom: 0; }
+.row > div { flex: 1 1 180px; }
+.row .fix { flex: 0 0 auto; }
+.msg { min-height: 20px; font-size: .875rem; color: var(--muted); margin: 8px 0; }
+.msg.ok { color: var(--ok); } .msg.err { color: var(--danger); } .msg.warn { color: var(--warn); }
+label { display: block; color: var(--muted); font-size: .875rem; margin: 8px 0 4px; }
+
+/* day strip, guide rows, reminders and log */
+.days { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 12px; margin: 8px 0 12px; border-bottom: 1px solid var(--border); }
+.days button { flex: 0 0 auto; min-height: 36px; border-radius: var(--pill); padding: 4px 12px; font-size: .875rem; }
+.days button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); font-weight: 500; }
+.days button.today:not(.on) { color: var(--text); border-color: var(--accent-line); }
+.tag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent-line); border-radius: var(--pill); padding: 4px 10px; margin: 4px 6px 0 0; font-size: .875rem; background: var(--accent-soft); color: var(--accent); }
+.tag button { min-height: 0; padding: 0 4px; border: 0; background: transparent; color: var(--danger); font-size: 16px; line-height: 1; }
+.tag button[data-test] { min-height: 0; border: 1px solid var(--control); border-radius: var(--r); color: var(--text); background: var(--raised); font-size: .875rem; padding: 2px 8px; }
+.list { font-size: .875rem; color: var(--muted); max-height: 220px; overflow: auto; }
+.list div { padding: 6px 0; border-bottom: 1px solid var(--border); }
+#guidelist { max-height: 340px; }
+.grow { display: flex; align-items: center; gap: 9px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
+.grow .gtime { color: var(--accent); flex: 0 0 78px; font-variant-numeric: tabular-nums; }
+.grow .gch { color: var(--muted); flex: 0 0 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow .gmain { flex: 1; min-width: 0; }
+.grow .gmain b { color: var(--text); font-weight: 500; }
+.grow .gmain small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow button { min-height: 36px; padding: 4px 10px; font-size: .875rem; flex: 0 0 auto; }
+.livebadge { display: inline-block; margin-left: 6px; font-size: .75rem; color: var(--ok); border: 1px solid var(--ok-line); background: var(--ok-soft); border-radius: var(--pill); padding: 0 6px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(16px); background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-line); border-radius: var(--pill); padding: 10px 18px; font-size: .875rem; opacity: 0; pointer-events: none; transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease); z-index: 20; }
+.toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+.confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border: 1px solid var(--warn-line); background: var(--warn-soft); color: var(--warn); border-radius: var(--r); padding: 10px 12px; margin-top: 8px; }
+.confirm span { flex: 1; min-width: 160px; }
+.preview { border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); padding: 12px; margin: 0 0 12px; min-width: 220px; }
+.preview .pvbar { border-left: 4px solid var(--accent); padding: 6px 10px; border-radius: 4px; background: var(--raised); }
+.preview.ok .pvbar { border-left-color: var(--ok); } .preview.warn .pvbar { border-left-color: var(--warn); } .preview.alert .pvbar { border-left-color: var(--danger); }
+.preview b { display: block; font-weight: 500; }
+.preview small { display: block; color: var(--muted); font-size: .875rem; }
+.statusline { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.statusline b { font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="app">
+<header class="top">
+  <div class="brand">
+    <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M6 9h5M6 12.5h8"/></svg></div>
+    <div>
+      <h1 data-t="title">EPG alerts</h1>
+      <p class="lead" data-t="lead">Escolhe programas da grelha e recebe o aviso na TV.</p>
+    </div>
+  </div>
+  <div class="chips" id="chips" role="status">
+    <span id="status" class="chip">a carregar...</span>
+    <span id="chip-nc" class="chip">NC</span>
+    <span id="chip-service" class="chip">Servi&ccedil;o</span>
+    <button type="button" id="chip-conn" class="chip" title="Tentar de novo">Liga&ccedil;&atilde;o</button>
+    <span id="chip-version" class="chip plain">v0.5.12</span>
+  </div>
+  <div class="lang" role="group" aria-label="Language / Idioma">
+    <button type="button" id="lang-en" aria-pressed="false" data-t="en">EN</button>
+    <button type="button" id="lang-pt" class="on" aria-pressed="true" data-t="pt">PT</button>
+  </div>
+</header>
+<p class="msg" id="last-notify" aria-live="polite" data-t="noSendsYet">Ainda sem envios.</p>
+<nav class="dtabs" role="tablist" aria-label="Seccoes">
+  <button type="button" role="tab" id="tab-guia" class="on" aria-selected="true" aria-controls="pane-guia" data-t="tab_guia">Guia</button>
+  <button type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="pane-settings" data-t="tab_settings">Defini&ccedil;&otilde;es</button>
+  <button type="button" role="tab" id="tab-tech" aria-selected="false" aria-controls="pane-tech" data-t="tab_system">Sistema</button>
+</nav>
+<p id="msg" class="msg"></p>
+<div id="toast" class="toast" aria-live="polite"></div>
+
+<div id="pane-guia" role="tabpanel" aria-labelledby="tab-guia">
+<div class="card">
+<details class="more" open><summary data-t="s_guide">Guia EPG e lembretes</summary><div class="inner">
+  <div class="row">
+    <input type="text" id="chfilter" data-p="ph_chfilter" placeholder="Procurar canal (ex.: SIC, Sport)">
+    <select id="guidech" aria-label="Canal"></select>
+  </div>
+  <p class="hint" data-t="h_guide">Escolhe um canal e v&ecirc; a grelha dos dias dispon&iacute;veis. Hoje est&aacute; assinalado; carrega noutro dia para ver essa grelha.</p>
+  <div class="days" id="guidedays"></div>
+  <div class="row">
+    <input type="text" id="guidesearch" data-p="ph_guidesearch" placeholder="Ou procurar um programa em todos os canais...">
+    <button id="guidesearchbtn" class="fix ghost" data-t="b_search">Procurar</button>
+    <button id="guidesearchclear" class="fix ghost" data-t="b_clear">Limpar</button>
+  </div>
+  <p class="hint" data-t="h_testadd">Testar mostra na TV como fica o aviso, sem o guardar. Adicionar cria um lembrete; podes adicionar quantos programas quiseres, um ap&oacute;s o outro.</p>
+  <div class="list" id="guidelist"></div>
+  <p class="hint" data-t="h_selected">Programas escolhidos:</p>
+  <div id="remlist"></div>
+  <div class="row"><button id="btn-poll" class="ghost" data-t="b_poll">Atualizar guia</button></div>
+</div></details>
+</div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_channels">Canais no guia</h2>
+<div class="inner">
+  <label for="channelpack" data-t="l_channelpack">Canais no guia</label>
+  <select id="channelpack"><option value="meo">MEO (Portugal)</option><option value="all">Todos os canais da fonte</option></select>
+  <label for="feedsource" data-t="l_feedsource">Fonte EPG</label>
+  <select id="feedsource">
+    <option value="auto">Automatico (usa alternativa se falhar)</option>
+    <option value="primary">open-epg.com (principal)</option>
+    <option value="iptv-org">iptv-epg.org (7 dias)</option>
+    <option value="epg-lat">epg.lat (Portugal)</option>
+  </select>
+  <details class="more"><summary data-t="s_advanced">Avan&ccedil;ado</summary><div class="inner">
+  <label for="feedurl" data-t="l_feedurl">Fonte XMLTV principal (gzip)</label>
+  <input type="text" id="feedurl">
+  <p class="hint" data-t="h_feed">Se escolheres "Automatico", o Shard tenta a principal e passa para as alternativas se o site limitar os pedidos (429). Todas as fontes s&atilde;o publicas e sem chave.</p>
+  <label for="interval" data-t="l_interval">Atualizar guia (minutos, 120-240)</label>
+  <input type="number" id="interval" min="120" max="240">
+  <label for="lookahead" data-t="l_lookahead">Horas &agrave; frente (2-48)</label>
+  <input type="number" id="lookahead" min="2" max="48">
+  <p class="hint" data-t="h_interval">A guia &eacute; verificada a cada 30 segundos; o descarrego respeita o intervalo acima (o site pede no maximo 20 por dia). N&atilde;o existem avisos autom&aacute;ticos por canal: s&oacute; os programas que adicionas no guia.</p>
+  </div></details>
+</div>
+</div>
+</div>
+
+<div id="pane-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+<div class="card">
+<h2 class="cardtitle" data-t="c_general">Geral</h2>
+<div class="inner">
+  <div class="setting"><label for="enabled" id="enabled-name" data-t="l_enabled">Ativado</label><label class="switch"><input type="checkbox" role="switch" id="enabled" aria-labelledby="enabled-name"><span aria-hidden="true"></span></label></div>
+</div>
+</div>
+<div class="card notifylayout">
+<div class="inner">
+  <h2 class="cardtitle" data-t="c_notify">Aviso</h2>
+  <div class="preview" id="preview"><div class="pvbar"><b data-t="pv_title">Vai come&ccedil;ar: Exemplo</b><small data-t="pv_sub">Canal &agrave;s 20:00</small></div></div>
+</div>
+<div class="inner">
+  <div class="row">
+    <div><label for="frommin" data-t="l_frommin">Avisar a partir de</label><select id="frommin"><option value="-30">Avisar 30 minutos antes</option><option value="-15">Avisar 15 minutos antes</option><option value="-10">Avisar 10 minutos antes</option><option value="-5">Avisar 5 minutos antes</option><option value="0">Quando come&ccedil;a</option></select></div>
+    <div><label for="tomin" data-t="l_tomin">Avisar at&eacute;</label><select id="tomin"><option value="5">At&eacute; 5 minutos depois do in&iacute;cio</option><option value="10">At&eacute; 10 minutos depois do in&iacute;cio</option><option value="15">At&eacute; 15 minutos depois do in&iacute;cio</option><option value="120">At&eacute; ao fim (120 min depois do in&iacute;cio)</option></select></div>
+  </div>
+  <div class="row">
+    <div><label for="mode" data-t="mode">Modo</label><select id="mode"><option value="" data-t="ncDefault">Predefini&ccedil;&atilde;o do Notification Center</option></select></div>
+    <div><label for="level" data-t="l_level">Cor / n&iacute;vel</label><select id="level"></select></div>
+  </div>
+  <div class="row">
+    <div><label for="duration" data-t="seconds">Banner (s)</label><input type="number" id="duration" min="0" max="60"></div>
+    <div><label for="theme" data-t="l_theme">Tema de fundo (opcional)</label><input type="text" id="theme" data-p="ph_theme" placeholder="sport, news ou um tema personalizado"></div>
+  </div>
+  <div class="row">
+    <div><label for="sound" data-t="sound">Som</label><select id="sound"><option value="" data-t="ncDefault">Predefini&ccedil;&atilde;o do Notification Center</option></select></div>
+    <div><label for="volume" data-t="volume">Volume</label><input type="number" id="volume" min="0" max="100"></div>
+  </div>
+  <div class="setting"><label for="group" id="group-name" data-t="l_group">Agrupar notifica&ccedil;&otilde;es iguais</label><label class="switch"><input type="checkbox" role="switch" id="group" aria-labelledby="group-name"><span aria-hidden="true"></span></label></div>
+  <p class="hint" data-t="h_notify">Todos os avisos s&atilde;o enviados para o Notification Center; as horas de sil&ecirc;ncio e a fila s&atilde;o dele.</p>
+  <p class="hint" data-t="h_sound">"Predefini&ccedil;&atilde;o do Notification Center" deixa o Notification Center escolher o som.</p>
+  <div class="row"><button id="btn-test" class="ghost" data-t="test">Teste</button></div>
+</div>
+</div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_backup">C&oacute;pia</h2>
+<div class="inner">
+  <div class="row">
+    <button id="btn-show-config" class="ghost" data-t="b_show">Mostrar</button>
+    <button id="btn-copy-config" class="ghost" data-t="b_copy">Copiar</button>
+  </div>
+  <label for="config-input" data-t="l_config">Configura&ccedil;&atilde;o (JSON)</label>
+  <textarea id="config-input" rows="6" spellcheck="false" data-p="ph_config" placeholder="Cola aqui uma configura&ccedil;&atilde;o para a carregar..."></textarea>
+  <div class="row">
+    <button id="btn-load-config" class="ghost" data-t="b_load">Carregar</button>
+    <button id="btn-reset" class="danger" data-t="b_reset">Repor</button>
+  </div>
+  <div id="reset-box" class="confirm" hidden>
+    <span data-t="q_reset">Repor a configura&ccedil;&atilde;o para os valores iniciais?</span>
+    <button type="button" id="btn-reset-cancel" class="ghost" data-t="b_cancel">Cancelar</button>
+    <button type="button" id="btn-reset-confirm" class="danger" data-t="b_confirm">Repor</button>
+  </div>
+</div>
+</div>
+<div class="row"><button id="btn-save" class="send" data-t="b_save">Guardar tudo</button></div>
+</div>
+
+<div id="pane-tech" role="tabpanel" aria-labelledby="tab-tech" hidden>
+<div class="cols">
+<div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_status">Estado</h2>
+<div class="inner">
+  <div class="statusline"><b data-t="l_version">Vers&atilde;o do Shard</b><span id="tech-version" class="chip">-</span></div>
+  <div class="statusline"><b data-t="l_nc">Notification Center</b><span id="tech-nc" class="chip">-</span></div>
+  <div class="statusline"><b data-t="l_source">Fonte EPG em uso</b><span id="tech-source" class="chip">-</span></div>
+  <div class="statusline"><b data-t="l_feed">&Uacute;ltima guia</b><span id="tech-feed" class="chip">-</span></div>
+  <div class="statusline"><b data-t="l_queue">Fila de avisos</b><span id="tech-queue" class="chip">-</span></div>
+</div>
+</div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_diag">Diagn&oacute;stico e &uacute;ltimo erro</h2>
+<div class="inner">
+  <p class="hint" data-t="h_upcoming">Pr&oacute;ximos programas:</p>
+  <div class="list" id="upcoming"></div>
+  <p class="hint" id="health"></p>
+</div>
+</div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_api">API e exemplos</h2>
+<div class="inner">
+  <p class="hint" data-t="h_api">Os mesmos dados que o painel usa, por HTTP.</p>
+  <pre>GET  /plugins/epg-alerts/api/state
+GET  /plugins/epg-alerts/api/last
+GET  /plugins/epg-alerts/api/guide?ch=SIC.pt
+POST /plugins/epg-alerts/api/poll
+POST /plugins/epg-alerts/api/test
+
+curl http://&lt;tv-ip&gt;:8099/plugins/epg-alerts/api/last
+curl -X POST http://&lt;tv-ip&gt;:8099/plugins/epg-alerts/api/test
+curl -X POST http://&lt;tv-ip&gt;:8099/plugins/epg-alerts/api/config \
+  -H 'Content-Type: application/json' -d '{"enabled":true}'</pre>
+</div>
+</div>
+</div>
+<div>
+<div class="card">
+<h2 class="cardtitle" data-t="c_recent">Enviadas recentemente</h2>
+<div class="inner">
+  <div class="row">
+    <button id="btn-refresh" class="ghost" data-t="b_refresh">Atualizar</button>
+    <button id="btn-clear" class="danger" data-t="b_clearlog">Limpar registo</button>
+  </div>
+  <div class="list" id="log"></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var BASE = String(location.pathname || "").replace(/\/ui$/, "");
+  var cfg = null, enums = null, channels = [], reminders = [], guideItems = [];
+  var guideDays = [], guideToday = "", selectedDate = "", dirty = false;
+  var tabs = ["guia", "settings", "tech"], toastTimer = null;
+  var lang = "pt", lastState = null;
+  var $ = function (id) { return document.getElementById(id); };
+  var T = {
+    en: {
+      title: "EPG alerts", lead: "Pick programmes from the guide and get a TV alert.",
+      en: "EN", pt: "PT", tab_guia: "Guide", tab_settings: "Settings", tab_system: "System",
+      s_guide: "EPG guide and reminders",
+      h_guide: "Choose a channel and see the guide for the available days. Today is marked; choose another day for that guide.",
+      ph_chfilter: "Search channel (e.g. SIC, Sport)", ph_guidesearch: "Or search a programme on all channels...",
+      b_search: "Search", b_clear: "Clear", b_remove: "Remove", q_remove: "Remove",
+      b_test: "Test", b_add: "Add", live: "LIVE", working: "working...",
+      h_testadd: "Test shows the alert on the TV without saving it. Add creates a reminder; you can add as many programmes as you like, one after the other.",
+      h_selected: "Chosen programmes:", b_poll: "Refresh guide",
+      c_channels: "Guide channels", l_channelpack: "Channels in the guide", l_feedsource: "EPG source",
+      l_feedurl: "Main XMLTV source (gzip)",
+      h_feed: "With Automatic the Shard tries the main source and falls back when the site limits requests (429). All sources are public and need no key.",
+      l_interval: "Refresh guide (minutes, 120-240)", l_lookahead: "Hours ahead (2-48)",
+      h_interval: "The guide is checked every 30 seconds; the download respects the interval above (the site asks for at most 20 per day). There are no automatic per-channel alerts: only the programmes you add in the guide.",
+      c_general: "General", l_enabled: "Enabled", c_notify: "Notification",
+      l_frommin: "Alert from", l_tomin: "Alert until",
+      from_30: "Alert 30 minutes before", from_15: "Alert 15 minutes before",
+      from_10: "Alert 10 minutes before", from_5: "Alert 5 minutes before",
+      from_now: "When it starts",
+      to_5: "Until 5 minutes after the start", to_10: "Until 10 minutes after the start",
+      to_15: "Until 15 minutes after the start", to_end: "Until the end (120 min after the start)",
+      opt_custom: "Custom ({0} min)", s_advanced: "Advanced",
+      mode: "Mode", l_level: "Colour / level", seconds: "Banner (s)",
+      l_theme: "Background theme (optional)", ph_theme: "sport, news or a custom theme",
+      l_group: "Group equal notifications", ncDefault: "Notification Center default",
+      h_notify: "All alerts go to Notification Center; its quiet hours and queue are its own.",
+      pv_title: "Starting soon: Example", pv_sub: "Channel at 20:00",
+      sound: "Sound", volume: "Volume", test: "Test", ncCard: "Notification Center",
+      quiet: "Quiet hours", quietActive: "Quiet hours active",
+      h_sound: "Notification Center default lets the hub choose the sound.",
+      c_backup: "Backup", l_config: "Configuration (JSON)", b_show: "Show", b_copy: "Copy", b_load: "Load", b_reset: "Reset",
+      ph_config: "Paste a configuration here to load it...",
+      q_reset: "Reset the configuration to the defaults?", b_cancel: "Cancel", b_confirm: "Reset", b_save: "Save all",
+      c_status: "Status", l_version: "Shard version", l_source: "EPG source in use",
+      l_nc: "Notification Center", l_feed: "Last guide", l_queue: "Alert queue",
+      lastNotify: "Last send: ", noSendsYet: "No sends yet.",
+      c_diag: "Diagnostics and last error", h_upcoming: "Next programmes:",
+      c_api: "API and examples", h_api: "The same data the panel uses, over HTTP.",
+      c_recent: "Recently sent", b_refresh: "Refresh", b_clearlog: "Clear log",
+      st_loading: "loading...", st_off: "disabled", st_paused: "Guide paused", st_error: "Guide error",
+      st_ok: "Guide ok", st_nc: "NC", st_service: "Service",
+      st_conn: "Connection", st_noconn: "No answer", retry: "Try again", st_unknown: "to confirm", st_never: "not yet",
+      h_paused: "Guide paused (429): next attempt", h_lasterror: "Last error", h_queue: "Queued", h_sent: "Sent this minute",
+      msg_saved: "Saved.", msg_test: "Test alert sent.", msg_poll: "Guide refreshing.",
+      msg_sent: "Alert sent to the TV.", msg_exists: "That programme is already in the reminders.",
+      msg_copied: "Configuration copied.", msg_copy_fail: "Could not copy. Select the text and copy it.",
+      msg_loaded: "Configuration loaded.", msg_badjson: "That is not valid JSON.",
+      msg_reset: "Configuration reset.", msg_err: "Error: ",
+      empty_days: "No days available.", empty_guide: "No programmes on this day. Choose another channel or day.",
+      empty_rem: "No programmes chosen yet.", empty_next: "No next programmes with the current rules.", empty_log: "No events."
+    },
+    pt: {
+      title: "EPG alerts", lead: "Escolhe programas da grelha e recebe o aviso na TV.",
+      en: "EN", pt: "PT", tab_guia: "Guia", tab_settings: "Defini\u00e7\u00f5es", tab_system: "Sistema",
+      s_guide: "Guia EPG e lembretes",
+      h_guide: "Escolhe um canal e v\u00ea a grelha dos dias dispon\u00edveis. Hoje est\u00e1 assinalado; carrega noutro dia para ver essa grelha.",
+      ph_chfilter: "Procurar canal (ex.: SIC, Sport)", ph_guidesearch: "Ou procurar um programa em todos os canais...",
+      b_search: "Procurar", b_clear: "Limpar", b_remove: "Remover", q_remove: "Remover",
+      b_test: "Testar", b_add: "Adicionar", live: "EM DIRETO", working: "a trabalhar...",
+      h_testadd: "Testar mostra na TV como fica o aviso, sem o guardar. Adicionar cria um lembrete; podes adicionar quantos programas quiseres, um ap\u00f3s o outro.",
+      h_selected: "Programas escolhidos:", b_poll: "Atualizar guia",
+      c_channels: "Canais no guia", l_channelpack: "Canais no guia", l_feedsource: "Fonte EPG",
+      l_feedurl: "Fonte XMLTV principal (gzip)",
+      h_feed: "Se escolheres \"Automatico\", o Shard tenta a principal e passa para as alternativas se o site limitar os pedidos (429). Todas as fontes s\u00e3o publicas e sem chave.",
+      l_interval: "Atualizar guia (minutos, 120-240)", l_lookahead: "Horas \u00e0 frente (2-48)",
+      h_interval: "A guia \u00e9 verificada a cada 30 segundos; o descarrego respeita o intervalo acima (o site pede no m\u00e1ximo 20 por dia). N\u00e3o existem avisos autom\u00e1ticos por canal: s\u00f3 os programas que adicionas no guia.",
+      c_general: "Geral", l_enabled: "Ativado", c_notify: "Aviso",
+      l_frommin: "Avisar a partir de", l_tomin: "Avisar at\u00e9",
+      from_30: "Avisar 30 minutos antes", from_15: "Avisar 15 minutos antes",
+      from_10: "Avisar 10 minutos antes", from_5: "Avisar 5 minutos antes",
+      from_now: "Quando come\u00e7a",
+      to_5: "At\u00e9 5 minutos depois do in\u00edcio", to_10: "At\u00e9 10 minutos depois do in\u00edcio",
+      to_15: "At\u00e9 15 minutos depois do in\u00edcio", to_end: "At\u00e9 ao fim (120 min depois do in\u00edcio)",
+      opt_custom: "Personalizado ({0} min)", s_advanced: "Avan\u00e7ado",
+      mode: "Modo", l_level: "Cor / n\u00edvel", seconds: "Banner (s)",
+      l_theme: "Tema de fundo (opcional)", ph_theme: "sport, news ou um tema personalizado",
+      l_group: "Agrupar notifica\u00e7\u00f5es iguais", ncDefault: "Predefini\u00e7\u00e3o do Notification Center",
+      h_notify: "Todos os avisos s\u00e3o enviados para o Notification Center; as horas de sil\u00eancio e a fila s\u00e3o dele.",
+      pv_title: "Vai come\u00e7ar: Exemplo", pv_sub: "Canal \u00e0s 20:00",
+      sound: "Som", volume: "Volume", test: "Teste", ncCard: "Notification Center",
+      quiet: "Sil\u00eancio", quietActive: "Sil\u00eancio ativo",
+      h_sound: "\"Predefini\u00e7\u00e3o do Notification Center\" deixa o Notification Center escolher o som.",
+      c_backup: "C\u00f3pia", l_config: "Configura\u00e7\u00e3o (JSON)", b_show: "Mostrar", b_copy: "Copiar", b_load: "Carregar", b_reset: "Repor",
+      ph_config: "Cola aqui uma configura\u00e7\u00e3o para a carregar...",
+      q_reset: "Repor a configura\u00e7\u00e3o para os valores iniciais?", b_cancel: "Cancelar", b_confirm: "Repor", b_save: "Guardar tudo",
+      c_status: "Estado", l_version: "Vers\u00e3o do Shard", l_source: "Fonte EPG em uso",
+      l_nc: "Notification Center", l_feed: "\u00daltima guia", l_queue: "Fila de avisos",
+      lastNotify: "\u00daltimo envio: ", noSendsYet: "Ainda sem envios.",
+      c_diag: "Diagn\u00f3stico e \u00faltimo erro", h_upcoming: "Pr\u00f3ximos programas:",
+      c_api: "API e exemplos", h_api: "Os mesmos dados que o painel usa, por HTTP.",
+      c_recent: "Enviadas recentemente", b_refresh: "Atualizar", b_clearlog: "Limpar registo",
+      st_loading: "a carregar...", st_off: "desativado", st_paused: "Guia em pausa", st_error: "Erro guia",
+      st_ok: "Guia ativo", st_nc: "NC", st_service: "Servi\u00e7o",
+      st_conn: "Liga\u00e7\u00e3o", st_noconn: "Sem liga\u00e7\u00e3o", retry: "Tentar de novo", st_unknown: "por confirmar", st_never: "ainda nao",
+      h_paused: "Guia em pausa (429): pr\u00f3xima tentativa", h_lasterror: "\u00daltimo erro", h_queue: "Na fila", h_sent: "enviados no minuto",
+      msg_saved: "Guardado.", msg_test: "Aviso de teste enviado.", msg_poll: "Guia a atualizar.",
+      msg_sent: "Aviso enviado para a TV.", msg_exists: "Esse programa ja esta nos lembretes.",
+      msg_copied: "Configura\u00e7\u00e3o copiada.", msg_copy_fail: "N\u00e3o foi poss\u00edvel copiar. Seleciona o texto e copia.",
+      msg_loaded: "Configura\u00e7\u00e3o carregada.", msg_badjson: "Isso n\u00e3o \u00e9 JSON v\u00e1lido.",
+      msg_reset: "Configura\u00e7\u00e3o reposta.", msg_err: "Erro: ",
+      empty_days: "Sem dias dispon\u00edveis.", empty_guide: "Sem programas neste dia. Escolhe outro canal ou dia.",
+      empty_rem: "Ainda sem programas escolhidos.", empty_next: "Sem pr\u00f3ximos programas com as regras atuais.", empty_log: "Sem eventos."
+    }
+  };
+  function tr(k) { return T[lang][k] || T.pt[k] || k; }
+  function setText(id, v) { var e = $(id); if (e) { e.textContent = v; } }
+  function setHtml(id, v) { var e = $(id); if (e) { e.innerHTML = v; } }
+  function setClass(id, v) { var e = $(id); if (e) { e.className = v; } }
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+  function say(t, cls) {
+    var toast = $("toast");
+    if (cls === "ok") {
+      $("msg").textContent = ""; $("msg").className = "msg";
+      toast.textContent = t || ""; toast.className = "toast on";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { toast.className = "toast"; }, 4000);
+    } else {
+      toast.className = "toast";
+      $("msg").textContent = t || ""; $("msg").className = "msg " + (cls || "");
+    }
+  }
+  function selectTab(name) {
+    var i;
+    for (i = 0; i < tabs.length; i++) {
+      var on = tabs[i] === name, btn = $("tab-" + tabs[i]), pane = $("pane-" + tabs[i]);
+      btn.className = on ? "on" : "";
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      pane.hidden = !on;
+    }
+  }
+  function wireTabs() {
+    var i;
+    for (i = 0; i < tabs.length; i++) {
+      (function (name, index) {
+        var btn = $("tab-" + name);
+        btn.addEventListener("click", function () { selectTab(name); });
+        btn.addEventListener("keydown", function (e) {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") { return; }
+          e.preventDefault();
+          var next = (index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+          selectTab(tabs[next]); $("tab-" + tabs[next]).focus();
+        });
+      })(tabs[i], i);
+    }
+    selectTab("guia");
+  }
+  function applyLang() {
+    var els = document.querySelectorAll("[data-t]"), i;
+    document.documentElement.lang = lang;
+    for (i = 0; i < els.length; i++) { els[i].textContent = tr(els[i].getAttribute("data-t")); }
+    els = document.querySelectorAll("[data-p]");
+    for (i = 0; i < els.length; i++) { els[i].placeholder = tr(els[i].getAttribute("data-p")); }
+    $("lang-en").className = lang === "en" ? "on" : "";
+    $("lang-pt").className = lang === "pt" ? "on" : "";
+    $("lang-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    $("lang-pt").setAttribute("aria-pressed", lang === "pt" ? "true" : "false");
+    $("chip-conn").title = tr("retry");
+    if ($("sound").options.length) { $("sound").options[0].textContent = tr("ncDefault"); }
+    if ($("mode").options.length) { $("mode").options[0].textContent = tr("ncDefault"); }
+    refreshWindowLabels();
+    updatePreview();
+    if (lastState) { showState(lastState); }
+  }
+  function api(path, body) {
+    var opt = { method: body ? "POST" : "GET", cache: "no-store" };
+    if (body) { opt.headers = { "Content-Type": "application/json" }; opt.body = JSON.stringify(body); }
+    return fetch(BASE + "/" + path, opt).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) { throw new Error((j && j.error) || ("HTTP " + r.status)); } return j; });
+    }, function () { throw new Error("sem resposta do Shard"); });
+  }
+  function act(btn, p) {
+    if (!btn || btn.disabled) { return; }
+    var old = btn.textContent;
+    btn.disabled = true; btn.textContent = tr("working");
+    p.then(function () { btn.className = btn.className.replace(/ fail| done/g, "") + " done"; })
+     .catch(function (e) { btn.className = btn.className.replace(/ fail| done/g, "") + " fail"; say(tr("msg_err") + e.message, "err"); })
+     .then(function () { btn.disabled = false; btn.textContent = old; });
+  }
+  function setConn(ok) {
+    setClass("chip-conn", "chip " + (ok ? "g" : "r"));
+    setText("chip-conn", tr(ok ? "st_conn" : "st_noconn"));
+    $("chip-conn").title = tr("retry");
+  }
+  function loadState() {
+    return api("state").then(function (d) { setConn(true); fill(d); }, function (e) {
+      setConn(false); say(tr("msg_err") + e.message, "err");
+    });
+  }
+  function fillSel(el, values, current, includeEmpty) {
+    var list = (values || []).slice();
+    if (includeEmpty && list.indexOf("") === -1) { list.unshift(""); }
+    el.innerHTML = list.map(function (v) {
+      return '<option value="' + esc(v) + '">' + esc(v === "" ? tr("ncDefault") : v) + "</option>";
+    }).join("");
+    el.value = current || "";
+  }
+  // Plain-language alert window choices. The values are the numbers the config already stores
+  // (fromMin negative / 0, toMin positive), so collect() and the saved config do not change.
+  // 120 is the largest toMin the Shard accepts, offered here as "until the end".
+  var FROM_OPTIONS = [
+    { value: -30, key: "from_30" },
+    { value: -15, key: "from_15" },
+    { value: -10, key: "from_10" },
+    { value: -5, key: "from_5" },
+    { value: 0, key: "from_now" }
+  ];
+  var TO_OPTIONS = [
+    { value: 5, key: "to_5" },
+    { value: 10, key: "to_10" },
+    { value: 15, key: "to_15" },
+    { value: 120, key: "to_end" }
+  ];
+  function fillWindowSelect(el, options, current) {
+    // A saved value outside the list stays selectable as "Personalizado (N min)" / "Custom (N min)".
+    current = parseInt(current, 10);
+    if (isNaN(current)) { current = options[0].value; }
+    var html = "", i, found = false;
+    for (i = 0; i < options.length; i++) {
+      html += '<option value="' + options[i].value + '">' + esc(tr(options[i].key)) + "</option>";
+      if (options[i].value === current) { found = true; }
+    }
+    if (!found) {
+      html += '<option value="' + esc(current) + '">' + esc(tr("opt_custom").replace("{0}", current)) + "</option>";
+    }
+    el.innerHTML = html;
+    el.value = String(current);
+  }
+  function refreshWindowLabels() {
+    var from = parseInt($("frommin") ? $("frommin").value : "", 10);
+    var to = parseInt($("tomin") ? $("tomin").value : "", 10);
+    fillWindowSelect($("frommin"), FROM_OPTIONS, isNaN(from) ? -30 : from);
+    fillWindowSelect($("tomin"), TO_OPTIONS, isNaN(to) ? 5 : to);
+  }
+  function fillChannelSelect() {
+    var q = $("chfilter").value.trim().toLowerCase(), sel = $("guidech");
+    var old = sel.value, html = "", i, c, found = false;
+    for (i = 0; i < channels.length; i++) {
+      c = channels[i];
+      if (q && String(c.name).toLowerCase().indexOf(q) === -1 && String(c.id).toLowerCase().indexOf(q) === -1) { continue; }
+      html += '<option value="' + esc(c.id) + '">' + esc(c.name) + "</option>";
+      if (c.id === old) { found = true; }
+    }
+    sel.innerHTML = html || '<option value="">Sem canais</option>';
+    if (found) { sel.value = old; }
+    else if (cfg && cfg.channels.length && sel.querySelector('option[value="' + cfg.channels[0] + '"]')) {
+      sel.value = cfg.channels[0];
+    }
+  }
+  function renderDays() {
+    $("guidedays").innerHTML = guideDays.map(function (d) {
+      var parts = d.split("-"), label = parts[2] + "/" + parts[1];
+      var cls = "ghost" + (d === guideToday ? " today" : "") + (d === selectedDate ? " on" : "");
+      return '<button type="button" class="' + cls + '" data-date="' + esc(d) + '">' + esc(label) + "</button>";
+    }).join("") || "<span class='hint'>" + esc(tr("empty_days")) + "</span>";
+    var btns = $("guidedays").querySelectorAll("button"), i;
+    for (i = 0; i < btns.length; i++) {
+      btns[i].addEventListener("click", function () {
+        selectedDate = this.getAttribute("data-date");
+        $("guidesearch").value = "";
+        renderDays(); loadGuide();
+      });
+    }
+  }
+  function confirmRemove(i) {
+    var r = reminders[i], box = $("remlist");
+    box.innerHTML = '<div class="confirm"><span>' + esc(tr("q_remove")) + " <b>" + esc(r.title) + "</b>?</span>" +
+      '<button type="button" id="cancel-remove" class="ghost">' + esc(tr("b_cancel")) + '</button>' +
+      '<button type="button" id="do-remove" class="danger">' + esc(tr("b_remove")) + '</button></div>';
+    var cancel = $("cancel-remove"), ok = $("do-remove");
+    cancel.focus();
+    cancel.addEventListener("click", function () { renderReminders(); });
+    ok.addEventListener("click", function () {
+      reminders.splice(i, 1); renderReminders(); markDirty(); saveNow();
+    });
+    box.onkeydown = function (e) { if (e.key === "Escape") { renderReminders(); } };
+  }
+  function renderReminders() {
+    $("remlist").onkeydown = null;
+    $("remlist").innerHTML = reminders.length ? reminders.map(function (r, i) {
+      return '<span class="tag"><b>' + esc(r.title) + '</b> <small>' + esc(r.ch) + '</small>' +
+        '<button type="button" data-test="' + i + '">' + esc(tr("b_test")) + '</button>' +
+        '<button type="button" data-remove="' + i + '" title="' + esc(tr("b_remove")) + '">&times;</button></span>';
+    }).join("") : "<p class='hint'>" + esc(tr("empty_rem")) + "</p>";
+    var btns = $("remlist").querySelectorAll("button[data-remove]"), i;
+    for (i = 0; i < btns.length; i++) {
+      btns[i].addEventListener("click", function () { confirmRemove(+this.getAttribute("data-remove")); });
+    }
+    var tests = $("remlist").querySelectorAll("button[data-test]");
+    for (i = 0; i < tests.length; i++) {
+      tests[i].addEventListener("click", function () { testProgram(reminders[+this.getAttribute("data-test")], this); });
+    }
+  }
+  function testProgram(p, btn) {
+    if (!p) { return; }
+    act(btn, api("test-program", {
+      key: p.key, ch: p.ch, title: p.title, start: p.start, stop: p.stop,
+      image: p.image, desc: p.desc
+    }).then(function () { say(tr("msg_sent"), "ok"); }));
+  }
+  function renderGuide(list) {
+    guideItems = list || [];
+    $("guidelist").innerHTML = guideItems.length ? guideItems.map(function (p, i) {
+      return '<div class="grow"><span class="gtime">' + esc(String(p.at).slice(-5)) +
+        (p.live ? '<span class="livebadge">' + esc(tr("live")) + '</span>' : "") + "</span>" +
+        '<span class="gch">' + esc(p.chName || p.ch) + "</span>" +
+        '<span class="gmain"><b>' + esc(p.title) + "</b><small>" + esc(p.desc || "") + "</small></span>" +
+        '<button type="button" data-test="' + i + '">' + esc(tr("b_test")) + '</button>' +
+        '<button type="button" data-i="' + i + '">' + esc(tr("b_add")) + '</button></div>';
+    }).join("") : "<div>" + esc(tr("empty_guide")) + "</div>";
+    var btns = $("guidelist").querySelectorAll("button[data-i]"), i;
+    for (i = 0; i < btns.length; i++) {
+      btns[i].addEventListener("click", function () {
+        var p = guideItems[+this.getAttribute("data-i")], j, exists = false;
+        for (j = 0; j < reminders.length; j++) {
+          if (reminders[j].key === p.key || (reminders[j].ch === p.ch && reminders[j].start === p.start)) { exists = true; break; }
+        }
+        if (exists) { say(tr("msg_exists"), "ok"); return; }
+        reminders.push({ key: p.key, ch: p.ch, title: p.title, start: p.start, stop: p.stop, image: p.image });
+        renderReminders(); markDirty(); saveNow();
+      });
+    }
+    var tests = $("guidelist").querySelectorAll("button[data-test]");
+    for (i = 0; i < tests.length; i++) {
+      tests[i].addEventListener("click", function () { testProgram(guideItems[+this.getAttribute("data-test")], this); });
+    }
+  }
+  function loadGuide() {
+    var q = $("guidesearch").value.trim();
+    var url = q ? "guide?q=" + encodeURIComponent(q) :
+      "guide?ch=" + encodeURIComponent($("guidech").value) + "&date=" + encodeURIComponent(selectedDate);
+    return api(url).then(function (r) {
+      guideDays = r.days || []; guideToday = r.today || "";
+      if (guideDays.indexOf(selectedDate) === -1) { selectedDate = r.date || guideToday || guideDays[0] || ""; }
+      renderDays(); renderGuide(r.programs || []);
+    });
+  }
+  function updatePreview() {
+    var lv = $("level").value, pv = $("preview");
+    pv.className = "preview " + (["info", "ok", "warn", "alert"].indexOf(lv) !== -1 ? lv : "info");
+  }
+  function saveNow() {
+    api("config", collect()).then(function () { say(tr("msg_saved"), "ok"); dirty = false; },
+      function (e) { say(tr("msg_err") + e.message, "err"); });
+  }
+  // Top status line (as in the News panel): hub version, last send (status/reason) and
+  // quiet hours. The hub state this Shard gets carries no quiet field, so active quiet
+  // is read from a "suppressed" last answer; otherwise it is shown as to be confirmed.
+  function lastNotifyLine(s) {
+    var ln = s && s.lastNotify, bad = false, text, quiet;
+    var ncV = (s && s.nc && s.nc.version) || "?";
+    if (!ln || !ln.at || !ln.status) { text = tr("noSendsYet"); }
+    else {
+      var d = new Date(ln.at), hh = d.getHours(), mm = d.getMinutes();
+      bad = ln.status === "error" || ln.status === "failed" || ln.status === "suppressed";
+      text = tr("lastNotify") + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm +
+        " \u2014 " + ln.status + (ln.reason ? " (" + ln.reason + ")" : "");
+    }
+    quiet = (ln && ln.status === "suppressed") ? tr("quietActive") : (tr("quiet") + ": " + tr("st_unknown"));
+    return { text: tr("ncCard") + " " + ncV + " \u00b7 " + text + " \u00b7 " + quiet, bad: bad };
+  }
+  function showState(s) {
+    if (!s) { return; }
+    lastState = s;
+    var paused = s.feed.retryAt && Date.now() < s.feed.retryAt;
+    var cls = "chip", label;
+    if (!s.enabled) { cls += " y"; label = tr("st_off"); }
+    else if (paused) { cls += " y"; label = tr("st_paused") + " " + new Date(s.feed.retryAt).toLocaleTimeString(); }
+    else if (s.feed.lastError) { cls += " r"; label = tr("st_error"); }
+    else { cls += " g"; label = tr("st_ok") + ": " + (s.feed.lastFetch ? new Date(s.feed.lastFetch).toLocaleTimeString() : tr("st_loading")); }
+    setClass("status", cls); setText("status", label);
+    var v = s.nc && s.nc.version;
+    setClass("chip-nc", "chip " + (v ? "g" : "y"));
+    setText("chip-nc", tr("st_nc") + " " + (v || "?"));
+    setClass("chip-service", "chip " + (s.feed.lastError ? "r" : "g"));
+    setText("chip-service", tr("st_service") + " " + (s.feed.source || "-"));
+    setText("tech-version", s.version || "-");
+    setText("tech-source", (s.feed.source || "-") + " (" + (s.feed.configuredSource || "auto") + ")");
+    setText("tech-nc", (s.nc && s.nc.version) ? s.nc.version : tr("st_unknown"));
+    setText("tech-feed", s.feed.lastFetch ? new Date(s.feed.lastFetch).toLocaleTimeString() : tr("st_never"));
+    setText("tech-queue", s.notify.queued + " " + tr("h_queue") + ", " + s.notify.sentMinute + " " + tr("h_sent"));
+    var lnLine = lastNotifyLine(s);
+    setClass("last-notify", "msg" + (lnLine.bad ? " warn" : ""));
+    setText("last-notify", lnLine.text);
+    setClass("tech-feed", "chip " + (paused ? "y" : (s.feed.lastError ? "r" : "g")));
+    setText("health", paused ? (tr("h_paused") + " " + new Date(s.feed.retryAt).toLocaleTimeString()) :
+      (s.feed.lastError ? (tr("h_lasterror") + ": " + s.feed.lastError) :
+        (tr("h_queue") + ": " + s.notify.queued + " | " + tr("h_sent") + ": " + s.notify.sentMinute)));
+    setHtml("upcoming", (s.next || []).map(function (p) {
+      return "<div>" + esc(p.at) + " - <b>" + esc(p.ch) + "</b>: " + esc(p.title) + "</div>";
+    }).join("") || "<div>" + esc(tr("empty_next")) + "</div>");
+    setHtml("log", (s.log || []).map(function (l) {
+      return "<div>" + new Date(l.at).toLocaleTimeString() + " [" + esc(l.kind) + "] " + esc(l.text) + "</div>";
+    }).join("") || "<div>" + esc(tr("empty_log")) + "</div>");
+  }
+  function fill(d) {
+    cfg = d.config; enums = d.enums;
+    $("enabled").checked = !!cfg.enabled;
+    $("channelpack").value = cfg.channelPack || "meo";
+    $("feedsource").value = cfg.feed.source || "auto";
+    $("feedurl").value = cfg.feed.url;
+    $("interval").value = cfg.feed.intervalMin;
+    $("lookahead").value = cfg.feed.lookaheadHours;
+    fillWindowSelect($("frommin"), FROM_OPTIONS, cfg.alert.fromMin !== undefined ? cfg.alert.fromMin : -30);
+    fillWindowSelect($("tomin"), TO_OPTIONS, cfg.alert.toMin !== undefined ? cfg.alert.toMin : 5);
+    fillSel($("mode"), enums.mode, cfg.alert.mode, true);
+    fillSel($("level"), enums.level, cfg.alert.level, false);
+    fillSel($("sound"), enums.sound, cfg.alert.sound, true);
+    $("sound").options[0].textContent = tr("ncDefault");
+    $("volume").value = cfg.alert.volume;
+    $("duration").value = cfg.alert.duration;
+    $("theme").value = cfg.alert.theme || "";
+    $("group").checked = cfg.alert.group !== false;
+    $("config-input").value = JSON.stringify(cfg, null, 2);
+    updatePreview();
+    reminders = (cfg.reminders || []).slice();
+    renderReminders(); showState(d.state);
+    api("channels").then(function (r) {
+      channels = r.channels || []; fillChannelSelect(); loadGuide();
+    }, function () { });
+    dirty = false;
+  }
+  function collect() {
+    return {
+      enabled: $("enabled").checked,
+      channelPack: $("channelpack").value,
+      ruleMode: "any",
+      channels: [],
+      keywords: [],
+      reminders: reminders.slice(),
+      feed: {
+        source: $("feedsource").value, url: $("feedurl").value,
+        intervalMin: +$("interval").value, lookaheadHours: +$("lookahead").value
+      },
+      alert: {
+        fromMin: +$("frommin").value, toMin: +$("tomin").value,
+        mode: $("mode").value, level: $("level").value,
+        sound: $("sound").value, volume: +$("volume").value, theme: $("theme").value,
+        duration: +$("duration").value, group: $("group").checked
+      }
+    };
+  }
+  function defaults() {
+    return {
+      enabled: true, channelPack: "meo", ruleMode: "any",
+      channels: [], keywords: [], reminders: [],
+      feed: { source: "auto", url: "https://www.open-epg.com/files/portugal.xml.gz", intervalMin: 180, lookaheadHours: 24 },
+      alert: { fromMin: -30, toMin: 5, mode: "overlay", level: "info", sound: "", volume: 70, theme: "", duration: 8, group: false }
+    };
+  }
+  function markDirty() { dirty = true; }
+  function copyConfig() {
+    var t = $("config-input");
+    function done(ok) { say(tr(ok ? "msg_copied" : "msg_copy_fail"), ok ? "ok" : "err"); }
+    function legacy() {
+      try { t.focus(); t.select(); done(document.execCommand("copy")); }
+      catch (e) { done(false); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t.value).then(function () { done(true); }, legacy);
+    } else { legacy(); }
+  }
+  function wire() {
+    wireTabs();
+    applyLang();
+    $("lang-en").addEventListener("click", function () { lang = "en"; applyLang(); });
+    $("lang-pt").addEventListener("click", function () { lang = "pt"; applyLang(); });
+    $("chip-conn").addEventListener("click", function () { loadState(); });
+    $("btn-save").addEventListener("click", function () {
+      act(this, api("config", collect()).then(function () {
+        say(tr("msg_saved"), "ok"); dirty = false;
+        return api("channels").then(function (r) {
+          channels = r.channels || []; fillChannelSelect(); return loadGuide();
+        });
+      }));
+    });
+    $("btn-test").addEventListener("click", function () { act(this, api("test", {}).then(function () { say(tr("msg_test"), "ok"); })); });
+    $("btn-poll").addEventListener("click", function () { act(this, api("poll", {}).then(function () { say(tr("msg_poll"), "ok"); })); });
+    $("btn-clear").addEventListener("click", function () { act(this, api("clearlog", {}).then(function () { $("log").innerHTML = ""; })); });
+    $("btn-refresh").addEventListener("click", function () {
+      act(this, api("state").then(function (d) { setConn(true); showState(d.state); }));
+    });
+    $("btn-show-config").addEventListener("click", function () { $("config-input").value = JSON.stringify(cfg || {}, null, 2); });
+    $("btn-copy-config").addEventListener("click", function () { copyConfig(); });
+    $("btn-load-config").addEventListener("click", function () {
+      var d;
+      try { d = JSON.parse($("config-input").value); }
+      catch (e) { say(tr("msg_badjson"), "err"); return; }
+      if (!d || typeof d !== "object" || d instanceof Array) { say(tr("msg_badjson"), "err"); return; }
+      act(this, api("config", d).then(function () {
+        say(tr("msg_loaded"), "ok"); dirty = false; return loadState();
+      }));
+    });
+    $("btn-reset").addEventListener("click", function () { $("reset-box").hidden = false; $("btn-reset-cancel").focus(); });
+    $("btn-reset-cancel").addEventListener("click", function () { $("reset-box").hidden = true; $("btn-reset").focus(); });
+    $("btn-reset-confirm").addEventListener("click", function () {
+      $("reset-box").hidden = true;
+      act($("btn-reset"), api("config", defaults()).then(function () {
+        say(tr("msg_reset"), "ok"); dirty = false; return loadState();
+      }));
+    });
+    $("reset-box").addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { $("reset-box").hidden = true; $("btn-reset").focus(); }
+    });
+    $("chfilter").addEventListener("input", function () { fillChannelSelect(); });
+    $("guidech").addEventListener("change", function () { $("guidesearch").value = ""; loadGuide(); });
+    $("guidesearchbtn").addEventListener("click", function () { act(this, loadGuide()); });
+    $("guidesearchclear").addEventListener("click", function () { $("guidesearch").value = ""; loadGuide(); });
+    $("guidesearch").addEventListener("keydown", function (e) { if (e.key === "Enter") { loadGuide(); } });
+    var ids = ["enabled", "channelpack", "feedsource", "feedurl", "interval", "lookahead", "frommin", "tomin",
+      "mode", "level", "sound", "volume", "theme", "duration", "group"];
+    ids.forEach(function (id) { $(id).addEventListener("change", markDirty); $(id).addEventListener("input", markDirty); });
+    $("level").addEventListener("change", updatePreview);
+  }
+  wire();
+  loadState();
+  setInterval(function () {
+    if (dirty) { return; }
+    api("state").then(function (d) { setConn(true); showState(d.state); }, function () { setConn(false); });
+  }, 20000);
+})();
+</script>
+</body>
+</html>

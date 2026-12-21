@@ -19,13 +19,13 @@ file=helpers/${url#"$base"}
 grep -q "$want" "$shard/README.md" || fail "$shard/README.md does not state the SHA-256 $want"
 
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
-(cd "$shard/nordtv" &&
+(cd "$shard/core" &&
   GOTOOLCHAIN=go1.26.0 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOFLAGS=-mod=readonly \
-    go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o "$out/nordtv-armv7" .)
-built=$(sum < "$out/nordtv-armv7")
-[ "$(gunzip -c "$file" | sum)" = "$built" ] || fail "$file is not what $shard/nordtv/ builds to ($built)"
+    go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o "$out/vpn-armv7" .)
+built=$(sum < "$out/vpn-armv7")
+[ "$(gunzip -c "$file" | sum)" = "$built" ] || fail "$file is not what $shard/core/ builds to ($built)"
 grep -q "$built" "$shard/README.md" || fail "$shard/README.md does not state the program's SHA-256 $built"
-echo "PASS $file: built from $shard/nordtv/ with go1.26.0 (program $built), pinned as $want"
+echo "PASS $file: built from $shard/core/ with go1.26.0 (program $built), pinned as $want"
 
 shard=plugins/homekit-tv-remote
 source=helpers/homekit-remote-source
