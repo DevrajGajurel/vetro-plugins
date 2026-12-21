@@ -28,6 +28,7 @@
       modules:"Modules", seconds:"Banner (s)", mode:"Mode",
       style:"Style", sound:"Sound", test:"Test", save:"Save",
       saved:"Saved.", lastMsg:"Casted", lastSentTv:"Casted", checkCard:"Queue", ncCard:"Notification Center", noneyet:"Nothing yet.", checked:"Last check: ",
+      lastNotify:"Last send: ", noSendsYet:"No sends yet.",
       err:"Error: ", sent:"Test sent.", loading:"Loading...",
       add:"Add", mode_banner:"Samsung", mode_full:"Full screen", mode_overlay:"Bar", mode_ticker:"News ticker", mode_both:"Both", mode_glass:"Glass bar", mode_panel:"Panel",
       volume:"Volume", ncDefault:"Notification Center default",
@@ -37,8 +38,9 @@
       routeTest:"Send one test banner", routePoll:"Check one module now", routeClear:"Empty the log",
       close:"Close", del:"Delete", cancel:"Cancel",
       generalCard:"General", appearanceCard:"Appearance and duration", soundCard:"Sound", backupCard:"Backup",
-      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.",
-      resetCfg:"Reset", resetNote:"Reset discards edits in this panel and reloads what the Shard has saved.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
+      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.", cfgCopyFail:"Could not copy. Select the text and copy it.",
+      cfgResetQ:"Reset the configuration to the initial values?", cfgResetDone:"Configuration reset.", routeConfig:"Clean config export (panel)",
+      resetCfg:"Reset", resetNote:"Reset replaces the saved configuration with the initial values. An API key, if any, is kept.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
       styleInSettings:"Banner style, sound and volume are in Settings.",
       chipActive:"Alerts active", chipIdle:"No modules on", chipOnline:"Connected", chipRetry:"Try again", chipLoading:"Loading...", depFallback:"NC ?"
     },
@@ -49,6 +51,7 @@
       modules:"M\u00F3dulos", seconds:"Banner (s)", mode:"Modo",
       style:"Estilo", sound:"Som", test:"Teste", save:"Guardar",
       saved:"Guardado.", lastMsg:"Emitido", lastSentTv:"Emitido", checkCard:"Fila", ncCard:"Notification Center", noneyet:"Ainda nada.", checked:"\u00DAltima verifica\u00E7\u00E3o: ",
+      lastNotify:"\u00DAltimo envio: ", noSendsYet:"Ainda sem envios.",
       err:"Erro: ", sent:"Teste enviado.", loading:"A carregar...",
       add:"Adicionar", mode_banner:"Samsung", mode_full:"Ecr\u00E3 inteiro", mode_overlay:"Barra", mode_ticker:"Ticker de notícias", mode_both:"Ambos", mode_glass:"Barra de vidro", mode_panel:"Painel",
       volume:"Volume", ncDefault:"Predefini\u00E7\u00E3o do Notification Center",
@@ -58,8 +61,9 @@
       routeTest:"Enviar um aviso de teste", routePoll:"Verificar um m\u00F3dulo agora", routeClear:"Esvaziar o registo",
       close:"Fechar", del:"Apagar", cancel:"Cancelar",
       generalCard:"Geral", appearanceCard:"Aspeto e dura\u00E7\u00E3o", soundCard:"Som", backupCard:"C\u00F3pia",
-      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.",
-      resetCfg:"Repor", resetNote:"Repor descarta as altera\u00E7\u00F5es neste painel e recarrega o que o Shard guardou.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
+      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.", cfgCopyFail:"N\u00E3o foi poss\u00EDvel copiar. Seleciona o texto e copia.",
+      cfgResetQ:"Repor a configura\u00E7\u00E3o para os valores iniciais?", cfgResetDone:"Configura\u00E7\u00E3o reposta.", routeConfig:"Exporta\u00E7\u00E3o limpa da configura\u00E7\u00E3o (painel)",
+      resetCfg:"Repor", resetNote:"Repor substitui a configura\u00E7\u00E3o guardada pelos valores iniciais. A chave API, se existir, \u00E9 mantida.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
       styleInSettings:"O estilo do aviso, o som e o volume est\u00E3o em Defini\u00E7\u00F5es.",
       chipActive:"Avisos ativos", chipIdle:"Sem m\u00F3dulos", chipOnline:"Ligado", chipRetry:"Tentar outra vez", chipLoading:"A carregar...", depFallback:"NC ?"
     }
@@ -91,6 +95,7 @@
     $("l-pt").className = lang === "pt" ? "on" : "";
     $("l-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
     $("l-pt").setAttribute("aria-pressed", lang === "pt" ? "true" : "false");
+    paintLastNotify();
   }
   var toastTimer = null, lastState = null;
   // Success floats at the bottom for 4 s; an error stays next to the control (Vetro 0.19.0).
@@ -169,6 +174,15 @@
     e.hidden = !linkFailed;
     if (linkFailed) { e.textContent = tr("chipRetry"); e.className = "chip bad"; }
   }
+  function paintLastNotify() {
+    var e = $("last-notify"), n = (lastState && lastState.lastNotify) || null, d, hh, mm, st;
+    if (!e) { return; }
+    if (!n || !n.status || !n.at) { e.textContent = tr("noSendsYet"); e.className = "msg"; return; }
+    d = new Date(n.at); hh = d.getHours(); mm = d.getMinutes(); st = String(n.status);
+    e.textContent = tr("lastNotify") + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm +
+      " \u2014 " + st + (n.reason ? " (" + n.reason + ")" : "");
+    e.className = "msg" + (st === "error" || st === "failed" || st === "suppressed" ? " warn" : "");
+  }
   function paintPreview() {
     if (!cfg) { return; }
     var lm = ["sport", "news", "weather", "civ"], lj, li, lg, le, lx;
@@ -184,6 +198,7 @@
       cs = (lastState && lastState.status && lastState.status[ck[cj]]) || null;
       cx.textContent = cs && cs.next ? (new Date(cs.next).toLocaleTimeString() + (cs.source ? " - " + cs.source : "")) : tr("noneyet");
     }
+    paintLastNotify();
     updateHeader();
   }
   function api(path, body) {
@@ -285,3 +300,120 @@
     }
   }
   wireTabs(tabs, switchTab);
+
+  // ---- Backup card (the EPG shard's Copia card, shared by both panels) --------------------------------
+  // Show fetches the Shard's clean export (GET api/config: {config, defaults} - the config only, with
+  // no key or token in it); Copy puts that text on the clipboard (EPG copyConfig, adapted to note());
+  // Load validates the pasted JSON (a plain object, with any secret-looking field stripped) and POSTs
+  // it to the same validated api/config route the Save buttons use; Reset asks first (inline, Escape
+  // cancels, as in the EPG shard) and then POSTs those initial values. After a load/reset the panel
+  // reloads what the Shard saved through the shard's own state().
+  var cfgDefaults = null;
+  function cfgStripSecrets(v) {
+    var i, k, lk, out;
+    if (v instanceof Array) {
+      out = [];
+      for (i = 0; i < v.length; i++) { out.push(cfgStripSecrets(v[i])); }
+      return out;
+    }
+    if (!v || typeof v !== "object") { return v; }
+    out = {};
+    for (k in v) {
+      if (!v.hasOwnProperty(k)) { continue; }
+      lk = String(k).toLowerCase();
+      if (lk === "keys" || lk.indexOf("key") >= 0 || lk.indexOf("token") >= 0 || lk.indexOf("secret") >= 0 || lk.indexOf("passw") >= 0 || lk.indexOf("credential") >= 0) { continue; }
+      out[k] = cfgStripSecrets(v[k]);
+    }
+    return out;
+  }
+  function cfgParseImport(text) {
+    var d;
+    try { d = JSON.parse(text); }
+    catch (e) { return null; }
+    if (!d || typeof d !== "object" || d instanceof Array) { return null; }
+    d = cfgStripSecrets(d);
+    if (!Object.keys(d).length) { return null; }
+    return d;
+  }
+  function cfgFetch() {
+    return api("config").then(function (d) {
+      cfgDefaults = (d && d.defaults) || null;
+      return (d && d.config) || {};
+    });
+  }
+  function cfgShowConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    return cfgFetch().then(function (c) {
+      t.value = JSON.stringify(cfgStripSecrets(c), null, 2);
+      note("cfg-msg", tr("cfgShown"), "ok");
+    });
+  }
+  function cfgCopyConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    function done(ok) { note("cfg-msg", tr(ok ? "cfgCopied" : "cfgCopyFail"), ok ? "ok" : "err"); }
+    function legacy() {
+      try { t.focus(); t.select(); done(document.execCommand("copy")); }
+      catch (e) { done(false); }
+    }
+    function put() {
+      if (!t.value) { done(false); return; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t.value).then(function () { done(true); }, legacy);
+      } else { legacy(); }
+    }
+    if (t.value) { put(); }
+    else { cfgShowConfig().then(put, put); }
+  }
+  function cfgReloaded() {
+    dirty = false; lastSaveAt = Date.now(); updateSaveState();
+    return state();
+  }
+  function wireBackupCard() {
+    var show = $("btn-show-config"), copy = $("btn-copy-config"), load = $("btn-load-config"),
+      reset = $("btn-reset-config"), box = $("reset-box"), input = $("config-input");
+    if (!show || !copy || !load || !reset || !box || !input) { return; }
+    function hideReset(focusIt) {
+      box.hidden = true;
+      if (focusIt && reset.focus) { reset.focus(); }
+    }
+    // act() reports failures through say()/add-msg, which not every panel has; the card's own line
+    // always shows the error. The rethrow keeps act()'s fail feedback on the button.
+    function cfgAct(btn, p) {
+      return act(btn, p.catch(function (e) {
+        note("cfg-msg", tr("err") + e.message, "err");
+        throw e;
+      }));
+    }
+    show.addEventListener("click", function () { cfgAct(this, cfgShowConfig()); });
+    copy.addEventListener("click", function () { cfgCopyConfig(); });
+    load.addEventListener("click", function () {
+      var d = cfgParseImport(input.value);
+      if (!d) { note("cfg-msg", tr("cfgInvalid"), "err"); return; }
+      cfgAct(this, api("config", d).then(function () {
+        note("cfg-msg", tr("cfgLoaded"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    reset.addEventListener("click", function () {
+      box.hidden = false;
+      var cancel = $("btn-reset-cancel");
+      if (cancel && cancel.focus) { cancel.focus(); }
+    });
+    $("btn-reset-cancel").addEventListener("click", function () { hideReset(true); });
+    $("btn-reset-confirm").addEventListener("click", function () {
+      hideReset(false);
+      cfgAct(reset, cfgFetch().then(function () {
+        if (!cfgDefaults) { throw new Error(tr("cfgInvalid")); }
+        return api("config", cfgStripSecrets(cfgDefaults));
+      }).then(function () {
+        note("cfg-msg", tr("cfgResetDone"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" || e.keyCode === 27) { hideReset(true); }
+    });
+  }
+  wireBackupCard();
