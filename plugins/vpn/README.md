@@ -189,9 +189,11 @@ in Go on userspace [wireguard-go](https://git.zx2c4.com/wireguard-go). Its full 
 - **Checked by CI:** on every pull request and push, the catalog's CI runs `go test` in `core/`, builds it with
   the command below (Go 1.26.0, set up with `actions/setup-go`), and fails unless the result is byte for byte the
   binary inside `helpers/vpn-1.2.0.gz` and that file's SHA-256 is the one pinned in `index.js` and written here.
-- **The loader source:** in [`helpers/uep-loader`](../../helpers/uep-loader); `./build.sh` prints the DLL and
-  runtimeconfig hashes and the two base64 strings, which go into `plugins/vpn/loader-data.js`. The catalog CI does
-  not rebuild the embedded loader yet; rebuild it when changing `Program.cs` or `thunk.c`.
+- **The loader source:** in [`helpers/uep-loader`](../../helpers/uep-loader). `node scripts/build-uep-loader-helper.cjs`
+  (or `./build.sh` there) rebuilds the 172-byte ARM thunk from `thunk.S` with clang and the managed DLL and
+  runtimeconfig with pinned .NET SDK 6.0.418, then updates `plugins/vpn/loader-data.js`. The required catalog CI job
+  `uep-loader-helper` runs it with `--check` and fails on any byte or hash difference; rebuild it when changing
+  `Program.cs`, `thunk.S`, `uep-loader.csproj` or `global.json`.
 - **Where the TV gets it:** if `/opt/vpn/vpn` is missing, or was installed from another build, the Shard first
   imports the old `nordtv` state (see 1.2.0 above), then downloads
   `https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/vpn-1.2.0.gz` and installs it

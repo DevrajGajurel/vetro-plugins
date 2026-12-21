@@ -49,7 +49,7 @@ namespace UepLoader
         private const int SIGTERM = 15;
 
         // 172 bytes of ARM EABI code: mmap2(MAP_FIXED at 0x10000), copy the file,
-        // set sp, bx entry. Built from uep-loader/thunk.c, no relocations.
+        // set sp, bx entry. Built from uep-loader/thunk.S, no relocations.
         private const string THUNK_B64 =
             "AMCg4QgQkOUBCKDjByCg4zIwoOMAQODjAFCg48BwoOMAAADvAQBw4xwAANoEEJzlAOCc5SEhsOEBAKDhBgAACgE4oOMOAKDhBECQ5AEgUuIEQIPk+///GgQAnOUDABDiCgAACgMQweMBOKDjAQBQ4wEg/ucDIOHnBAAACgEg3uUCAFDjASDB5QIA3hUCAMEVDACc5RAQnOUA0KDhEf8v4W8AoOMBcKDjAAAA7w==";
 

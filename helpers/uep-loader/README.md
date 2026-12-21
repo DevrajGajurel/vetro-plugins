@@ -40,7 +40,7 @@ It passes the host's environment to `vpn` unchanged (apart from `GODEBUG` and it
 `/usr/sbin` and `/sbin` so `vpn` can find `ip`, `iptables` and `ip6tables` on TVs whose root-agent
 `PATH` omits them.
 
-The native step is 172 bytes of ARM EABI code in `thunk.c`, compiled into the base64 `THUNK_B64`
+The native step is 172 bytes of ARM EABI code in the hand-written `thunk.S`, assembled into the base64 `THUNK_B64`
 constant in `Program.cs`: `mmap2(MAP_FIXED)`, a word copy, then `mov sp` / `bx entry`. There are no
 relocations, so the blob can be copied anywhere and called.
 
@@ -71,10 +71,9 @@ node scripts/build-uep-loader-helper.cjs           # rebuild and update plugins/
 node scripts/build-uep-loader-helper.cjs --check   # CI: fail on any difference; writes nothing
 ```
 
-`./build.sh` invokes the same script. It removes `bin/` and `obj/` first, rebuilds the ARM thunk
-with `clang --target=armv7-linux-gnueabihf -march=armv7-a -mfloat-abi=soft -nostdlib -ffreestanding
--fPIC -fno-builtin -fno-stack-protector -fomit-frame-pointer -O2`, extracts and compares the 172-byte
-`.text` section, builds `uep-loader.csproj` in Release with shared compilation disabled, and compares
+`./build.sh` invokes the same script. It removes `bin/` and `obj/` first, assembles the ARM thunk from `thunk.S`
+with `clang --target=armv7-linux-gnueabihf -march=armv7-a -mfloat-abi=soft -nostdlib -c`, extracts and
+compares the 172-byte `.text` section, builds `uep-loader.csproj` in Release with shared compilation disabled, and compares
 the rebuilt DLL and runtimeconfig byte for byte with what `loader-data.js` embeds. The catalog CI job
 `uep-loader-helper` runs `--check` with SDK 6.0.418 and is required by the aggregate `check` job.
 
