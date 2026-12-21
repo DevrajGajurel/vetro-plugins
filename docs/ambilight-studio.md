@@ -66,7 +66,11 @@ Light diffusion softens color along the projected edge. Edge definition limits m
 
 ## Dashboard and discovery
 
-Find WLED controllers sends one local mDNS query for the WLED service. Selecting a discovered controller connects immediately. For manual IPv4 entry, use Apply. Reset defaults preserves the connected controller and strip layout. Manual IPv4 entry works when multicast is unavailable. Discovery was verified on a LAN with two controllers.
+**Find WLED** sends one mDNS multicast query to `224.0.0.251:5353` only when requested. Manual entry needs no multicast. Use a private IPv4 address or clear the field and apply to disconnect. Loopback addresses are rejected.
+
+Before starting and every two seconds during capture, `powerReady` checks `http://127.0.0.1:8001/api/v2/` and the controller’s `/json/state`. Both must report on before capture can start. **TVs without this local endpoint cannot start capture.** This power check has only been tested on the Samsung QN85B. TV standby, loss of TV power information or confirmed WLED off suspends output. A missed WLED HTTP check alone is logged and does not interrupt active output.
+
+Selecting a discovered controller connects immediately. For manual IPv4 entry, use Apply. Reset defaults preserves the connected controller and strip layout. Manual IPv4 entry works when multicast is unavailable. Discovery was verified on a LAN with two controllers.
 
 The strip monitor shows 48 samples from outgoing DDP or DNRGB packets in physical LED order. It refreshes once per second for picture sync and four times per second when audio is active. It shows the transmitted colors, without feedback from the LEDs. Capture diagnostics show scan rate, observed changes, active zones and crop insets.
 
@@ -76,7 +80,7 @@ Color accent picks the depth sample with the strongest chroma. Highlight picks t
 
 ## Output and strip layout
 
-Simple view provides daily lighting controls and controller discovery. Advanced groups picture and sampler options in Capture, calibration in Color, physical wiring in Strip, and WLED transport and MQTT in Connections. Reset affects only the current tab in Advanced or visible lighting and audio controls in Simple. Apply to save. Advanced view adds capture diagnostics and per-side LED counts and switches. Output supports 1–4096 RGB pixels over DDP or WLED DNRGB. Screen sync samples up to 538 zones. LED brightness scales the outgoing RGB values locally, preserving the controller's brightness and segment settings. Ambilight Studio never sends a power-on command. Turn WLED on separately. Before launching and every two seconds during capture, it checks the local Samsung PowerState endpoint (127.0.0.1:8001) and WLED's on flag. Off or unavailable power suspends output until both report on. A manual Stop remains in effect. TVs without the local endpoint cannot start capture. Stopping UDP allows WLED to resume its own local effect after its configured realtime timeout.
+Simple view provides daily lighting controls and controller discovery. Advanced groups picture and sampler options in Capture, calibration in Color, physical wiring in Strip, and WLED transport and MQTT in Connections. Reset affects only the current tab in Advanced or visible lighting and audio controls in Simple. Apply to save. Advanced view adds capture diagnostics and per-side LED counts and switches. Output supports 1–4096 RGB pixels over DDP or WLED DNRGB. Screen sync samples up to 538 zones. LED brightness scales the outgoing RGB values locally, preserving the controller's brightness and segment settings. Turn WLED on separately. See [power checks](#dashboard-and-discovery) for startup requirements. A manual Stop remains in effect. TVs without the local endpoint cannot start capture. Stopping UDP allows WLED to resume its own local effect after its configured realtime timeout.
 
 ## Audio response
 
@@ -113,11 +117,11 @@ Connect Vetro to your broker under Home Assistant in the TV dashboard and enable
 
 Home Assistant discovers the three buttons, one switch, three selectors and six number controls. The base topic is `<Vetro prefix>/<Vetro identity>/ambilight`. Publish commands without retention to `<base>/set`. A retained JSON snapshot at `<base>/state` reports the saved settings. Availability at `<base>/availability` describes the MQTT connection. Selectors accept either the displayed option or its internal key.
 
-See the [MQTT command table](../../docs/ambilight-studio.md#mqtt-controls).
+See the [MQTT command table](#mqtt-controls).
 
 Only trusted clients should publish commands. The client ignores retained replays and duplicate deliveries. Capture buttons have a 500 ms cooldown and ignore presses during another capture action. Setting changes use the panel's serialized validation and save path. Changing the lighting mode or source may reconfigure capture. Use Sync for output-only automation.
 
-If buttons are turned off while the broker is unreachable, the running plugin retries removal every 10 seconds without handling commands. After a plugin restart, cleanup resumes when Vetro has the matching broker and device configured. Cleanup saves the original topic prefix and a broker/device fingerprint, so a later prefix change does not redirect removal. It does not save credentials or the broker address. Keep the plugin installed until cleanup finishes.
+If buttons are turned off while the broker is unreachable, the running plugin retries removal every 10 seconds without handling commands. After a plugin restart, cleanup resumes when Vetro has the matching broker and device configured. Cleanup saves the original topic prefix and a broker/device fingerprint, so a later prefix change does not redirect removal. It does not save credentials or the broker address. When the shard stops, it waits up to three seconds for a broker response after publishing the retained removals. Failed connections retry every half second during that window. Unconfirmed jobs resume at the next start. Keep the plugin installed until cleanup finishes.
 
 Vetro's shard API does not expose its MQTT connection. This optional integration depends on Vetro's installed service modules at `/opt/usr/apps/vetrotvapp/res/wgt/service/`. It opens a separate client using the TV’s saved broker and TLS settings with its own client ID. Credentials are never copied into shard settings. A Vetro update that moves or changes those modules could require an adapter update. Capture remains available without MQTT.
 
@@ -133,7 +137,7 @@ Full picture uses the native frame returned by the TV. The WLED stream target co
 
 ## Output and audio
 
-See the [settings guide](../../docs/ambilight-studio.md) for strip layout, Screen Extension, dashboard and audio effects. In Screen + TV audio, zero intensity stops audio capture while picture sync continues. Raising intensity resumes audio. Match WLED LEDs and fixed counts share one full-picture zone selector.
+See [dashboard and discovery](#dashboard-and-discovery), [strip layout](#output-and-strip-layout) and [audio response](#audio-response). In Screen + TV audio, zero intensity stops audio capture while picture sync continues. Raising intensity resumes audio. Match WLED LEDs and fixed counts share one full-picture zone selector.
 
 ## Building the helper
 
@@ -144,17 +148,31 @@ node scripts/build-wled-screen-sync-helper.cjs
 node scripts/build-wled-screen-sync-helper.cjs --check
 ```
 
-The build compiles `PlaybackBinding.cs`, `Audio.cs`, `Colour.cs`, `VideoPlaneCapture.cs`, and `Tuning.cs` through `helpers/wled-screen-sync/WledScreenSync.csproj`, then writes `payload.b64`, `Colour.runtimeconfig.json`, and `Colour.deps.json` beside the Shard source. CI rebuilds the helper and compares the generated DLL SHA-256 to the embedded payload.
+The C# sources live in `helpers/wled-screen-sync/` and stay out of the installed package. The build compiles `PlaybackBinding.cs`, `Audio.cs`, `Colour.cs`, `VideoPlaneCapture.cs`, and `Tuning.cs` through `helpers/wled-screen-sync/WledScreenSync.csproj`, then writes `payload.b64`, `Colour.runtimeconfig.json`, and `Colour.deps.json` beside the Shard source. CI rebuilds the helper and compares the generated DLL SHA-256 to the embedded payload.
 
 
 ## Commands it runs
 
-- `systemctl is-active`, `stop`, and `reset-failed` manage the shard's capture service. After a failed stop, `systemctl show --property=LoadState` checks whether the unit is already gone. `systemd-run` runs the bundled helper under `/usr/bin/dotnet`.
-- Node reads the helper status and preview with filesystem APIs.
-- `busctl` queries HDR status. Game Mode recovery uses GetGameMode, GetRealGameMode and SetGameMode to temporarily cycle the TV setting and verify restoration.
+The capture service runs as **root**. The shard checks `vetro-ambilight-studio.service` with `systemctl is-active` and `systemctl show` (ActiveState, MainPID and LoadState), uses `systemctl reset-failed`, and starts `/usr/bin/dotnet Colour.dll --status-dir <runtime> --target <private IPv4>` with `systemd-run`. Removing the heartbeat asks the helper to exit. The supervisor polls for shutdown with `sleep 0.1`.
+
+- The helper reads the private Samsung video plane and sampler through `libvideo-capture` and `libvideoenhance`. It reads the input via vconf. The shard uses `busctl` for HDR and Game Mode status and to switch and restore Game Mode during recovery.
+- In audio modes the helper runs `/usr/bin/arecord` as root to read Samsung playback PCM. It checks `/proc/asound` and uses `/usr/bin/stat` to identify the sound device. It reads and writes a privileged extended attribute on `runtime/` with `lgetxattr` and `lsetxattr` to remember the verified device binding. PCM stays in memory.
+- Controller requests use HTTP port 80 for `GET /json/info`, `GET /json/cfg` and `GET /json/state`. Restoring legacy saved power states can use `POST /json/state`. Output uses DDP (UDP 4048) or DNRGB (UDP 21324).
+
+Camera calibration can draw a **reference window on the TV as root**. The shard checks the Wayland socket and Ecore library, replaces the previous reference service, limits it to 62 seconds and checks the window title. The paths below use the installed plugin directory.
+
+```sh
+test -S /run/user/5001/wayland-0 && test -f /usr/lib/libecore_evas.so.1 || exit 1
+systemctl stop vetro-ambilight-reference.service 2>/dev/null
+systemctl reset-failed vetro-ambilight-reference.service 2>/dev/null
+systemd-run --unit=vetro-ambilight-reference.service --property=RuntimeMaxSec=62 /usr/bin/env XDG_RUNTIME_DIR=/run/user/5001 WAYLAND_DISPLAY=wayland-0 /usr/bin/dotnet "$PLUGIN_DIR/Colour.dll" --reference "$PLUGIN_DIR/runtime/calibration" || exit 1
+sleep 1
+enlightenment_info -topvwins | grep AmbilightReference
+```
+
+### Runtime details
+
 - The helper runs `arecord` as root in both audio modes to read stereo 48 kHz S16_LE PCM from an identified Samsung playback dump. Before each recorder launch the helper reads card 0's ID and capture info (including `/proc/asound/card0/pcm5c/info`). On `sdpaudio` it accepts the exact label `pcm dump0 pcmdump0 codec-5` at device 5 or `pcm dump1 pcmdump1 codec-6` at device 6. The helper checks for the primary label at startup and before each recorder launch. When it observes that label, it ties the device to the current Linux boot and the registered sound device. If Samsung later replaces the primary label with exactly `id: 5` and an empty name, the helper checks that binding before reopening it. A changed device invalidates the cached match. On kernel 5.4.77, if the cached match is unavailable, the helper can also recognize the primary dump by checking the Samsung SDP driver and device-tree path, exactly three capture devices at 5–7, all three PCM DUMP links, the named dump2 at 7, the expected neighboring ALSA entries, and stable primary device identity. A numeric ID by itself or a conflicting name is never sufficient. The helper uses `/usr/bin/stat` to read the sysfs and device-node identities. It keeps the verified binding in memory and saves it as a privileged extended attribute on `runtime/` when the filesystem supports it. The dump can return silence depending on the TV route. PCM is processed in memory. Only derived levels, byte counts, and lighting output are retained. Audio samples are never written to disk or sent to WLED.
-- The shard uses HTTP port 80 for `GET /json/info`, `GET /json/state` and `POST /json/state`. UDP output uses DDP port 4048 or WLED DNRGB port 21324.
-- The helper runs as root and reads the video plane through Samsung private libraries (`libvideo-capture`, `libvideoenhance`) plus vconf `memory/system/source_type`.
 - The helper is 32-bit-only. It refuses 64-bit runtimes before native pointer access. If startup fails, Vetro retries with backoff and gives up after five attempts until Start is pressed again.
 - If WLED is unavailable during startup, the shard retries validation with backoff. Capture stays disabled until validation succeeds. After five failed validation attempts, press Start to begin a new set of attempts.
 - After a supervision gap over 90 seconds, Ambilight Studio renews its timers, waits for the previous helper to exit and revalidates WLED before resuming. A manual Stop stays in effect. An active helper that goes 20 seconds without a fresh status report triggers recovery. Fresh fallback reports count even on a still picture.

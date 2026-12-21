@@ -135,7 +135,7 @@ module.exports=function(action,load,storage,settings){
         if(!job)return;
         delete pending[id];disconnect(job.retry);persist();
     }
-    function cleanup(){
+    function cleanup(liveJob,liveClient){
         Object.keys(pending).forEach(function(id){
             var job=pending[id];
             if(!job.options||job.retry)return;
@@ -149,11 +149,11 @@ module.exports=function(action,load,storage,settings){
                 Object.keys(job.options).forEach(function(k){opts[k]=job.options[k];});
                 opts.clientId='clean-'+id.slice(0,16);
                 opts.will=null;
-                c=new job.Client(opts);
+                c=job===liveJob?liveClient:new job.Client(opts);
                 job.retry=c;
                 c.on('error',failed);
                 c.on('close',failed);
-                c.on('connect',function(){
+                var remove=function(){
                     if(!current())return;
                     try{
                         clearRecords(c,job);
@@ -161,7 +161,7 @@ module.exports=function(action,load,storage,settings){
                         // broker response before retiring this cleanup connection.
                         c.subscribe(job.command);
                     }catch(e){failed();}
-                });
+                };
                 c.on('subscribed',function(r){
                     if(!current()||r.topic!==job.command)return;
                     // Different hostnames can reach the same broker. A delayed
@@ -172,11 +172,16 @@ module.exports=function(action,load,storage,settings){
                     cancel(id);
                     if(!enabled&&!Object.keys(pending).length)idle();
                 });
-                c.connect();
-            }catch(e){job.retry=null;}
+                if(c===liveClient)remove();
+                else {c.on('connect',remove);c.connect();}
+            }catch(e){job.retry=null;disconnect(c);}
         });
     }
-    function idle(){clearInterval(timer);timer=null;status='Off';}
+    var finishStop=null;
+    function idle(){
+        clearInterval(timer);timer=null;status='Off';
+        if(finishStop)finishStop();
+    }
     function refresh(){
         sync();
         cleanup();
@@ -281,17 +286,36 @@ module.exports=function(action,load,storage,settings){
             c.connect();
         }catch(e){close();status='Vetro MQTT service unavailable';}
     }
+    // Keep cleanup alive until SUBACK, but release every timer and socket
+    // before the shard finishes stopping. Unconfirmed jobs stay on disk.
     function stop(){
-        enabled=false;close();
-        Object.keys(pending).forEach(function(id){
-            var c=pending[id].retry;
-            pending[id].retry=null;disconnect(c);
-        });
         idle();
+        enabled=false;
+        // Detach command handlers before reusing the live socket for cleanup.
+        var liveJob=ready&&owner,liveClient=client;
+        if(liveJob)client=null;
+        close();
+        if(!Object.keys(pending).length)return Promise.resolve();
+        return new Promise(function(resolve){
+            var retry=setInterval(cleanup,500);
+            var deadline=setTimeout(finish,3000);
+            function finish(){
+                finishStop=null;
+                clearInterval(retry);clearTimeout(deadline);
+                Object.keys(pending).forEach(function(id){
+                    var c=pending[id].retry;
+                    pending[id].retry=null;disconnect(c);
+                });
+                resolve();
+            }
+            finishStop=finish;
+            cleanup(liveJob,liveClient);
+        });
     }
     return {stop:stop,values:values,publishState:publishState,status:function(){
         return !enabled&&Object.keys(pending).length?'Waiting to remove MQTT buttons':status;
     },enable:function(on){
+        if(finishStop)finishStop();
         restore();
         enabled=!!on;
         if(!enabled)close();

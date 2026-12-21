@@ -520,7 +520,7 @@ function applies(f,v){
  return picture||['Saturation','ImmediatePicture'].indexOf(f.key)<0;
 }
 function setView(v){
- el('controllerInfo').textContent=saved.Wled&&saved.Wled!=='127.0.0.1'?'WLED · '+saved.Wled:'WLED not configured';
+ el('controllerInfo').textContent=saved.Wled?'WLED · '+saved.Wled:'WLED not configured';
  el('outputInfo').textContent=String(saved.Protocol||'').toUpperCase()+' · '+saved.Leds+' LEDs';
  v=v||values();
  var simple=!guiding&&v.UiView==='simple',available={};
@@ -1416,6 +1416,7 @@ function draw(data){
   }
   i.main.id=f.key;
   if(f.key==='Wled'){
+   i.main.required=false;i.main.placeholder='Private IPv4 address';
    addDiscovery(right,i.main);
    i.main.oninput=change;
   } else {
@@ -1445,7 +1446,7 @@ function draw(data){
  // Paused Sync redraws the preview, which needs every input to exist first.
  fill(saved);updateSync(saved.Sync);el('defaults').disabled=false;
  if(saved.SetupDone===false)beginGuide();
- if(saved.Wled!=='127.0.0.1'){
+ if(saved.Wled){
   var addr=saved.Wled;
   guidePost('wled-probe',{address:addr}).then(function(info){if(el('Wled').value===addr&&!el('connectionResult').textContent)el('connectionResult').textContent=describeOutputs(info);}).catch(function(){});
  }
@@ -2302,7 +2303,7 @@ function advanceGuide(exit){
    if(!input.main.checkValidity()){input.main.reportValidity();return;}
    if(v[key]!==saved[key])patch[key]=v[key];
   }
-  if(page===0&&(!v.Wled||v.Wled==='127.0.0.1')){el('msg').textContent='Choose a WLED controller first.';return;}
+  if(page===0&&!v.Wled){el('msg').textContent='Choose a WLED controller first.';return;}
   if(page===1){
    var count=0,lit=0;
    ['Top','Right','Bottom','Left'].forEach(function(k){count+=v[k+'Count'];if(v[k])lit+=v[k+'Count'];});

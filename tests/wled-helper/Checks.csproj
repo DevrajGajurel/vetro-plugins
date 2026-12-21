@@ -7,6 +7,6 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../plugins/wled-screen-sync/*.cs" />
+    <Compile Include="../../helpers/wled-screen-sync/*.cs" />
   </ItemGroup>
 </Project>

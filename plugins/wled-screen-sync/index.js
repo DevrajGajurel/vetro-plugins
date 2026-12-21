@@ -574,7 +574,7 @@ module.exports = function(ctx) {
         var generation=++epoch, helperStopped=false;
         nextValidation=0;
         active=false;captureEnabled=false;clearInterval(timer);clearInterval(hdrTimer);timer=null;hdrTimer=null;
-        buttons.stop();
+        var cleanup=buttons.stop();
         settingsRoute.pause();
         clearHeartbeat();clearRuntime();
         detail={stdout:'Capture stopping',state:'stopping'};
@@ -589,6 +589,6 @@ module.exports = function(ctx) {
                 if(detail.state==='stop-failed')detail.stdout+='; WLED power restore pending: '+e.message;
                 else detail={stdout:e.message,state:'restore-pending'};
             });
-        });
+        }).then(function(){return cleanup;});
     },status:function(){return detail;}};
 };

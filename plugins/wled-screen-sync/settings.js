@@ -6,7 +6,7 @@ function valid(f, v) {
     if (f.type === 'toggle') return typeof v === 'boolean';
     if (f.type === 'color') return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
     if (f.options) return typeof v === 'string' && Object.prototype.hasOwnProperty.call(f.options,v);
-    if (f.type === 'ipv4') return typeof v === 'string' && /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v);
+    if (f.type === 'ipv4') return v==='' || isPrivateIpv4(v);
     if (f.choices) return f.choices.indexOf(v) >= 0;
     return typeof v === 'number' && v === Math.floor(v) && v >= f.min && v <= f.max;
 }
@@ -223,10 +223,10 @@ module.exports = function(ctx, status, onModeChange) {
             var next=load(), previous=current;
             Object.keys(patch).forEach(function(k){
                 var field=fields.filter(function(item){return item.key===k;})[0];
+                if(k==='Wled' && !valid(field,patch[k]))throw Error('Enter a private IPv4 address or clear the field to disconnect');
                 if(!field || !valid(field,patch[k]))throw Error('Invalid setting: '+k);
                 next[k]=patch[k];
             });
-            if(next.Wled!=='127.0.0.1' && !isPrivateIpv4(next.Wled))throw Error('Enter a private IPv4 address for WLED');
             next.Leds=next.TopCount+next.RightCount+next.BottomCount+next.LeftCount;
             if(next.Leds<1 || next.Leds>4096)throw Error('The four sides must total 1 to 4096 LEDs.');
             var explicitCounts=['TopCount','RightCount','BottomCount','LeftCount'].some(function(k){

@@ -11,7 +11,7 @@ test('WLED helper payload verification rejects source mismatch', () => {
 });
 
 test('WLED source has no WLED Freqwave mode and uses runtime files', () => {
-    const files = ['index.js','settings.js','Colour.cs','controls.json','panel.html'].map(name => fs.readFileSync(path.join(root,'plugins/wled-screen-sync',name),'utf8'));
+    const files = ['index.js','settings.js','Colour.cs','controls.json','panel.html'].map(name => fs.readFileSync(path.join(root,name.endsWith('.cs')?'helpers':'plugins','wled-screen-sync',name),'utf8'));
     const joined = files.join('\n');
     assert(!/Freqwave|Lighting.?===?.?['"]audio|WLED audio sync/.test(joined));
     assert(!/\/tmp\/ambilight-studio-(rate|preview)/.test(joined));
@@ -20,8 +20,8 @@ test('WLED source has no WLED Freqwave mode and uses runtime files', () => {
 });
 
 test('WLED helper has platform and 32-bit native guards', () => {
-    const colour = fs.readFileSync(path.join(root,'plugins/wled-screen-sync/Colour.cs'),'utf8');
-    const plane = fs.readFileSync(path.join(root,'plugins/wled-screen-sync/VideoPlaneCapture.cs'),'utf8');
+    const colour = fs.readFileSync(path.join(root,'helpers/wled-screen-sync/Colour.cs'),'utf8');
+    const plane = fs.readFileSync(path.join(root,'helpers/wled-screen-sync/VideoPlaneCapture.cs'),'utf8');
     assert.match(colour,/--check-platform/);
     assert.match(colour,/IntPtr\.Size!=4/);
     assert.match(plane,/IntPtr\.Size != 4/);
@@ -205,6 +205,8 @@ test('wled-probe and settings accept only private WLED targets and preserve expl
         const res = await routeCall(route, 'POST', 'wled-probe', {address: bad});
         assert.equal(res.code, 400);
     }
+    assert.equal(route.values().Wled,'');
+    assert.equal((await routeCall(route,'POST','settings',{Wled:'127.0.0.1'})).code,400);
     const badSetting = await routeCall(route, 'POST', 'settings', {Wled: '192.0.2.1'});
     assert.equal(badSetting.code, 400);
     assert.equal(h.requests.length, 0);
@@ -228,9 +230,9 @@ test('unreachable prior WLED controller does not lock out target switching and s
     const create = require('../plugins/wled-screen-sync/settings');
     let liveState = {state: 'stopped'};
     const route = create(h.ctx, () => liveState, () => {});
-    const sw = await routeCall(route, 'POST', 'settings', {Wled: '127.0.0.1'});
+    const sw = await routeCall(route, 'POST', 'settings', {Wled: ''});
     assert.equal(sw.code, 200);
-    assert.equal(h.ctx.config.get().Wled, '127.0.0.1');
+    assert.equal(h.ctx.config.get().Wled, '');
     assert.deepEqual(h.ctx.config.get().savedWledStates, {'192.168.2.1': {on: false}});
 
     fs.mkdirSync(path.join(h.ctx.dir, 'runtime'), {recursive: true});
@@ -521,7 +523,7 @@ test('offline MQTT removal retries the original broker and never accepts command
     cleanup.emit('message',{topic:'vetro/tv/ambilight/set',payload:Buffer.from('start')});
     assert.deepEqual(actions,[]);
     bridge.enable(true);
-    online=false;clients.at(-1).emit('close');bridge.enable(false);bridge.stop();
+    online=false;clients.at(-1).emit('close');bridge.enable(false);await bridge.stop();
     const restored=create();online=true;restored.enable(false);
     assert.equal(clients.at(-1).sent.length,4);
     assert.equal(restored.status(),'Off');
@@ -683,7 +685,7 @@ test('a new controller after Stop restores Start without resuming capture',async
     await shard.start();
     const post=(path,body)=>routeCall(shard.route,'POST',path,body);
     assert.equal((await post('capture-action',{action:'stop'})).body.state,'stopped');
-    assert.equal((await post('settings',{Wled:'127.0.0.1'})).code,200);
+    assert.equal((await post('settings',{Wled:''})).code,200);
     assert.equal(shard.status().state,'waiting');
     assert.equal((await post('settings',{Wled:'192.168.2.2'})).code,200);
     assert.equal((await routeCall(shard.route,'GET','live')).body.state,'stopped');
@@ -1165,19 +1167,40 @@ test('Game Mode recovery never restarts after Stop or unconfirmed restoration',a
 
 test('TV service modules stay within the ES5 runtime subset', () => {
     const dir = path.join(root,'plugins/wled-screen-sync');
+    // Node 4 provides Promise and Buffer in addition to ES5.
+    const allowed = {
+        Object:['create','keys','prototype'], Array:['isArray'], Number:[], String:['fromCharCode'],
+        Date:['now','parse','UTC'], JSON:['parse','stringify'], RegExp:[], Function:['prototype'],
+        Math:['floor','min','pow','round'], Promise:['resolve','reject','all','race'],
+        Buffer:['byteLength','concat','isBuffer']
+    };
+    const modern = new Set(('find findIndex findLast findLastIndex includes startsWith endsWith repeat '+
+        'padStart padEnd trimStart trimEnd flat flatMap fill copyWithin at replaceAll matchAll finally '+
+        'toSorted toReversed toSpliced codePointAt normalize isWellFormed toWellFormed').split(' '));
+    const modernGlobals = new Set('Map Set WeakMap WeakSet Symbol Reflect Proxy BigInt WeakRef globalThis'.split(' '));
     function visit(node, parent, owner) {
         if (!node || typeof node !== 'object') return;
         if (node.type === 'FunctionDeclaration' && parent.type !== 'Program')
             assert.ok(parent.type === 'BlockStatement' && /^(FunctionDeclaration|FunctionExpression)$/.test(owner.type),
                 'Block-scoped function ' + node.id.name);
-        if (node.type === 'MemberExpression' && !node.computed)
-            assert.ok(!['Object.assign','Number.isInteger'].includes(node.object.name+'.'+node.property.name)
-                && node.property.name !== 'find', 'Unsupported method ' + node.property.name);
+        if (node.type === 'MemberExpression') {
+            const name = node.computed ? node.property.value : node.property.name;
+            const builtin = node.object.name;
+            if (Object.hasOwn(allowed,builtin))
+                assert.ok(allowed[builtin].includes(name), 'Unsupported static API '+builtin+'.'+name);
+            if (parent.type === 'CallExpression' && parent.callee === node)
+                assert.ok(!modern.has(name),'Unsupported method '+name);
+        }
+        if (node.type === 'Identifier' && parent.type !== 'Property' &&
+            !(parent.type === 'MemberExpression' && node === parent.property && !parent.computed))
+            assert.ok(!modernGlobals.has(node.name),'Unsupported global '+node.name);
         for (const child of Object.values(node)) {
             if (Array.isArray(child)) child.forEach(item => visit(item,node,parent));
             else visit(child,node,parent);
         }
     }
+    for (const example of ['Object.entries(x)','Array.from(x)','Number.isFinite(x)',"x['includes'](1)",'new Map()','Math.trunc(x)','Promise.allSettled(x)'])
+        assert.throws(()=>visit(require('acorn').parse(example,{ecmaVersion:5})),/Unsupported/);
     for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.js')))
         visit(require('acorn').parse(fs.readFileSync(path.join(dir,file),'utf8'),{ecmaVersion:5}));
 });
@@ -1204,7 +1227,7 @@ for (const action of ['start','restart']) test('switch during '+action+' ignores
     assert.match(h.commands.filter(c=>c.includes('systemd-run')).at(-1),/--target '192\.168\.2\.9'/);
 });
 
-for(const restart of [false,true])test('MQTT removes original prefix after offline disable, restart='+restart,t=>{
+for(const restart of [false,true])test('MQTT removes original prefix after offline disable, restart='+restart,async t=>{
     const cfg={host:'broker',clientId:'tv',topicPrefix:'old',password:'private'};
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mqtt-prefix-')),file=path.join(dir,'pending');
     t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -1224,7 +1247,7 @@ for(const restart of [false,true])test('MQTT removes original prefix after offli
     bridge.enable(true);
     online=false;bridge.enable(false);sent.length=0;
     cfg.topicPrefix='new';
-    if(restart){bridge.stop();bridge=create();bridge.enable(false);}
+    if(restart){await bridge.stop();bridge=create();bridge.enable(false);}
     assert(!fs.readFileSync(file,'utf8').includes(cfg.password));
     online=true;tick();
     assert(sent.some(([topic,v])=>topic==='old/tv/ambilight/state'&&v===''));
@@ -1247,4 +1270,38 @@ test('guided color saves accepted camera brightness without unrelated hidden edi
         await new Promise(resolve=>setImmediate(resolve));
         assert.deepEqual({...patch},accepted?{Brightness:74,Saturation:93}:{});
     }
+});
+
+test('shard stop retries dropped MQTT cleanup and waits for a broker reply',async t=>{
+    const clients=[],timers=new Set();
+    let tick;
+    t.mock.method(global,'setInterval',(fn,ms)=>{if(ms===500)tick=fn;timers.add(fn);return fn;});
+    t.mock.method(global,'clearInterval',fn=>timers.delete(fn));
+    class Client extends events.EventEmitter{
+        constructor(){super();this.sent=[];clients.push(this);}
+        connect(){this.emit('connect');}
+        subscribe(topic){this.topic=topic;if(!this.sent.length)this.ack();}
+        ack(){this.emit('subscribed',{topic:this.topic,accepted:true});}
+        publish(topic,value,opts){if(opts.retain&&value==='')this.sent.push(topic);}
+        close(){this.closed=true;}
+    }
+    const bridge=require('../plugins/wled-screen-sync/ha-buttons')(()=>assert.fail(),
+        ()=>({Client,read:()=>({host:'broker',clientId:'tv'})}));
+    bridge.enable(true);
+    let done=false;
+    const stopped=bridge.stop().then(()=>{done=true;});
+    assert.equal(clients.length,1);
+    assert(!clients[0].closed);
+    clients[0].emit('close');
+    tick();
+    await Promise.resolve();
+    assert.equal(done,false);
+    assert.deepEqual(clients[1].sent,clients[0].sent);
+    assert.equal(clients[1].sent.length,3);
+    clients[0].ack();
+    assert.equal(clients[1].closed,undefined);
+    clients[1].ack();
+    await stopped;
+    assert.equal(timers.size,0);
+    assert(clients.every(c=>c.closed));
 });

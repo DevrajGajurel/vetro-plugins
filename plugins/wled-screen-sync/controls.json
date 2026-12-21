@@ -48,7 +48,7 @@
  {"group":"Strip","key":"BottomCount","label":"Bottom LED count","default":172,"min":0,"max":4096,"unit":"LEDs","type":"count"},
  {"group":"Strip","key":"Left","label":"Left edge","type":"toggle","default":true},
  {"group":"Strip","key":"LeftCount","label":"Left LED count","default":97,"min":0,"max":4096,"unit":"LEDs","type":"count"},
- {"group":"Connections","key":"Wled","label":"WLED controller","default":"127.0.0.1","type":"ipv4","hint":"Choose a controller or enter its private IPv4 address. LED count is detected automatically."},
+ {"group":"Connections","key":"Wled","label":"WLED controller","default":"","type":"ipv4","hint":"Choose a controller or enter its private IPv4 address. Clear the address and apply to disconnect."},
  {"group":"Connections","key":"Protocol","label":"Receiver protocol","default":"ddp","options":{"ddp":"DDP · RGB","dnrgb":"WLED UDP · DNRGB"}},
  {"group":"Connections","key":"SendHz","label":"WLED stream target","default":62,"min":5,"max":62,"unit":"FPS","hint":"Controls the TV sender. Actual strip refresh depends on WLED."},
  {"group":"Connections","key":"ImmediatePicture","type":"toggle","default":false,"label":"Send picture immediately","hint":"Send fresh picture samples as soon as they are ready. Between samples, the stream target controls audio and smoothing updates."},
