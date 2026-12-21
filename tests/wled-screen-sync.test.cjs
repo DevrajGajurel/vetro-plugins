@@ -53,7 +53,7 @@ test('controller deadlines, oversized bodies and interrupted responses complete 
 function harness(t, initial) {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'studio-check-'));
     t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-    let data={...initial}, failRestore=false, rejectPowerOn, rejectInfo;
+    let data={...initial}, failRestore=false, rejectPowerOn, rejectInfo, vendorBrand;
     const writes=[], commands=[], requests=[], power=new Map();
     t.mock.method(http,'request',(opts,onResponse)=>{
         const req=new events.EventEmitter();
@@ -66,7 +66,8 @@ function harness(t, initial) {
             const res=new events.EventEmitter();
             res.statusCode=200;
             let result=opts.port===8001?{device:{PowerState:power.get('tv')||'on'}}:opts.path==='/json/info'
-                ? {brand:opts.host===rejectInfo?'Other':'WLED',ver:'0.15.0',leds:{count:538}}
+                ? (opts.host===rejectInfo ? {brand:'Other',ver:'0.15.0',leds:{count:538}}
+                    : {brand:opts.host===vendorBrand?'GLEDOPTO':'WLED',vid:2412100,ver:'0.15.0',leds:{count:538}})
                 : opts.path==='/json/cfg'?{private:'omit',hw:{led:{ins:[{type:22,len:538,order:1,pin:[5]}]}}}
                 : {on:power.get(opts.host)??true,bri:60,seg:[{id:0,fx:77}]};
             if(body){
@@ -86,7 +87,7 @@ function harness(t, initial) {
     return {ctx:{dir,config:{get:()=>structuredClone(data),set:v=>{data=structuredClone(v);}},
         execute:async cmd=>{commands.push(cmd);return {exit_code:0,stdout:cmd.includes('MainPID')?'stopped':'inactive'};}},
         writes,commands,requests,power,fail:v=>{failRestore=v;},
-        rejectPowerOn:host=>{rejectPowerOn=host;},rejectInfo:host=>{rejectInfo=host;}};
+        rejectPowerOn:host=>{rejectPowerOn=host;},rejectInfo:host=>{rejectInfo=host;},vendorBrand:host=>{vendorBrand=host;}};
 }
 
 test('legacy off snapshot survives lost stop and retries failed restore without powering on',async t=>{
@@ -222,6 +223,17 @@ test('wled-probe and settings accept only private WLED targets and preserve expl
     assert.equal(custom.body.values.TopCount, 50);
     assert.equal(custom.body.values.BottomCount, 0);
     assert.equal(custom.body.values.Leds, 70);
+});
+
+test('a vendor WLED build that reports its own brand is accepted', async t => {
+    const h = harness(t, {Wled: '127.0.0.1'});
+    h.vendorBrand('192.168.2.60');
+    const create = require('../plugins/wled-screen-sync/settings');
+    const route = create(h.ctx, () => ({state: 'active'}), () => {});
+    const probe = await routeCall(route, 'POST', 'wled-probe', {address: '192.168.2.60'});
+    assert.equal(probe.code, 200);
+    assert.equal(probe.body.leds, 538);
+    assert.equal((await routeCall(route, 'POST', 'settings', {Wled: '192.168.2.60'})).code, 200);
 });
 
 test('unreachable prior WLED controller does not lock out target switching and stale preview is cleared', async t => {
