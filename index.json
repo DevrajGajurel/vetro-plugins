@@ -137,15 +137,15 @@
     {
       "id": "ir",
       "name": "IR remote",
-      "version": "0.15.3",
+      "version": "0.16.0",
       "author": "sSpeaker",
       "description": "Universal IR remote: 292,000 devices from four databases as virtual remotes, 219 IRP protocols, live IR log; sends from the TV or the Samsung smart remote.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/ir-0.15.3.vplugin",
-      "sha256": "38f8b9b075e1eab254ad03af28a7ce1962ffa66a32ae0bf36d068422df2c2c7f",
-      "size": 315204,
+      "url": "dist/ir-0.16.0.vplugin",
+      "sha256": "246b5645476c966a4a6f3126c68816e6f7792018c824402b37c0d8d6975561cd",
+      "size": 350608,
       "controlCenter": {
         "label": "IR remote"
       }
@@ -323,15 +323,15 @@
     {
       "id": "wled-screen-sync",
       "name": "Ambilight Studio",
-      "version": "0.9.13",
+      "version": "0.9.138",
       "author": "KalelAlx",
-      "description": "Discovers WLED controllers and syncs TV picture or TV audio to the selected controller.",
+      "description": "WLED TV sync. On-demand mDNS. Requires 127.0.0.1:8001/api/v2/ (2s polls). Optional Home Assistant uses Vetro internals and credentials for a second MQTT client.",
       "permissions": [
         "exec"
       ],
-      "url": "dist/wled-screen-sync-0.9.13.vplugin",
-      "sha256": "01198aa42a6c70445e57d531ab573c9a947e75da9d14362e1760f1a7b25dbf93",
-      "size": 281736
+      "url": "dist/wled-screen-sync-0.9.138.vplugin",
+      "sha256": "6f0068ec1f73a05cb5e8bd377ff84b09f9e748f77d3300c4dbcd10542d368d8d",
+      "size": 344859
     },
     {
       "id": "youtube",
