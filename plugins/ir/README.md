@@ -7,7 +7,9 @@ from the TV or from the Samsung smart remote's own IR LED.
 
 **Control center card "IR remote":** it shows only the codes you tick under **Card** in the code list (up to seven,
 none at first), and OK on a row sends that code from the TV's IR emitter, once. A row that is not one of your ticked
-codes does nothing.
+codes does nothing. A **macro** on the card is started and then runs on its own, because a macro can take longer than
+the 10 seconds a card has to answer: its row reads "Running…", OK on it while it runs does nothing, and if it fails the
+row reads "Failed" with the reason in the card's note.
 
 Source, tests and the tools that build the data: https://github.com/sSpeaker/vetro-ir
 
@@ -20,14 +22,19 @@ symbol (drawn as an icon, the same on every phone), shape (rounded, square, roun
 TV or from the smart remote. "Add all saved codes" fills the free cells. Up to 20 remotes of 150 buttons.
 
 A button can **repeat while it is held** (for volume or channels; off by default): it is sent again once the TV has
-answered the send before, not sooner than 450 ms after the press. A tap stays one send.
+answered the send before, not sooner than 450 ms after the press. A tap stays one send. A hold ends after 60 sends, or
+when the page goes to the background or loses focus.
 
 ## Macros
 
 A saved code of the kind **Macro** sends up to 12 of your saved codes one after another, each followed by its own
 pause (0 to 5 seconds). It is a code like any other: put it on a remote's button or on the Control center card, send it
 by name from another device, from the TV or from the smart remote. It stops at the first step that fails and says
-which one. A macro cannot hold another macro, macros run one at a time, and a held button never repeats one.
+which one. A macro cannot hold another macro (refused when it is saved, imported or run), and a held button never
+repeats one. Macros run one at a time, and a macro that is running or waiting its turn is not started a second time,
+so a second press cannot undo the first. A request that runs a macro answers when it has finished (up to about a
+minute); the Control center card is the exception, above. **Switching the Shard off** ends a macro between its steps and
+drops everything that is queued: nothing is sent after it.
 
 ## A remote as an app on a phone
 

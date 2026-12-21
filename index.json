@@ -133,8 +133,8 @@
         "exec"
       ],
       "url": "dist/ir-0.16.0.vplugin",
-      "sha256": "27399f0fc7a59269a43f670c5b34d07c427d49a5827c59905a8e028534d88892",
-      "size": 344765,
+      "sha256": "246b5645476c966a4a6f3126c68816e6f7792018c824402b37c0d8d6975561cd",
+      "size": 350608,
       "controlCenter": {
         "label": "IR remote"
       }
