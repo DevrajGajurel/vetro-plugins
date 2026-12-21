@@ -58,7 +58,7 @@ function tinyPng() {
     const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(1, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 6;
     return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.from([0, 255, 0, 0, 255]))), chunk('IEND', Buffer.alloc(0))]);
 }
-const COMMAND = /^command -v dotnet >\/dev\/null 2>&1 \|\| \{ echo missing; exit 0; \}; P=[^ ]+\/pid; if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null && ! \[ \$P -ot [^ ]+\/ncoverlay\.dll \]; then echo running; else if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null; then kill \$\(cat \$P\); sleep 1; fi; \( N=; nice -n -10 true >\/dev\/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 \$N dotnet [^ ;&|`$"']+\/ncoverlay\.dll --scenes [^ ;&|`$"']+\/job\.json >\/dev\/null 2>&1 & echo \$! > \$P \); sleep 1; if kill -0 \$\(cat \$P\) 2>\/dev\/null; then echo started; else echo failed; fi; fi$/;
+const COMMAND = /^command -v dotnet >\/dev\/null 2>&1 \|\| \{ echo missing; exit 0; \}; P=[^ ]+\/pid; if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null && ! \[ \$P -ot [^ ]+\/ncoverlay\.dll \]; then echo running; else if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null; then kill \$\(cat \$P\); sleep 1; fi; rm -f [^ ]+\/state\.txt; \( N=; nice -n -10 true >\/dev\/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 \$N dotnet [^ ;&|`$"']+\/ncoverlay\.dll --scenes [^ ;&|`$"']+\/job\.json >\/dev\/null 2>&1 & echo \$! > \$P \); sleep 1; if kill -0 \$\(cat \$P\) 2>\/dev\/null; then echo started; else echo failed; fi; fi$/;
 
 test('mode overlay is a known mode in rules and in the self-description', async () => {
     assert.ok(rules.MODES.overlay);
@@ -500,6 +500,11 @@ test('a helper that does not come up: the notification goes out as a banner', as
             const queued = JSON.parse(fs.readFileSync(path.join(tmp, 'q.json'), 'utf8'));
             assert.ok(JSON.stringify(queued).includes(sent.id), stdout);
             assert.equal((await call(shard, 'POST', 'notify', {message: 'n', open: false})).json.effective.mode, 'banner', stdout);
+            for (const mode of ['ticker', 'glass', 'panel', 'overlay']) {   // a named bar look too
+                const answer = (await call(shard, 'POST', 'notify', {message: 'x ' + mode, mode, open: false})).json;
+                assert.equal(answer.effective.mode, 'banner', stdout + ' ' + mode);
+                assert.notEqual(answer.status, 'failed', stdout + ' ' + mode);
+            }
         } finally { shard.stop(); }
     }
 });

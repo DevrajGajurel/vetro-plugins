@@ -203,8 +203,8 @@
         "exec"
       ],
       "url": "dist/notification-center-0.37.5.vplugin",
-      "sha256": "350e659331f009c3054ac01c511f62cce70f83114ba14b3e037fa152832413ee",
-      "size": 492744
+      "sha256": "7401db9f99cb9796adb59cf8fff8c814fe3173dc5686e225c28f02f0347980dc",
+      "size": 494396
     },
     {
       "id": "prometheus",

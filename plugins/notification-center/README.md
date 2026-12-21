@@ -62,7 +62,7 @@ Two fixed commands: the sound, and the start of the screen helper. Both run as *
 | Command | Why |
 | --- | --- |
 | `paplay --volume=<integer> /usr/share/feedback/sound/operation/<file>.wav` | plays one of the TV's own system sounds when a notification asks for one (`sound`). `<file>` is one of 8 fixed names, the integer is 65536 times the volume you set (10-100 %) times the request's `volume` times 3 (the system sounds are quiet), and nothing else is ever run |
-| a shell line: `command -v dotnet`, `grep` on `/proc/<pid>/cmdline`, `kill`, `sleep 1`, `nice -n -10`, `DOTNET_EnableDiagnostics=0 dotnet <dir>/ncoverlay.dll --scenes <dir>/job.json` | starts the screen helper, or leaves the running one; `<dir>` is `/home/owner/share/tmp/ncoverlay`. No text from a request is in it |
+| a shell line: `command -v dotnet`, `grep` on `/proc/<pid>/cmdline`, `kill`, `sleep 1`, `rm -f <dir>/state.txt`, `nice -n -10`, `DOTNET_EnableDiagnostics=0 dotnet <dir>/ncoverlay.dll --scenes <dir>/job.json` | starts the screen helper, or leaves the running one; `<dir>` is `/home/owner/share/tmp/ncoverlay`. No text from a request is in it |
 
 It runs only when a request has a `sound` (or calls `POST play`), at most once every 0.8 s, with an 8 second timeout. The tests check the exact shape of every command.
 
@@ -71,13 +71,15 @@ It runs only when a request has a `sound` (or calls `POST play`), at most once e
 the pid and the downloaded pictures), `nc-symbols/` (your symbols) and `nc-sounds/` (your sounds). **Remove does not delete these folders.**
 
 **SHA-256 of `ncoverlay.dll`:** `0d6b734322c9e28bcef55bd7c0dc0742a5bfcf048fcadc88f0f2e3fe4e28f4b0`. The folder is writable by others and the DLL runs as root, so before every
-start the Shard checks the copy it carries against this value and rewrites the file on the TV if it differs.
+start the Shard checks the copy it carries against this value and rewrites the file on the TV if it differs. `ncoverlay.runtimeconfig.json`
+next to it is compared by content and rewritten the same way. There is still a short window between writing these files
+and launching them, in which another process able to write to the folder could replace them.
 
 **When it starts.** Only when something has to be drawn. The setting `warmStart` (**off** by default; `POST settings` with
 `{"warmStart": true}`) also starts it 4 s after the Shard and looks again every 30 minutes, so the first notice is not slow.
 
-**If it does not come up** (no `dotnet`, it ends at once, or no sign of life within 15 s), the notification goes out as a native banner,
-and so do the next ones for 5 minutes.
+**If it does not come up** (no `dotnet`, it ends at once, or no sign of life within 15 s, 30 s while its process is still
+starting), the notification goes out as a native banner, and so do the next ones for 5 minutes, whatever `mode` they name.
 
 **Default look.** A request without `mode` is the ticker on a new install and the banner on an updated one (setting `defaultMode`).
 

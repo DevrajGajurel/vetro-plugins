@@ -4,7 +4,7 @@
 
 - The screen helper no longer starts with the Shard unless the new setting `warmStart` is on.
 - An updated install keeps the banner as its default look; the ticker is the default on new installs only.
-- When the helper does not come up, the notification goes out as a banner. Its SHA-256 is checked before every start.
+- When the helper does not come up, notifications go out as banners, also those that name a bar `mode`. Its SHA-256 is checked before every start.
 - The camera video test buttons in System ask for the camera address instead of carrying a fixed one.
 
 ## 0.37.4

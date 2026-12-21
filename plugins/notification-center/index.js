@@ -523,18 +523,20 @@ module.exports = function (ctx) {
 
     function overlayDir() { var d = ctx.overlay && ctx.overlay.dir; return typeof d === 'string' && /^[A-Za-z0-9_:\\\/.-]+$/.test(d) && d.charAt(0) !== '-' ? d : OVERLAY_DIR; }
     // helperPending: what was handed to the helper and not yet confirmed by a fresh state.txt (a short notice may be gone from its lane by then).
-    var helperDownUntil = 0, helperTimer = null, helperPending = [];
+    var helperDownUntil = 0, helperTimer = null, helperPending = [], helperLate = false;
     function overlayAvailable() { return typeof ctx.execute === 'function' && Date.now() >= helperDownUntil; }
     // The helper did not come up: what waits for it goes out as banners, and so do new requests for a while.
     function helperFailed() {
         var waiting = helperPending.splice(0);
+        helperLate = false;
         helperDownUntil = Date.now() + HELPER_RETRY_MS;
         sceneLib.LANES.forEach(function (name) {
             var l = lanes.lanes[name] || { cur: null, queue: [] };
             [lanes.shown[name] || l.cur].concat(l.queue).forEach(function (it) { if (it && it.data.note && waiting.indexOf(it.data.note) === -1) { waiting.push(it.data.note); } });
         });
         laneStop();
-        waiting.forEach(function (note) {
+        // What a healthy helper already had on screen is not sent a second time.
+        waiting.filter(function (note) { return !note.confirmed; }).forEach(function (note) {
             note.mode = 'banner';
             enqueue(note);
             writeQueueFile();
@@ -542,26 +544,42 @@ module.exports = function (ctx) {
             setStatus(note.id, 'queued', 'the bar did not start, shown as a banner');
         });
     }
+    function helperHealthy() {
+        try { return Date.now() - fs.statSync(overlayDir() + '/state.txt').mtime.getTime() <= HELPER_STALE_MS; } catch (e) { return false; }
+    }
+    function helperConfirm() {
+        sceneLib.LANES.forEach(function (name) { var it = lanes.shown[name]; if (it && it.data.note) { it.data.note.confirmed = true; } });
+        helperPending = [];
+        helperLate = false;
+    }
+    function helperSchedule() {
+        if (helperTimer) { return; }
+        helperTimer = setTimeout(helperCheck, ctx.overlay && ctx.overlay.checkMs || HELPER_CHECK_MS);
+        if (helperTimer.unref) { helperTimer.unref(); }
+    }
     function helperCheck() {
-        var age;
+        var pid = '';
         helperTimer = null;
-        try { age = Date.now() - fs.statSync(overlayDir() + '/state.txt').mtime.getTime(); } catch (e) { age = -1; }
-        if (age < 0 || age > HELPER_STALE_MS) { helperFailed(); } else { helperPending = []; }
+        if (helperHealthy()) { helperConfirm(); return; }
+        // Still running: a cold .NET start can take longer, so it gets one more period.
+        try { pid = fs.readFileSync(overlayDir() + '/pid', 'utf8').trim(); } catch (e) { pid = ''; }
+        if (!helperLate && /^[0-9]+$/.test(pid) && fs.existsSync('/proc/' + pid)) { helperLate = true; helperSchedule(); return; }
+        helperFailed();
     }
     function putFile(file, data) {
         var tmp = file + '.' + process.pid + '.' + Date.now().toString(36) + '.tmp';
         try { fs.writeFileSync(tmp, data, { mode: 420, flag: 'wx' }); fs.renameSync(tmp, file); return true; } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { } return false; }
     }
     function overlayInstall() {
-        var dir = overlayDir(), dll = dir + '/ncoverlay.dll', rc = dir + '/ncoverlay.runtimeconfig.json', buf, size = -1, same = false;
+        var dir = overlayDir(), dll = dir + '/ncoverlay.dll', rc = dir + '/ncoverlay.runtimeconfig.json', buf, current = '', same = false;
         try {
             try { fs.mkdirSync(dir); } catch (e) { }
             buf = require('zlib').gunzipSync(new Buffer(fs.readFileSync(path.join(__dirname, 'overlay', 'ncoverlay.dll.b64'), 'ascii'), 'base64'));
             if (require('crypto').createHash('sha256').update(buf).digest('hex') !== OVERLAY_SHA256) { return ''; }
             try { same = fs.readFileSync(dll).toString('base64') === buf.toString('base64'); } catch (e) { same = false; }
             if (!same) { if (!putFile(dll, buf)) { return ''; } }
-            try { size = fs.statSync(rc).size; } catch (e) { size = -1; }
-            if (size !== OVERLAY_RUNTIMECONFIG.length && !putFile(rc, OVERLAY_RUNTIMECONFIG)) { return ''; }
+            try { current = fs.readFileSync(rc, 'utf8'); } catch (e) { current = ''; }
+            if (current !== OVERLAY_RUNTIMECONFIG && !putFile(rc, OVERLAY_RUNTIMECONFIG)) { return ''; }
             return dir;
         } catch (e) { return ''; }
     }
@@ -583,7 +601,7 @@ module.exports = function (ctx) {
         // The file that runs as root is compared with the reviewed one again, and written anew if it differs.
         if (!overlayInstall()) { helperFailed(); return; }
         var cmd = 'command -v dotnet >/dev/null 2>&1 || { echo missing; exit 0; }; P=' + dir + '/pid; if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null && ! [ $P -ot ' + dir + '/ncoverlay.dll ]; then echo running; else ' +
-            'if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null; then kill $(cat $P); sleep 1; fi; ' +
+            'if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null; then kill $(cat $P); sleep 1; fi; rm -f ' + dir + '/state.txt; ' +
             '( N=; nice -n -10 true >/dev/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 $N dotnet ' + dir + '/ncoverlay.dll --scenes ' + dir + '/job.json >/dev/null 2>&1 & echo $! > $P ); sleep 1; if kill -0 $(cat $P) 2>/dev/null; then echo started; else echo failed; fi; fi';
         function done(started) { laneBusy = false; if (started) { laneQuiet = Date.now() + 6000; } }
         laneBusy = true;
@@ -591,10 +609,8 @@ module.exports = function (ctx) {
             var out = str(r && r.stdout);
             done(/started/.test(out));
             if (/missing|failed/.test(out)) { helperFailed(); return; }
-            if (/started|running/.test(out) && !helperTimer) {
-                helperTimer = setTimeout(helperCheck, ctx.overlay && ctx.overlay.checkMs || HELPER_CHECK_MS);
-                if (helperTimer.unref) { helperTimer.unref(); }
-            }
+            if (/running/.test(out) && helperHealthy()) { helperConfirm(); return; }
+            if (/started|running/.test(out)) { helperSchedule(); }
         }
         try { ctx.execute(cmd, 8000).then(answer, function () { done(false); helperFailed(); }); } catch (e) { done(false); helperFailed(); }
     }
@@ -681,7 +697,7 @@ module.exports = function (ctx) {
     }
     function laneStop() {
         clearInterval(laneTimer); laneTimer = null;
-        clearTimeout(helperTimer); helperTimer = null;
+        clearTimeout(helperTimer); helperTimer = null; helperLate = false;
         lanes = sceneLib.create(); laneObj = {};
         try { fs.writeFileSync(overlayDir() + '/job.json', JSON.stringify({ cmd: 'stop' }) + '\n'); } catch (e) { }
     }
@@ -936,7 +952,7 @@ module.exports = function (ctx) {
                 { method: 'POST', path: 'rules/preview', summary: 'Try a rule without saving it: it is used for the next notification of that source (and category) within 30 s.', body: '{source, category?, rule:{mode?, position?, sound?, volume?, duration?, force?}}', returns: '{ok, source, category, rule, seconds}' },
                 { method: 'GET', path: 'profiles', summary: 'The sources (profiles): defaults per sender. Keys are never returned, only hasKey.', returns: '{profiles:{<source>:{enabled,icon,level,mode,position,force,duration,rate,sound,volume,theme,priority,allowSound,allowMode,allowUrgent,categories,hasKey}}, seen:{<source>:{categories,at,opened}}, max}' },
                 { method: 'POST', path: 'profiles', summary: 'Create, change or delete a source.', body: '{source, icon?, level?, mode?, position?, force?, duration?, sound?, volume?, theme?, priority?, allowSound?, allowMode?, allowUrgent? (false = what is set here wins over the request), categories? ({name:{mode?,sound?,volume?,duration?}}), rate? (per minute, 0 = no limit), enabled?, key? ("" clears), genKey? (true returns a new key once), delete?} or {source, opened:true} (the panel opened that sender: not new any more, nothing else changes)', returns: '{ok, source, profile, key?} or {ok, source, opened}' },
-                { method: 'GET', path: 'settings', summary: 'Quiet hours, grouping of repeats and strict mode.', returns: '{settings:{quiet:{enabled,from,to,allow},groupSeconds,strict,soundVolume,oneSound,bannerAsOverlay,soundDelayMs,overlayOpacity,defaultMode,bannerImageAsBar,overlayPosition:"bottom"|"top",overlayMotion,overlayDuration}}' },
+                { method: 'GET', path: 'settings', summary: 'Quiet hours, grouping of repeats and strict mode.', returns: '{settings:{quiet:{enabled,from,to,allow},groupSeconds,strict,soundVolume,oneSound,bannerAsOverlay,soundDelayMs,overlayOpacity,defaultMode,warmStart,bannerImageAsBar,overlayPosition:"bottom"|"top",overlayMotion,overlayDuration}}' },
                 { method: 'POST', path: 'settings', summary: 'Change those settings (send only what changes).', body: '{quiet?:{enabled,from:"22:00",to:"07:00",allow:"alert"|"warn"|"none"}, groupSeconds? (0 = off), strict? (true rejects unknown sources), soundVolume? (10-100 %, the volume of every sound, default 100), oneSound? (a sound name: every notification that has a sound plays this one instead; "" = off, the default), defaultMode? (a mode: the look of a request that names none; default ticker), bannerImageAsBar? (true: a banner with a picture is shown as overlay; default false), bannerAsOverlay? (true: every banner is shown as overlay; both is not changed; default false), soundDelayMs? (0-10000, how long after the request the sound starts, default 3000), overlayOpacity? (20-100 %, how opaque the background of the overlay bar is, default 88)}', returns: '{ok, settings}' },
                 { method: 'GET', path: 'hooks', summary: 'The webhooks (templates that turn any JSON into a notification).', returns: '{hooks:{<name>:{title,message,level,icon,mode,duration,source,sound,volume}}, max, base}' },
                 { method: 'POST', path: 'hooks', summary: 'Create, change or delete a webhook.', body: '{name, message (template), title?, level?, icon?, mode?, duration?, sound? (a sound name), volume? (10-100), source?, delete?}; templates use {{a.b.0.c}} from the posted JSON', returns: '{ok, name, hook, url}' },
@@ -1421,8 +1437,9 @@ module.exports = function (ctx) {
                 }
             }
             var mode = has(MODES, b.mode) ? b.mode : settings.defaultMode;
-            if (!has(MODES, b.mode) && has(BARS, mode) && !overlayAvailable()) { mode = 'banner'; }
             if (mode === 'panel' && cleanAction(b.action)) { mode = 'full'; }
+            // A helper that just failed: every bar look goes out as a banner. Without exec at all, only the requests that name none.
+            if (has(BARS, mode) && (Date.now() < helperDownUntil || (!has(MODES, b.mode) && !overlayAvailable()))) { mode = 'banner'; }
             if (mode === 'banner' && !ruled.mode && overlayAvailable() && (settings.bannerAsOverlay || (settings.bannerImageAsBar && (image || image2) && overlayInstall()))) { mode = 'overlay'; }
             if (useScene) { mode = 'scene'; }
             if (ruled.off) { mode = 'off'; }
