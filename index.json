@@ -173,8 +173,8 @@
       "description": "Football only (ESPN / API-Football): goals, cards, subs, next fixture. For news, weather and civil protection install News. Other sports removed.",
       "permissions": [],
       "url": "dist/match-alerts-1.0.28.vplugin",
-      "sha256": "6ae2c5db179bdce042c157466472efa451e32641aa5167919b29f584a41ab66b",
-      "size": 341161,
+      "sha256": "57f8bfbc5bbb068aa48bbf824d9cb0933f882d36f1a35a914a90f24919336909",
+      "size": 339681,
       "controlCenter": {
         "label": "Desporto"
       }

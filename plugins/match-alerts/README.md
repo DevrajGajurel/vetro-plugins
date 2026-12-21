@@ -38,7 +38,7 @@ without any migration step. The other half is **News** (id `news-alerts`): news,
 - A new club starts with goals on; fine alert categories per club.
 - An alert is retried while the Notification Center is stopped or busy, only while it is still current.
 
-Needs Notification Center 0.37 or later for the drawn layouts.
+Needs Notification Center 0.37 or later for the drawn layouts; with an older one they show as plain banners.
 
 ## Network and permissions
 
