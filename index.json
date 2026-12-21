@@ -347,6 +347,19 @@
       "size": 344993
     },
     {
+      "id": "xinput-pads",
+      "name": "XInput pads",
+      "version": "0.1.2",
+      "author": "mlopezsegura",
+      "description": "Gives the TV's Xbox driver (xpad) the XInput-mode controllers it doesn't know, such as GameSir receivers, after every restart.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/xinput-pads-0.1.2.vplugin",
+      "sha256": "0971e706a840cc52a689ff2193fbec68096eb72af4cc14a6429b035beb78ce94",
+      "size": 31898
+    },
+    {
       "id": "youtube",
       "name": "Ad-free YouTube",
       "version": "0.5.3",
