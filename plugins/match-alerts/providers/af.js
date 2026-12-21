@@ -33,6 +33,7 @@ module.exports = function (env) {
             else { continue; }
             out.push({
                 kind: kind, teamId: String((d.team && d.team.id) || ''),
+                pen: kind === 'goal' && /penalty/i.test(extra),
                 minute: (d.time && d.time.elapsed) ? String(d.time.elapsed) + "'" : '',
                 player: String((d.player && d.player.name) || ''),
                 detail: String((d.assist && d.assist.name) || extra),
