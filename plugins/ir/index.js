@@ -1,7 +1,8 @@
 'use strict';
 // Vetro Shard "IR remote": a code library, a live IR log and a sender, all on the TV's own IR hardware.
-// - Receive: the TV's IR sniffer (/dev/lirc1). While the Shard's page is open, a .NET helper (irtool.dll, source in
-//   helpers/ir/Program.cs of the Vetro catalog, helper/Program.cs of github.com/sSpeaker/vetro-ir) runs as root in its own systemd unit and appends every frame to rx.log; this file reads it.
+// - Receive: the TV's IR sniffer (/dev/lirc1). After Start on the page's IR log, a .NET helper (irtool.dll, source in
+//   helpers/ir/Program.cs of the Vetro catalog, helper/Program.cs of github.com/sSpeaker/vetro-ir) runs as root in
+//   its own systemd unit and appends every frame to rx.log; this file reads it.
 // - Send: the TV's IR emitter (/dev/lirc0) through the same helper, with any carrier frequency.
 // - Optionally an IR sniffer on the network (github.com/sSpeaker/ugreen-switch-cec) adds what it hears to the log.
 // Codes are a protocol and value (protocols.js, IRremoteESP8266 conventions) or raw timings with a carrier.
@@ -19,6 +20,7 @@ var IRP_LIST = require('./irp-protocols.js');
 var path = require('path');
 var crypto = require('crypto');
 var zlib = require('zlib');
+var urlLib = require('url');
 // SHA-256 of irtool.dll, rebuilt from helper/Program.cs (in the catalog: scripts/build-ir-helper.cjs --check)
 var IRTOOL_SHA256 = '038fc2fb6613153bb9bf627196c5f6586e117a497b7faede572995158c8c9310';
 // The virtual remote (ir/remote-ui.js, .css) and My remotes (ir/my-remotes.js, .css) are written as ordinary files
@@ -33,8 +35,15 @@ function buf(s, enc) {
     return (typeof Buffer.from === 'function' && Buffer.from !== Uint8Array.from) ? Buffer.from(s, enc) : new Buffer(s, enc);
 }
 function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+// https.get(url, options, callback) came with Node 10.9: older TVs run Node 4.4, so the address goes in as options.
+function httpsGet(url, headers, onResponse) {
+    var u = urlLib.parse(url);
+    return https.get({ hostname: u.hostname, port: u.port || 443, path: u.path, headers: headers }, onResponse);
+}
 
 var MAX_CODES = 300, MAX_VALUES = 1024, MAX_LOG = 600, DUTY = 33, DEFAULT_HZ = 38000;
+var BODY_MAX = 65536, BODY_BIG = 2 * 1048576;   // a request body; BODY_BIG only where a whole device or library comes in
+var MAX_STEPS = 12, MAX_WAIT = 5000;   // a macro: at most this many codes, and this long a pause (ms) after each
 var KEEPALIVE_MS = 20000;        // the helper stops when the page has not asked for the log for this long
 var ECHO_MS = 900;               // a frame the TV hears this soon after its own send is its own signal
 
@@ -140,8 +149,12 @@ module.exports = function (ctx) {
     var ext = { lastT: -1, offset: null, error: null, fetching: null, at: 0 };
 
     // ---- config ----
+    // Vetro reads config.json on every get(); the codes are checked again only when what it holds has changed.
+    var loaded = null;
+    function signature(c) { return JSON.stringify([c.codes || [], c.sniffer || '', c.remotes || [], c.card || [], c.appKey || '']); }
     function load() {
-        var c = ctx.config.get() || {}, list = [];
+        var c = ctx.config.get() || {}, list = [], sig = signature(c);
+        if (sig === loaded) return;
         (c.codes && c.codes.length ? c.codes : []).forEach(function (x) {
             var e = checkCode(x);
             if (e.code && /^[a-z0-9]{1,12}$/.test(String(x.id || '')) && list.length < MAX_CODES) { e.code.id = String(x.id); list.push(e.code); }
@@ -150,15 +163,22 @@ module.exports = function (ctx) {
         cfg.sniffer = snifferAddress(c.sniffer) || '';
         cfg.remotes = (Array.isArray(c.remotes) ? c.remotes : []).map(cleanRemote).filter(Boolean).slice(0, MAX_REMOTES);
         cfg.card = cleanCard(c.card);
-        var keyless = cfg.remotes.filter(function (r) { return !r.key; });
-        if (keyless.length) { keyless.forEach(function (r) { r.key = crypto.randomBytes(10).toString('hex'); }); c.remotes = cfg.remotes; ctx.config.set(c); }
+        cfg.appKey = /^[0-9a-f]{20}$/.test(String(c.appKey || '')) ? String(c.appKey) : '';
+        var keyless = cfg.remotes.filter(function (r) { return !r.key; }), fresh = keyless.length || (!cfg.appKey && cfg.remotes.length);
+        if (fresh) {
+            keyless.forEach(function (r) { r.key = newKey(); });
+            if (!cfg.appKey) cfg.appKey = newKey();
+            c.remotes = cfg.remotes; c.appKey = cfg.appKey; ctx.config.set(c);
+        }
+        loaded = fresh ? null : sig;
     }
     var rev = Date.now();                     // changes with every save: the page reloads the library when it differs
     function save() {
         rev++;
         var c = ctx.config.get() || {};
-        c.codes = cfg.codes; c.sniffer = cfg.sniffer; c.remotes = cfg.remotes; c.card = cfg.card;
+        c.codes = cfg.codes; c.sniffer = cfg.sniffer; c.remotes = cfg.remotes; c.card = cfg.card; c.appKey = cfg.appKey;
         ctx.config.set(c);
+        loaded = null;
     }
     // ---- the Control center card: only the codes the user put on it (at most 7), in their order ----
     var CARD_MAX = 7;
@@ -189,9 +209,11 @@ module.exports = function (ctx) {
             if (x === null || y === null || w === null || h === null || x + w > cols) return;
             var clash = out.buttons.some(function (o) { return x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h; });
             if (clash) return;
-            out.buttons.push({ x: x, y: y, w: w, h: h, shape: SHAPES.indexOf(b.shape) >= 0 ? b.shape : 'rounded',
+            var nb = { x: x, y: y, w: w, h: h, shape: SHAPES.indexOf(b.shape) >= 0 ? b.shape : 'rounded',
                 color: COLOURS.indexOf(b.color) >= 0 ? b.color : '', label: text(b.label, 24), glyph: text(b.glyph, 4),
-                code: /^[a-z0-9]{1,12}$/.test(String(b.code || '')) ? String(b.code) : '', via: VIAS.indexOf(b.via) >= 0 ? b.via : '' });
+                code: /^[a-z0-9]{1,12}$/.test(String(b.code || '')) ? String(b.code) : '', via: VIAS.indexOf(b.via) >= 0 ? b.via : '' };
+            if (b.hold === true) nb.hold = true;              // sends again and again while the key is held
+            out.buttons.push(nb);
         });
         return out;
     }
@@ -215,6 +237,16 @@ module.exports = function (ctx) {
             try { params = cleanParams(entry, x.params); irp.render(entry.irp, params); } catch (e) { return { error: e.message }; }
             return { code: { name: name, proto: 'IRP', irp: entry.name, params: params, hz: cleanHz(x.hz, info ? info.hz : DEFAULT_HZ), times: cleanTimes(x.times, 1) } };
         }
+        if (proto === 'MACRO') {
+            var given = Array.isArray(x.steps) ? x.steps : [], steps = [];
+            if (given.length > MAX_STEPS) return { error: 'a macro has at most ' + MAX_STEPS + ' steps' };
+            given.forEach(function (s) {
+                var id = String(s && s.id || '');
+                if (/^[a-z0-9]{1,12}$/.test(id)) steps.push({ id: id, wait: int(s.wait, 0, MAX_WAIT) || 0 });
+            });
+            if (!steps.length) return { error: 'a macro needs at least one code' };
+            return { code: { name: name, proto: 'MACRO', steps: steps, hz: 0, times: 1 } };
+        }
         var p = protoInfo(proto);
         if (!p) return { error: 'unknown protocol ' + proto };
         var bits = +x.bits || p.bits[0], value = String(x.value || '').trim().toUpperCase().replace(/^0X/, '').replace(/^0+(?=.)/, '');
@@ -232,6 +264,7 @@ module.exports = function (ctx) {
     }
     function sameCode(a, b) {
         if (a.proto !== b.proto) return false;
+        if (a.proto === 'MACRO') return JSON.stringify(a.steps) === JSON.stringify(b.steps);
         if (a.proto === 'IRP') return a.irp === b.irp && sameParams(a.params, b.params) && sameParams(b.params, a.params);
         if (a.proto === 'RAW') return a.hz === b.hz && sameRaw(a.raw, b.raw);
         return a.value === b.value && a.bits === b.bits;
@@ -249,6 +282,7 @@ module.exports = function (ctx) {
             if (/^[a-z0-9]{4,}$/.test(id) && !find(id)) return id;
         }
     }
+    function newKey() { return crypto.randomBytes(10).toString('hex'); }      // the secret in a phone page's address
     function newRemoteId() {
         for (;;) {
             var id = 'r' + Math.random().toString(36).slice(2, 9);
@@ -356,6 +390,7 @@ module.exports = function (ctx) {
     function stopListening() { try { fs.unlinkSync(ON); } catch (e) { /* not running */ } }
     function receiverState() {
         if (beatAge() < 6000) return { state: 'listening' };
+        if (!fs.existsSync(ON)) return { state: 'stopped' };        // paused: not "starting", however recent the start
         if (startError) return { state: 'error', note: startError };
         if (Date.now() - lastStart < 8000) return { state: 'starting' };
         return { state: 'stopped' };
@@ -414,7 +449,7 @@ module.exports = function (ctx) {
             var done = false;
             function fail(msg) { if (!done) { done = true; reject(new Error(msg)); } }
             if (!allowed(url)) return fail('refused to fetch ' + String(url).slice(0, 80));
-            var req = https.get(url, { headers: { 'User-Agent': 'vetro-ir-shard', Accept: 'application/vnd.github+json' } }, function (res) {
+            var req = httpsGet(url, { 'User-Agent': 'vetro-ir-shard', Accept: 'application/vnd.github+json' }, function (res) {
                 if (res.statusCode !== 200) { res.resume(); return fail('GitHub answered ' + res.statusCode); }
                 var chunks = [], size = 0;
                 res.on('data', function (d) { size += d.length; if (size > maxBytes) { req.abort(); fail('too large'); } else chunks.push(d); });
@@ -658,20 +693,16 @@ module.exports = function (ctx) {
     var CAT_TSV = DATA + '/hm-catalog.tsv', XI_FILE = DATA + '/xiaomi.jsonl', XI_INDEX = DATA + '/xiaomi-index.json';
     var hmCat = { rows: null };
     var packs = { state: null, note: '', got: 0, total: 0, current: '' }, packReq = null;
-    // Every download goes to one of these, over https: the README names them. A redirect elsewhere is refused.
+    // Every download goes to one of these, over https: the README names them. Redirects are not followed.
     var HOSTS = ['raw.githubusercontent.com', 'api.github.com'];
     function allowed(url) {
         var m = /^https:\/\/([^\/:?#]+)(:443)?\//.exec(String(url));
         return !!m && HOSTS.indexOf(m[1].toLowerCase()) >= 0;
     }
-    function download(url, file, hops) {
+    function download(url, file) {
         return new Promise(function (resolve, reject) {
             if (!allowed(url)) return reject(new Error('refused to download from ' + String(url).slice(0, 80)));
-            var req = packReq = https.get(url, { headers: { 'User-Agent': 'vetro-ir-shard' } }, function (res) {
-                if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops || 0) < 5) {
-                    res.resume();
-                    return download(res.headers.location, file, (hops || 0) + 1).then(resolve, reject);
-                }
+            var req = packReq = httpsGet(url, { 'User-Agent': 'vetro-ir-shard' }, function (res) {
                 if (res.statusCode !== 200) { res.resume(); return reject(new Error('download answered ' + res.statusCode)); }
                 var out = fs.createWriteStream(file);
                 res.on('data', function (d) { packs.got += d.length; });
@@ -848,10 +879,31 @@ module.exports = function (ctx) {
                     }
                 }
             }
-            dbSearch(ix, q, '').forEach(function (d) { d.src = srcOf(d.path) === 'irdb' ? 'irdb' : 'Flipper-IRDB'; out.push(d); });
-            xiFind(words, 100).forEach(function (d) { out.push(d); });
-            return { results: out.slice(0, 450), catalog: catState() };
+            // Flipper-IRDB and irdb are one sorted list: take each one's own first matches, so neither hides the other
+            var fl = 0, id = 0;
+            for (i = 0; i < ix.files.length && (fl < 300 || id < 300); i++) {
+                var isIrdb = ix.files[i].indexOf('irdb:') === 0;
+                if (isIrdb ? id >= 300 : fl >= 300) continue;
+                var hay = ix.files[i].toLowerCase().replace(/_/g, ' ');
+                if (!words.every(function (w) { return hay.indexOf(w) >= 0; })) continue;
+                var d = describe(ix.files[i]);
+                d.src = isIrdb ? 'irdb' : 'Flipper-IRDB';
+                out.push(d);
+                if (isIrdb) id++; else fl++;
+            }
+            xiFind(words, 300).forEach(function (x) { out.push(x); });
+            return { results: share(out, 450), catalog: catState() };
         });
+    }
+    // At most max rows, in their order, every database (r.src) getting its share: a small one is shown whole.
+    function share(rows, max) {
+        var bySrc = {}, quota = {}, left = max;
+        rows.forEach(function (r) { bySrc[r.src] = (bySrc[r.src] || 0) + 1; });
+        var srcs = Object.keys(bySrc);
+        srcs.sort(function (a, b) { return bySrc[a] - bySrc[b]; }).forEach(function (k, i) {
+            quota[k] = Math.min(bySrc[k], Math.floor(left / (srcs.length - i))); left -= quota[k];
+        });
+        return rows.filter(function (r) { if (quota[r.src] > 0) { quota[r.src]--; return true; } return false; });
     }
     // 'harmony-id:<id>' -> the device's file path, through its brand's model list
     function hmPathOfId(path) {
@@ -878,9 +930,9 @@ module.exports = function (ctx) {
         return r.name + ks.map(function (k) { return ' ' + k + '=' + r.params[k]; }).join('');
     }
     function loadCodeRefs() {
-        var st = fs.statSync(CODE_REFS);
-        if (codeRefs && codeRefs.mtime === st.mtimeMs) return codeRefs;
-        var m = { mtime: st.mtimeMs, h: [], f: [], i: [], x: [] };
+        var at = fs.statSync(CODE_REFS).mtime.getTime();
+        if (codeRefs && codeRefs.mtime === at) return codeRefs;
+        var m = { mtime: at, h: [], f: [], i: [], x: [] };
         fs.readFileSync(CODE_REFS, 'utf8').split('\n').forEach(function (l) {
             var p = l.split('\t');
             if (p.length === 3 && m[p[0]]) m[p[0]][+p[1]] = p[2];
@@ -942,17 +994,12 @@ module.exports = function (ctx) {
             });
             var brands = Object.keys(per).sort(function (a, b) { return per[b] - per[a]; }).slice(0, 8).map(function (k) {
                 var name = k; out.some(function (r) { if (r.brand.toLowerCase() === k) { name = r.brand; return true; } return false; });
-                return { brand: name, count: per[k] };
+                return { brand: name || '(no brand)', count: per[k] };
             });
             var exact = out.filter(function (r) { return r.exact; }).length;
             // every database gets its share of the 450 rows, in the order above
-            var bySrc = {}, quota = {}, pick = [];
+            var bySrc = {}, pick = share(out, 450);
             out.forEach(function (r) { bySrc[r.src] = (bySrc[r.src] || 0) + 1; });
-            var srcs = Object.keys(bySrc), left = 450;
-            srcs.sort(function (a, b) { return bySrc[a] - bySrc[b]; }).forEach(function (k, i) {
-                quota[k] = Math.min(bySrc[k], Math.floor(left / (srcs.length - i))); left -= quota[k];
-            });
-            out.forEach(function (r) { if (quota[r.src] > 0) { quota[r.src]--; pick.push(r); } });
             return { index: true, code: tries[0].name + ' ' + paramText(tries[0].params), exact: exact, total: out.length, brands: brands,
                 hidden: hmOff, sources: bySrc, results: pick, catalog: catState() };
         });
@@ -1014,10 +1061,14 @@ module.exports = function (ctx) {
     }
 
     // ---- send ----
-    var sending = Promise.resolve();
+    // life goes up at every stop(): a send or a macro step that was queued or waiting before it does not run after it.
+    // It is a count, not a flag, so start() has nothing to reset.
+    var sending = Promise.resolve(), life = 0, STOPPED = 'The Shard was stopped';
     function sendRaw(raw, hz) {
         hz = cleanHz(hz);
+        var born = life;
         var job = sending.then(function () {
+            if (born !== life) return { ok: false, note: STOPPED };
             var from = Date.now();
             sends.push({ from: from, to: from + 10000 });
             if (sends.length > 20) sends.shift();
@@ -1041,11 +1092,152 @@ module.exports = function (ctx) {
         var c = what && (what.id || what.name) ? find(what.id || what.name) : null;
         if (!c && what && what.code) { var chk = checkCode(what.code); if (chk.error) return Promise.resolve({ ok: false, note: chk.error }); c = chk.code; }
         if (!c) return Promise.resolve({ ok: false, note: 'unknown code' });
+        return c.proto === 'MACRO' ? runMacro(c, sendOne) : sendOne(c);
+    }
+    function sendOne(c) {
         var raw;
         try { raw = rawOf(c); } catch (e) { return Promise.resolve({ ok: false, note: e.message }); }
         if (raw.length > MAX_VALUES) return Promise.resolve({ ok: false, note: 'too long: ' + raw.length + ' values' });
         return sendRaw(raw, c.hz);
     }
+    // A macro: its codes one after another through one(code), each followed by its pause. It stops at the first
+    // step that fails and says which. Macros run one at a time; one that is running or waiting its turn is not
+    // started a second time (a second press of "everything on" must not switch everything off again).
+    var macros = Promise.resolve(), running = {}, waits = [];
+    function byId(id) { for (var i = 0; i < cfg.codes.length; i++) if (cfg.codes[i].id === id) return cfg.codes[i]; return null; }
+    // Why a macro cannot be saved or run, or '': every step has to be a saved code that is not a macro itself.
+    // checkCode() cannot tell: it looks at one code alone, also while the library is still being read.
+    function macroProblem(m) {
+        for (var k = 0; k < m.steps.length; k++) {
+            var c = byId(m.steps[k].id);
+            if (!c) return 'step ' + (k + 1) + ': its code is not in the library';
+            if (c.proto === 'MACRO') return 'step ' + (k + 1) + ': \u201c' + c.name + '\u201d is a macro, and a macro cannot hold another macro';
+        }
+        return '';
+    }
+    function pause(ms) {                       // ends early when the Shard stops
+        return new Promise(function (go) {
+            var w = { go: go };
+            w.timer = setTimeout(function () { waits.splice(waits.indexOf(w), 1); go(); }, ms);
+            waits.push(w);
+        });
+    }
+    function stopSending() {
+        life++;
+        waits.splice(0).forEach(function (w) { clearTimeout(w.timer); w.go(); });
+    }
+    function runMacro(m, one) {
+        var problem = macroProblem(m), born = life, key = m.id || '';
+        if (problem) return Promise.resolve({ ok: false, note: problem });
+        if (key && running[key]) return Promise.resolve({ ok: false, busy: true, note: '\u201c' + m.name + '\u201d is running already' });
+        if (key) running[key] = 1;
+        var job = macros.then(function () {
+            var chain = Promise.resolve({ ok: true }), sent = 0;
+            m.steps.forEach(function (st, k) {
+                chain = chain.then(function (r) {
+                    if (!r.ok) return r;
+                    if (born !== life) return { ok: false, note: STOPPED };
+                    var c = byId(st.id);
+                    if (!c || c.proto === 'MACRO') return { ok: false, note: 'step ' + (k + 1) + ': its code was removed or changed while the macro ran' };
+                    return one(c).then(function (r2) {
+                        if (!r2.ok) return { ok: false, note: r2.note === STOPPED ? STOPPED : 'step ' + (k + 1) + ' (' + c.name + '): ' + (r2.note || 'failed') };
+                        sent++;
+                        if (!st.wait || k === m.steps.length - 1) return r2;
+                        return pause(st.wait).then(function () { return born === life ? r2 : { ok: false, note: STOPPED }; });
+                    });
+                });
+            });
+            return chain.then(function (r) { return r.ok ? { ok: true, steps: sent } : { ok: false, note: r.note, steps: sent }; });
+        });
+        function done() { if (key) delete running[key]; }
+        job.then(done, done);
+        macros = job.then(function () {}, function () {});
+        return job;
+    }
+
+    // ---- export and import: every code, macro and remote as one JSON text; codes also as a Flipper .ir file ----
+    // The phone addresses (keys) are not exported: an imported remote gets its own.
+    function exportData() {
+        return { format: 'vetro-ir', version: 1, exported: new Date().toISOString(), codes: cfg.codes, card: cfg.card,
+            remotes: cfg.remotes.map(function (r) { return { name: r.name, cols: r.cols, via: r.via, buttons: r.buttons }; }) };
+    }
+    function exportFlipper() {
+        var out = ['Filetype: IR signals file', 'Version: 1'];
+        cfg.codes.forEach(function (c) {
+            var raw;
+            if (c.proto === 'MACRO') return;
+            try { raw = rawOf(c); } catch (e) { return; }
+            out.push('#', 'name: ' + c.name, 'type: raw', 'frequency: ' + cleanHz(c.hz), 'duty_cycle: 0.330000', 'data: ' + raw.join(' '));
+        });
+        return out.join('\n') + '\n';
+    }
+    // { text } (an export of this Shard, or a Flipper .ir file) or { data }: adds what is not here yet.
+    function importData(b) {
+        var text = typeof b.text === 'string' ? b.text : '', data = b.data && typeof b.data === 'object' ? b.data : null;
+        var res = { ok: true, codes: 0, same: 0, remotes: 0, sameRemotes: 0, skipped: [] }, map = {}, signals = {};
+        function signal(c) {                    // the first frame a code sends, or null (a macro, or it cannot be rendered)
+            if (c.proto === 'MACRO') return null;
+            if (c.id && signals[c.id] !== undefined) return signals[c.id];
+            var out = null;
+            try { out = { raw: firstFrame(rawOf(c)), hz: cleanHz(c.hz) }; } catch (e) { out = null; }
+            if (c.id) signals[c.id] = out;
+            return out;
+        }
+        function take(x) {                      // one code into the library: its id there, or null
+            var r = checkCode(x);
+            if (!r.error && r.code.proto === 'MACRO') r.error = macroProblem(r.code);
+            if (r.error || !r.code.name) { res.skipped.push((cleanName(x && x.name) || 'a code') + ': ' + (r.error || 'no name')); return null; }
+            for (var i = 0; i < cfg.codes.length; i++) if (sameCode(cfg.codes[i], r.code)) { res.same++; return cfg.codes[i].id; }
+            // the same signal saved another way (a protocol code here, raw timings in the file): compare what is sent
+            var mine = signal(r.code);
+            if (mine) for (var k = 0; k < cfg.codes.length; k++) {
+                var theirs = signal(cfg.codes[k]);
+                if (theirs && Math.abs(theirs.hz - mine.hz) <= 2500 && sameRaw(theirs.raw, mine.raw)) { res.same++; return cfg.codes[k].id; }
+            }
+            if (cfg.codes.length >= MAX_CODES) { res.skipped.push(r.code.name + ': the library is full'); return null; }
+            var base = r.code.name, n = 2;
+            while (find(r.code.name)) r.code.name = base.slice(0, 36) + ' ' + n++;
+            r.code.id = newId(); cfg.codes.push(r.code); res.codes++;
+            return r.code.id;
+        }
+        if (!data && /^\s*Filetype:\s*IR /i.test(text)) {
+            flipper.parse(text).forEach(function (btn) {
+                var r = flipper.toCode(btn);
+                if (r.error) { res.skipped.push(cleanName(btn.name) + ': ' + r.error); return; }
+                r.code.name = btn.name; r.code.times = 1;
+                take(r.code);
+            });
+            return res;
+        }
+        if (!data) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+        if (!data || data.format !== 'vetro-ir' || !Array.isArray(data.codes)) throw new Error('This is neither an export of this Shard nor a Flipper .ir file');
+        data.codes.forEach(function (x) { if (x && String(x.proto).toUpperCase() !== 'MACRO') map[x.id] = take(x); });
+        data.codes.forEach(function (x) {
+            if (!x || String(x.proto).toUpperCase() !== 'MACRO') return;
+            var steps = (Array.isArray(x.steps) ? x.steps : []).map(function (st) { return { id: map[st && st.id] || '', wait: st && st.wait }; });
+            if (steps.some(function (st) { return !st.id; })) { res.skipped.push(cleanName(x.name) + ': one of its codes could not be added'); return; }
+            map[x.id] = take({ name: x.name, proto: 'MACRO', steps: steps });
+        });
+        (Array.isArray(data.remotes) ? data.remotes : []).forEach(function (x) {
+            if (!x || typeof x !== 'object') return;
+            if (cfg.remotes.length >= MAX_REMOTES) { res.skipped.push(text2(x.name) + ': at most ' + MAX_REMOTES + ' remotes'); return; }
+            var r = cleanRemote({ name: x.name, cols: x.cols, via: x.via, buttons: (Array.isArray(x.buttons) ? x.buttons : []).map(function (btn) {
+                var c = {};
+                Object.keys(btn || {}).forEach(function (k) { c[k] = btn[k]; });
+                c.code = map[c.code] || '';
+                return c;
+            }) });
+            // the very same remote is here already (a backup put back twice): leave it
+            var shape = JSON.stringify([r.cols, r.via, r.buttons]);
+            if (cfg.remotes.some(function (o) { return o.name === r.name && JSON.stringify([o.cols, o.via, o.buttons]) === shape; })) { res.sameRemotes++; return; }
+            var base = r.name, n = 2;
+            while (cfg.remotes.some(function (o) { return o.name === r.name; })) r.name = base.slice(0, 36) + ' ' + n++;
+            r.id = newRemoteId(); r.key = newKey(); cfg.remotes.push(r); res.remotes++;
+        });
+        if (!cfg.appKey && cfg.remotes.length) cfg.appKey = newKey();
+        return res;
+    }
+    function text2(v) { return text(v, 40) || 'a remote'; }
 
     // ---- the Samsung smart remote as a second IR sender ----
     // Its universal-remote slots hold ZipIR code sets (ir/zipir.js). The TV's own Bluetooth service loads them and
@@ -1133,7 +1325,12 @@ module.exports = function (ctx) {
         load();
         var c = what && (what.id || what.name) ? find(what.id || what.name) : null;
         if (!c) return Promise.resolve({ ok: false, note: 'unknown code' });
+        return c.proto === 'MACRO' ? runMacro(c, rcSendOne) : rcSendOne(c);
+    }
+    function rcSendOne(c) {
+        var born = life;
         var job = rcSending.then(function () {
+            if (born !== life) return { ok: false, note: STOPPED };
             return rcState().then(function (st) {
                 if (!st.address) return { ok: false, note: st.note };
                 if (!st.connected) return { ok: false, note: 'The remote is asleep: press any key on it, then send again within a few seconds' };
@@ -1201,10 +1398,14 @@ module.exports = function (ctx) {
         return Buffer.concat([buf('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', alloc(0))]);
     }
     function htmlEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-    function appPage(r) {
-        var names = {};
+    // list: the remotes on the page (one, or all with a tab each); id and key: of the page ('all' for all of them)
+    function appPage(list, id, key, title) {
+        var names = {}, r = { id: id, key: key, name: title };
         cfg.codes.forEach(function (c) { names[c.id] = c.name; });
-        var data = { id: r.id, key: r.key, name: r.name, cols: r.cols, via: r.via, buttons: r.buttons, names: names };
+        var macro = {};
+        cfg.codes.forEach(function (c) { if (c.proto === 'MACRO') macro[c.id] = 1; });
+        var data = { app: id, key: key, names: names, macro: macro,
+            list: list.map(function (x) { return { id: x.id, name: x.name, cols: x.cols, via: x.via, buttons: x.buttons }; }) };
         return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
             '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">' +
             '<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#e9ebf0" media="(prefers-color-scheme: light)">' +
@@ -1227,38 +1428,60 @@ module.exports = function (ctx) {
             '.led{width:9px;height:9px;border-radius:50%;background:#3a0f0d;box-shadow:inset 0 1px 1px rgba(0,0,0,.6);transition:background .05s,box-shadow .05s}' +
             '.led.on{background:var(--led);box-shadow:0 0 10px 3px rgba(255,59,48,.65)}' +
             '.logo{font-size:12px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--logo)}' +
+            '#tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;padding:2px 0 4px;scrollbar-width:none}#tabs::-webkit-scrollbar{display:none}' +
+            '#tabs button{flex:none;padding:8px 14px;border:0;border-radius:999px;background:transparent;color:var(--msg);font:600 13px inherit}' +
+            '#tabs button.on{background:linear-gradient(180deg,var(--key1),var(--key2));color:var(--keytext);box-shadow:inset 0 1px 0 var(--keyhi),0 2px 6px var(--keysh)}' +
             '#g{display:grid;gap:12px}' +
             '#g .mrb{border:0;color:var(--keytext);font-weight:600;font-size:14px;background:linear-gradient(180deg,var(--key1),var(--key2));' +
             'box-shadow:inset 0 1px 0 var(--keyhi),0 3px 0 var(--keysh),0 5px 10px var(--keysh);transition:transform .06s,box-shadow .06s;padding:4px 8px}' +
             '#g .mrb.down{transform:translateY(2px);box-shadow:inset 0 1px 0 var(--keyhi),0 1px 0 var(--keysh),0 2px 4px var(--keysh)}' +
-            '#g .mrb .mrg{font-size:26px}#g .mri{width:28px;height:28px}#g .mrsm{font-size:13px;text-overflow:clip;white-space:normal;-webkit-line-clamp:2;max-width:100%}' +
+            '#g .mrb .mrg{font-size:26px}#g .mri{width:28px;height:28px}#g .mrsm{font-size:13px;line-height:1.25;text-overflow:clip;white-space:normal;-webkit-line-clamp:2;max-width:100%}' +
             '#g .mrc-accent{background:linear-gradient(180deg,#2f63e8,#123bb5);color:#fff}#g .mrc-red{background:linear-gradient(180deg,#e0473d,#a32219);color:#fff}' +
             '#g .mrc-green{background:linear-gradient(180deg,#3fae68,#22713d);color:#fff}#g .mrc-yellow{background:linear-gradient(180deg,#f0cb4a,#c39b17);color:#241a00}' +
             '#g .mrc-purple{background:linear-gradient(180deg,#8a6ae0,#5a3aa8);color:#fff}#g .mrc-gray{background:linear-gradient(180deg,#5b606b,#3c4048);color:#fff}' +
             '#g .mrnone{opacity:.45}' +
             '#back{position:fixed;left:12px;top:12px;padding:8px 14px;border:0;border-radius:999px;background:var(--key1);color:var(--keytext);font:600 13px inherit;box-shadow:0 2px 8px var(--keysh)}' +
             '#m{min-height:1.3em;margin:auto 0 0;padding-top:18px;text-align:center;font-size:12px;color:var(--msg)}#m .ok{color:var(--ok)}#m .err{color:var(--bad)}' +
-            '</style></head><body><div class="rc"><div class="top"><div class="led" id="led"></div><div class="logo">' + htmlEsc(r.name) + '</div></div>' +
+            '</style></head><body><div class="rc"><div class="top"><div class="led" id="led"></div><div class="logo" id="lg">' + htmlEsc(r.name) + '</div></div><div id="tabs" hidden></div>' +
             '<div id="g"></div><p id="m" aria-live="polite"></p></div><button id="back" type="button" hidden>\u2039 Back to the editor</button><script>' + ICONS_JS + ';' +
             // opened from the Shard's page inside the dashboard: a way back
             'if(window.top!==window.self){var bk=document.getElementById("back");bk.hidden=false;bk.onclick=function(){history.back()}}' +
-            'var R=' + JSON.stringify(data).replace(/</g, '\\u003c') + ';' +
+            // A: everything on the page; R: the remote that shows (with the shared names, macros and key)
+            'var A=' + JSON.stringify(data).replace(/</g, '\\u003c') + ',R=null;' +
             'function $(i){return document.getElementById(i)}function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c]})}' +
             'function size(){var w=$("g").clientWidth,c=(w-12*(R.cols-1))/R.cols;$("g").style.gridTemplateColumns="repeat("+R.cols+",1fr)";$("g").style.gridAutoRows=Math.round(Math.min(c,88)*0.82)+"px"}' +
             'function blink(){var l=$("led");l.className="led on";setTimeout(function(){l.className="led"},140)}' +
-            '$("g").onpointerdown=function(e){var t=e.target;while(t&&t!==this&&!t.getAttribute("data-k"))t=t.parentNode;if(t&&t!==this){t.className+=" down";if(navigator.vibrate)navigator.vibrate(12)}};' +
-            'document.onpointerup=document.onpointercancel=function(){[].forEach.call(document.querySelectorAll(".down"),function(b){b.className=b.className.replace(" down","")})};' +
+            // A key set to repeat sends again and again while it is held: the first time 450 ms after the touch, then
+            // as soon as the TV has answered. Letting go stops it, and the click that ends a press that repeated is
+            // not a press of its own (SKIP), however late it comes.
+            'var H=null,SKIP=0;' +
+            '$("g").onpointerdown=function(e){var t=e.target;while(t&&t!==this&&!t.getAttribute("data-k"))t=t.parentNode;if(t&&t!==this){SKIP=0;t.className+=" down";if(navigator.vibrate)navigator.vibrate(12);' +
+            'var k=+t.getAttribute("data-k"),b=R.buttons[k];if(b.hold&&R.names[b.code]&&!R.macro[b.code]){var h=H={k:k,rep:false,n:0};h.timer=setTimeout(function(){if(H===h){h.rep=true;SKIP=1;fire(k,function(){again(h)})}},450)}}};' +
+            // at most 60 sends for one hold; the page going to the background or losing focus lets the key go
+            'function again(h){if(H===h&&++h.n<60)setTimeout(function(){if(H===h)fire(h.k,function(){again(h)})},60)}' +
+            'function letGo(){[].forEach.call(document.querySelectorAll(".down"),function(b){b.className=b.className.replace(" down","")});' +
+            'if(H){clearTimeout(H.timer);H=null}}document.onpointerup=document.onpointercancel=letGo;window.onblur=letGo;window.onpagehide=letGo;' +
+            'document.onvisibilitychange=function(){if(document.hidden)letGo()};$("g").oncontextmenu=function(e){e.preventDefault()};' +
             'function draw(){var h="";R.buttons.forEach(function(b,k){var n=R.names[b.code]||"",t=b.glyph||b.label||n||"?";' +
             'h+="<button type=button class=\\"mrb mr-"+b.shape+(b.color?" mrc-"+b.color:"")+(n?"":" mrnone")+"\\" data-k="+k+" style=\\"grid-column:"+(b.x+1)+" / span "+b.w+";grid-row:"+(b.y+1)+" / span "+b.h+"\\">"+(b.glyph&&irIcon(b.glyph)?irIcon(b.glyph):"<span class=\\"mrl"+(b.glyph?" mrg":"")+(b.w===1&&t.length>4?" mrsm":"")+"\\">"+esc(t)+"</span>")+"</button>"});$("g").innerHTML=h}' +
             'function say(t,c){$("m").innerHTML=c?"<span class="+c+">"+esc(t)+"</span>":esc(t)}' +
-            '$("g").onclick=function(e){var t=e.target;while(t&&t!==this&&!t.getAttribute("data-k"))t=t.parentNode;if(!t||t===this)return;var b=R.buttons[+t.getAttribute("data-k")],n=R.names[b.code];' +
+            '$("g").onclick=function(e){var t=e.target;while(t&&t!==this&&!t.getAttribute("data-k"))t=t.parentNode;if(!t||t===this)return;if(SKIP){SKIP=0;return}fire(+t.getAttribute("data-k"))};' +
+            // one press of key k; then() runs after the TV said it was sent
+            'function fire(k,then){var b=R.buttons[k],n=R.names[b.code];' +
             'if(!n){say("No code on this button","err");return}var via=b.via||R.via;blink();' +
-            'var call=++N,sc=document.createElement("script");say((via==="remote"?"Sending from the smart remote: ":"Sending: ")+n+"\\u2026");W[call]=n;' +
-            'sc.src=R.id+"/press.js?k="+R.key+"&b="+t.getAttribute("data-k")+"&n="+call;sc.onerror=function(){say("The TV did not answer","err")};sc.onload=function(){sc.parentNode.removeChild(sc)};document.body.appendChild(sc)};' +
-            'var N=0,W={};window.irDone=function(k,r){if(r.ok)blink();say(r.ok?W[k]:(r.note||"Failed"),r.ok?"ok":"err")};' +
-            'function fit(){[].forEach.call(document.querySelectorAll("#g .mrl"),function(e){e.style.fontSize="";var f=parseFloat(getComputedStyle(e).fontSize);' +
-            'while((e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)&&f>9){f-=1;e.style.fontSize=f+"px"}})}' +
-            'window.onresize=function(){size();fit()};size();draw();fit();</script></body></html>';
+            'var call=++N,sc=document.createElement("script");say((via==="remote"?"Sending from the smart remote: ":"Sending: ")+n+"\\u2026");W[call]=n;D[call]=then;' +
+            'sc.src=R.id+"/press.js?k="+R.key+"&b="+k+"&n="+call;sc.onerror=function(){delete D[call];say("The TV did not answer","err")};sc.onload=function(){sc.parentNode.removeChild(sc)};document.body.appendChild(sc)}' +
+            'var N=0,W={},D={};window.irDone=function(k,r){var d=D[k];delete D[k];if(r.ok)blink();say(r.ok?W[k]:(r.note||"Failed"),r.ok?"ok":"err");if(d&&r.ok)d()};' +
+            // a label keeps its words whole and gets smaller letters first; only at the smallest size is a word broken
+            'function fit(){[].forEach.call(document.querySelectorAll("#g .mrl"),function(e){e.style.fontSize="";e.style.wordBreak="normal";e.style.overflowWrap="normal";var f=parseFloat(getComputedStyle(e).fontSize);' +
+            'while((e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)&&f>9){f-=1;e.style.fontSize=f+"px"}' +
+            'if(e.scrollWidth>e.clientWidth+1){e.style.wordBreak="";e.style.overflowWrap=""}})}' +
+            'function pick(i){R=A.list[i];R.names=A.names;R.macro=A.macro;R.key=A.key;$("lg").textContent=R.name;' +
+            '[].forEach.call($("tabs").children,function(b,k){b.className=k===i?"on":""});try{localStorage.setItem("ir-tab-"+A.app,R.id)}catch(e){}size();draw();fit();say("")}' +
+            'if(A.list.length>1){$("tabs").hidden=false;$("tabs").innerHTML=A.list.map(function(x,k){return "<button type=button data-t="+k+">"+esc(x.name)+"</button>"}).join("");' +
+            '$("tabs").onclick=function(e){var k=e.target.getAttribute("data-t");if(k!==null)pick(+k)}}' +
+            'var start=0;try{var was=localStorage.getItem("ir-tab-"+A.app);A.list.forEach(function(x,k){if(x.id===was)start=k})}catch(e){}' +
+            'window.onresize=function(){size();fit()};if(A.list.length)pick(start);else say("No remotes yet: make one in the IR remote tab of the Vetro dashboard","err");</script></body></html>';
     }
     // Vetro refuses requests from the sandboxed page (Origin "null") on these addresses, so a key press loads a
     // script instead (no Origin header): GET r/<id>/press.js?k=<key>&b=<button>&n=<call>. The key in the page's
@@ -1266,20 +1489,30 @@ module.exports = function (ctx) {
     function appRoute(req, res, sub) {
         var m = /^r\/([a-z0-9]{1,12})(\.webmanifest|-(180|192|512)\.png|\/press\.js)?$/.exec(sub);
         if (!m) return false;
-        var r = remoteById(m[1]), q = query(req);
-        if (!r) { json(res, { error: 'no such remote' }, 404); return true; }
+        // 'all' is the app with every remote; a remote's own page and that app each have their own key
+        var all = m[1] === 'all', r = all ? null : remoteById(m[1]), q = query(req), press = m[2] === '/press.js';
+        if (all) load();
+        if ((!all && !r) || (all && press)) { json(res, { error: 'no such remote' }, 404); return true; }
         if (m[2] && m[2].indexOf('.png') > 0) {
             res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' });
-            res.end(iconPng(+m[3], appColour(r)));
+            res.end(iconPng(+m[3], all ? '#123bb5' : appColour(r)));
             return true;
         }
-        if (String(q.k || '') !== r.key || !r.key) { json(res, { error: 'This remote\u2019s address is not valid: copy it again from the IR remote page' }, 403); return true; }
-        if (!m[2]) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(appPage(r)); return true; }
+        var key = String(q.k || ''), pageKey = all ? cfg.appKey : r.key;
+        // a key press comes from the remote's own page or from the app with all of them
+        var okKey = !!key && (press ? key === r.key || key === cfg.appKey : key === pageKey);
+        if (!okKey) { json(res, { error: 'This remote\u2019s address is not valid: copy it again from the IR remote page' }, 403); return true; }
+        var title = all ? 'Remotes' : r.name, id = all ? 'all' : r.id;
+        if (!m[2]) {
+            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+            res.end(appPage(all ? cfg.remotes : [r], id, pageKey, title));
+            return true;
+        }
         if (m[2] === '.webmanifest') {
             res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
-            res.end(JSON.stringify({ name: r.name, short_name: r.name.slice(0, 12), start_url: r.id + '?k=' + r.key, scope: './', display: 'standalone',
+            res.end(JSON.stringify({ name: title, short_name: title.slice(0, 12), start_url: id + '?k=' + pageKey, scope: './', display: 'standalone',
                 background_color: '#000000', theme_color: '#000000',   // Android paints its system bars with these
-                icons: [{ src: r.id + '-192.png', sizes: '192x192', type: 'image/png' }, { src: r.id + '-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] }));
+                icons: [{ src: id + '-192.png', sizes: '192x192', type: 'image/png' }, { src: id + '-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] }));
             return true;
         }
         var n = int(q.n, 0, 1e9) || 0, b = r.buttons[int(q.b, 0, MAX_BUTTONS - 1)];
@@ -1330,10 +1563,18 @@ module.exports = function (ctx) {
         '<div class="wide"><div id="mrgrid"></div></div><div id="mrprops"></div><p id="mrmsg" class="msg" aria-live="polite"></p><p id="mrapp" class="note"></p></div>' +
 
         '<div class="panel"><h2>Codes</h2>' +
-        '<p class="note">Send goes out of the TV\'s own IR emitter, so the device has to see the TV. The Control center card "IR remote" shows the codes ticked under Card (up to seven); OK on a row sends that code from the TV. ' +
+        '<p class="note">Send goes out of the TV\'s own IR emitter, so the device has to see the TV. The Control center card "IR remote" shows the codes ticked under Card (up to seven); OK on a row sends that code from the TV, or starts that macro (OK again while it runs does nothing). ' +
         'From another device: <span class="mono">POST send?name=&lt;name&gt;</span> on this Shard\'s address. ' +
         'Remote sends the code from the Samsung smart remote instead (its universal-remote memory, loaded over Bluetooth when the codes change): it reaches devices the TV cannot see. The remote listens only for a few seconds after a key press: press any key on it first. <span class="mono">POST rc/send?name=</span></p>' +
         '<div class="wide"><table id="tb"><tr><td class="muted">Loading&hellip;</td></tr></table></div><p id="tmsg" class="msg" aria-live="polite"></p></div>' +
+
+        '<div class="panel"><h2>Backup and sharing</h2>' +
+        '<p class="note">Export puts every saved code, macro and remote into the box as text: copy it, or save it as a file. The phone addresses of the remotes are not part of it. ' +
+        'Import adds what is in the box to this TV: an export of this Shard, or a Flipper <span class="mono">.ir</span> file. A code that is here already is not added twice.</p>' +
+        '<div class="row"><button id="xexp">Export</button><button id="xflip">Export the codes as Flipper .ir</button><button id="xcopy" class="small">Copy</button><button id="xsave" class="small">Save as a file</button></div>' +
+        '<label class="field"><span>Export or import text</span><textarea id="xtext" spellcheck="false" placeholder="Export fills this box. To import: paste the text here, or read a file into it."></textarea></label>' +
+        '<div class="row"><label class="field"><span>Read a file into the box</span><input type="file" id="xfile" accept=".json,.ir,.txt,application/json,text/plain"></label><button id="ximp" class="primary">Import</button></div>' +
+        '<p id="xmsg" class="msg" aria-live="polite"></p></div>' +
 
         '<div class="panel"><h2>Remote database</h2>' +
         '<p class="note">About 292,000 devices with named buttons in four databases: the <a href="https://github.com/pickysysadmin/logitech-harmony-ir-archive" target="_blank" rel="noopener">Logitech Harmony IR archive</a>, ' +
@@ -1356,8 +1597,8 @@ module.exports = function (ctx) {
         '<div class="panel"><h2 id="fh">Send or save a code</h2>' +
         '<p class="note">One of 219 IRP protocols with its parameters (D device, S subdevice, F function&hellip;; empty = the protocol\'s default), ' +
         'a protocol value as IRremoteESP8266 shows it, or raw timings in microseconds (pulse, space, pulse&hellip;; signs and commas are fine) or Pronto hex. ' +
-        'Learn takes the next code the TV hears: press it, then the key on the remote, pointed at the TV.</p>' +
-        '<div class="row"><label class="field"><span>Kind</span><select id="kind"><option value="IRP">IRP protocol (219)</option><option value="proto">IRremoteESP8266 value (10, like the ESP sniffer)</option><option value="RAW">Raw timings or Pronto</option></select></label>' +
+        'Learn takes the next code the TV hears: press it, then the key on the remote, pointed at the TV. A macro sends several saved codes in a row.</p>' +
+        '<div class="row"><label class="field"><span>Kind</span><select id="kind"><option value="IRP">IRP protocol (219)</option><option value="proto">IRremoteESP8266 value (10, like the ESP sniffer)</option><option value="RAW">Raw timings or Pronto</option><option value="MACRO">Macro: saved codes in a row</option></select></label>' +
         '<label class="field ip" style="flex:1 1 150px"><span>Find a protocol</span><input type="text" id="ipq" autocomplete="off" spellcheck="false" placeholder="e.g. Sony, RC6, Panasonic"></label>' +
         '<label class="field ip" style="flex:2 1 280px"><span id="iplab">Protocol</span><select id="iproto"></select></label></div>' +
         '<div class="row ip" id="iparams"></div><p class="note ip" id="ipnote" style="margin-top:8px"></p>' +
@@ -1366,16 +1607,19 @@ module.exports = function (ctx) {
         '<label class="field pp" style="flex:1 1 180px;max-width:260px"><span>Value (hex)</span><input type="text" id="val" class="mono" placeholder="e.g. 20DF10EF" maxlength="16"></label>' +
         '<label class="field pp"><span>Bits</span><select id="bits"></select></label></div>' +
         '<label class="field rp" style="display:none"><span>Timings</span><textarea id="raw" spellcheck="false" placeholder="9000 -4500 560 -560 560 -1690 &hellip;  or  0000 006D 0022 0002 &hellip;"></textarea></label>' +
-        '<div class="row"><label class="field"><span>Carrier (kHz)</span><input type="number" id="khz" min="20" max="60" step="0.1" style="width:110px"></label>' +
-        '<label class="field"><span>Times</span><input type="number" id="times" min="1" max="10" step="1" style="width:80px"></label>' +
+        '<div class="mp" style="display:none"><div id="mcsteps"></div><div class="row"><button id="mcadd" class="small">Add a step</button></div>' +
+        '<p class="note" style="margin-top:8px">A macro sends saved codes one after another, each followed by its pause (up to 12 steps, 5 seconds each). ' +
+        'It is a code like any other: name it, put it on a remote or on the card, send it by name. It stops at the first step that fails.</p></div>' +
+        '<div class="row"><label class="field nm"><span>Carrier (kHz)</span><input type="number" id="khz" min="20" max="60" step="0.1" style="width:110px"></label>' +
+        '<label class="field nm"><span>Times</span><input type="number" id="times" min="1" max="10" step="1" style="width:80px"></label>' +
         '<label class="field" style="flex:1 1 220px"><span>Name (to save)</span><input type="text" id="name" maxlength="40" placeholder="e.g. Soundbar power"></label></div>' +
-        '<div class="row"><button id="learn">Learn</button><button id="snd">Send now</button><button id="save" class="primary">Save</button><button id="new" style="display:none">New code</button></div>' +
+        '<div class="row"><button id="learn" class="nm">Learn</button><button id="snd">Send now</button><button id="save" class="primary">Save</button><button id="new" style="display:none">New code</button></div>' +
         '<p id="fmsg" class="msg" aria-live="polite"></p></div>' +
 
         '<div class="panel"><h2>IR log</h2>' +
         '<p class="note">After Start: everything the TV\'s IR receiver hears (point any remote at the TV), what the TV sends, and what an IR sniffer on the network hears. ' +
-        'The receiver is off until you press Start and stops 20 seconds after Pause or after the page is closed.</p>' +
-        '<div class="row"><button id="cap" class="primary">Pause</button><button id="clr">Clear view</button>' +
+        'The receiver is off until you press Start; it stops when you press Pause, or 20 seconds after the page is closed.</p>' +
+        '<div class="row"><button id="cap" class="primary">Start</button><button id="clr">Clear view</button>' +
         '<label class="switch"><input type="checkbox" role="switch" id="hr" checked><span>Hide repeats</span></label>' +
         '<label class="switch"><input type="checkbox" role="switch" id="he" checked><span>Hide the TV hearing itself</span></label></div>' +
         '<p id="cst" class="msg muted" aria-live="polite"></p>' +
@@ -1388,21 +1632,21 @@ module.exports = function (ctx) {
         'var C={codes:[],sniffer:""},PR=[],IP=[],REV=0,E={},off=0,cap=false,timer=null,learning=false,cand=null,editing=null;function $(i){return document.getElementById(i)}' +
         'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c]})}' +
         'function j(r){if(!r.ok)return r.json().then(function(d){throw new Error(d.error||d.note||"HTTP "+r.status)},function(){throw new Error("HTTP "+r.status)});return r.json()}' +
-        'function sure(el,text){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was");return true}el.setAttribute("data-sure","1");el.setAttribute("data-was",el.textContent);el.textContent=text;setTimeout(function(){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was")}},4000);return false}' +
-        'function sure(el,text){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was");return true}el.setAttribute("data-sure","1");el.setAttribute("data-was",el.textContent);el.textContent=text;setTimeout(function(){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was")}},4000);return false}function post(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(b||{})}).then(j)}' +
+        'function sure(el,text){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was");return true}el.setAttribute("data-sure","1");el.setAttribute("data-was",el.textContent);el.textContent=text;setTimeout(function(){if(el.getAttribute("data-sure")){el.removeAttribute("data-sure");el.textContent=el.getAttribute("data-was")}},4000);return false}function post(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(b||{})}).then(j).then(function(d){if(d&&d.rev!==undefined&&d.revWas===REV)REV=d.rev;return d})}' +
         'function say(id,t,c){$(id).innerHTML=c?"<span class="+c+">"+esc(t)+"</span>":esc(t)}' +
         'function pinfo(p){for(var i=0;i<PR.length;i++)if(PR[i].proto===p)return PR[i];return null}' +
         'function kHz(hz){return (Math.round(hz/100)/10)+" kHz"}' +
         'function ptext(o){return Object.keys(o||{}).map(function(k){return k+"="+o[k]}).join(" ")}' +
         'function iinfo(n){for(var i=0;i<IP.length;i++)if(IP[i].name===n)return IP[i];return null}' +
-        'function codeText(c){if(c.proto==="IRP")return c.irp+" "+ptext(c.params);return c.proto==="RAW"?"raw, "+c.raw.length+" values":c.proto+" "+c.value+(pinfo(c.proto)&&pinfo(c.proto).bits.length>1?" ("+c.bits+" bits)":"")}' +
+        'function cById(i){for(var k=0;k<C.codes.length;k++)if(C.codes[k].id===i)return C.codes[k];return null}' +
+        'function codeText(c){if(c.proto==="MACRO")return "macro: "+c.steps.map(function(s,k){var x=cById(s.id);return (x?x.name:"(deleted code)")+(s.wait&&k<c.steps.length-1?" \\u00b7 "+(s.wait/1000)+" s":"")}).join(" \\u2192 ");if(c.proto==="IRP")return c.irp+" "+ptext(c.params);return c.proto==="RAW"?"raw, "+c.raw.length+" values":c.proto+" "+c.value+(pinfo(c.proto)&&pinfo(c.proto).bits.length>1?" ("+c.bits+" bits)":"")}' +
         // library
         'function drawCodes(){var card=C.card||[],h="<tr><th title=\\"On the Control center card (up to 7)\\">Card</th><th>Name</th><th>Code</th><th>Carrier</th><th>Times</th><th></th></tr>";' +
-        'C.codes.forEach(function(c,k){var on=card.indexOf(c.id)>=0;h+="<tr><td><input type=checkbox data-cc="+k+(on?" checked":"")+(!on&&card.length>=7?" disabled":"")+" aria-label=\\"On the Control center card\\"></td><td>"+esc(c.name)+"</td><td class=mono>"+esc(codeText(c))+"</td><td>"+kHz(c.hz)+"</td><td>"+c.times+"</td>"+' +
+        'C.codes.forEach(function(c,k){var on=card.indexOf(c.id)>=0;h+="<tr><td><input type=checkbox data-cc="+k+(on?" checked":"")+(!on&&card.length>=7?" disabled":"")+" aria-label=\\"On the Control center card\\"></td><td>"+esc(c.name)+"</td><td class=mono>"+esc(codeText(c))+"</td><td>"+(c.proto==="MACRO"?"":kHz(c.hz))+"</td><td>"+(c.proto==="MACRO"?"":c.times)+"</td>"+' +
         '"<td><button class=small data-u="+k+(k?"":" disabled")+" aria-label=Up>\\u2191</button> <button class=small data-d="+k+(k<C.codes.length-1?"":" disabled")+" aria-label=Down>\\u2193</button> "+' +
         '"<button class=\\"small primary\\" data-s="+k+">Send</button> <button class=small data-r="+k+" title=\\"Send from the Samsung smart remote\\">Remote</button> <button class=small data-e="+k+">Edit</button> <button class=small data-x="+k+">Delete</button></td></tr>"});' +
-        'if(!C.codes.length)h="<tr><td class=muted>No codes yet. Learn one, take one from the log, or type one below.</td></tr>";$("tb").innerHTML=h;if(window.MR)MR.codesChanged()}' +
-        'function loadCfg(){return fetch("config").then(j).then(function(c){C=c;PR=c.protocols;IP=c.irp||[];fillProtos();drawCodes();$("tap").value=c.sniffer||"";if(window.MR)MR.load(c.remotes||[])})}' +
+        'if(!C.codes.length)h="<tr><td class=muted>No codes yet. Learn one, take one from the log, or type one below.</td></tr>";$("tb").innerHTML=h;if($("kind").value==="MACRO")drawSteps();if(window.MR)MR.codesChanged()}' +
+        'function loadCfg(){return fetch("config").then(j).then(function(c){C=c;PR=c.protocols;IP=c.irp||[];fillProtos();drawCodes();$("tap").value=c.sniffer||"";if(window.MR)MR.load(c.remotes||[],c.appKey||"")})}' +
         'function fillProtos(){if($("proto").options.length)return;$("proto").innerHTML=PR.map(function(p){return "<option>"+p.proto+"</option>"}).join("");protoChanged(true);' +
         'ipFill();iprotoChanged(true)}' +
         // the parameter fields of the chosen IRP protocol; keep: values to put in
@@ -1413,13 +1657,26 @@ module.exports = function (ctx) {
         'function protoChanged(dflt){var p=pinfo($("proto").value);$("bits").innerHTML=p.bits.map(function(b){return "<option>"+b+"</option>"}).join("");' +
         'if(dflt!==false){$("khz").value=p.hz/1000;$("times").value=p.times}}' +
         'function kindChanged(){var k=$("kind").value;function show(sel,on){[].forEach.call(document.querySelectorAll(sel),function(e){e.style.display=on?"":"none"})}' +
-        'show(".pp",k==="proto");show(".rp",k==="RAW");show(".ip",k==="IRP");if(k==="IRP")iprotoChanged(true,iparams())}' +
+        'show(".pp",k==="proto");show(".rp",k==="RAW");show(".ip",k==="IRP");show(".mp",k==="MACRO");show(".nm",k!=="MACRO");if(k==="IRP")iprotoChanged(true,iparams());if(k==="MACRO")drawSteps()}' +
+        // a macro's steps: { id of a saved code, wait after it in ms }
+        'var MS=[];function simple(){return C.codes.filter(function(c){return c.proto!=="MACRO"})}' +
+        'function drawSteps(){var l=simple(),h="";MS.forEach(function(s,k){h+="<div class=row><label class=field style=\\"flex:2 1 200px\\"><span>Step "+(k+1)+"</span><select data-mc="+k+">"+(cById(s.id)?"":"<option value=\\"\\">(deleted code)</option>")+' +
+        'l.map(function(c){return "<option value=\\""+esc(c.id)+"\\""+(c.id===s.id?" selected":"")+">"+esc(c.name)+"</option>"}).join("")+"</select></label>"+' +
+        '"<label class=field><span>Then wait (s)</span><input type=number data-mw="+k+" min=0 max=5 step=0.1 value="+(s.wait/1000)+" style=\\"width:110px\\"></label>"+' +
+        '"<button class=small data-mu="+k+(k?"":" disabled")+" aria-label=Up>\\u2191</button><button class=small data-md="+k+(k<MS.length-1?"":" disabled")+" aria-label=Down>\\u2193</button><button class=small data-mx="+k+">Remove</button></div>"});' +
+        '$("mcsteps").innerHTML=h||"<p class=muted>No steps yet: add the first one.</p>";$("mcadd").disabled=MS.length>=12||!l.length}' +
+        '$("mcadd").onclick=function(){var l=simple();if(!l.length)return;MS.push({id:l[0].id,wait:300});drawSteps()};' +
+        '$("mcsteps").oninput=$("mcsteps").onchange=function(e){var a=e.target.getAttribute.bind(e.target),k;if((k=a("data-mc"))!==null)MS[+k].id=e.target.value;if((k=a("data-mw"))!==null)MS[+k].wait=Math.max(0,Math.min(5000,Math.round(+e.target.value*1000)||0))};' +
+        '$("mcsteps").onclick=function(e){var a=e.target.getAttribute.bind(e.target),k,t;if((k=a("data-mx"))!==null){MS.splice(+k,1);drawSteps();return}' +
+        'if((k=a("data-mu"))!==null){k=+k;t=MS[k];MS[k]=MS[k-1];MS[k-1]=t;drawSteps();return}if((k=a("data-md"))!==null){k=+k;t=MS[k];MS[k]=MS[k+1];MS[k+1]=t;drawSteps()}};' +
         'function iparams(){var o={};[].forEach.call(document.querySelectorAll("[data-ip]"),function(e){if(e.value.trim()!=="")o[e.getAttribute("data-ip")]=e.value.trim()});return o}' +
         '$("kind").onchange=function(){kindChanged();if($("kind").value==="RAW"&&!$("khz").value)$("khz").value=38};$("proto").onchange=function(){protoChanged(true)};' +
         'function form(){var c={name:$("name").value,hz:Math.round(+$("khz").value*1000),times:+$("times").value};' +
+        'if($("kind").value==="MACRO"){c.proto="MACRO";c.steps=MS.filter(function(s){return s.id}).map(function(s){return{id:s.id,wait:s.wait}});return c}' +
         'if($("kind").value==="RAW"){c.proto="RAW";c.text=$("raw").value}else if($("kind").value==="IRP"){c.proto="IRP";c.irp=$("iproto").value.trim();c.params=iparams()}' +
         'else{c.proto=$("proto").value;c.value=$("val").value;c.bits=+$("bits").value}return c}' +
-        'function fill(c){$("kind").value=c.proto==="RAW"?"RAW":c.proto==="IRP"?"IRP":"proto";kindChanged();if(c.proto==="RAW"){$("raw").value=c.raw.join(" ")}' +
+        'function fill(c){$("kind").value=c.proto==="RAW"?"RAW":c.proto==="IRP"?"IRP":c.proto==="MACRO"?"MACRO":"proto";kindChanged();' +
+        'if(c.proto==="MACRO"){MS=c.steps.map(function(s){return{id:s.id,wait:s.wait}});drawSteps();if(c.name!=null)$("name").value=c.name;return}if(c.proto==="RAW"){$("raw").value=c.raw.join(" ")}' +
         'else if(c.proto==="IRP"){$("ipq").value="";ipFill();$("iproto").value=c.irp;iprotoChanged(false,c.params)}' +
         'else{$("proto").value=c.proto;protoChanged(false);$("val").value=c.value;$("bits").value=c.bits}' +
         'if(c.hz)$("khz").value=c.hz/1000;else if(c.proto==="IRP")$("khz").value=(iinfo(c.irp)?iinfo(c.irp).hz:38000)/1000;else if(c.proto!=="RAW")$("khz").value=pinfo(c.proto).hz/1000;else $("khz").value=38;' +
@@ -1428,15 +1685,15 @@ module.exports = function (ctx) {
         'function fromEntry(e,name){if(e.irp&&!e.irp.repeat&&iinfo(e.irp.name)&&iinfo(e.irp.name).send)return {proto:"IRP",irp:e.irp.name,params:e.irp.params,name:name};' +
         'if(e.proto&&e.value)return {proto:e.proto,value:e.value,bits:e.bits,name:name};return {proto:"RAW",raw:e.raw,hz:e.hz||38000,times:1,name:name}}' +
         'function setEdit(k){editing=k==null?null:C.codes[k].id;$("fh").textContent=editing?"Edit \\u201c"+C.codes[k].name+"\\u201d":"Send or save a code";$("new").style.display=editing?"":"none";$("save").textContent=editing?"Save changes":"Save"}' +
-        'function move(k,by){var t=C.codes[k];C.codes[k]=C.codes[k+by];C.codes[k+by]=t;drawCodes();post("codes/order",{ids:C.codes.map(function(c){return c.id})}).then(function(c){C.codes=c.codes;drawCodes()})}' +
+        'function move(k,by){var t=C.codes[k];C.codes[k]=C.codes[k+by];C.codes[k+by]=t;drawCodes();post("codes/order",{ids:C.codes.map(function(c){return c.id})}).then(function(c){C.codes=c.codes;drawCodes()})["catch"](function(x){say("tmsg",x.message,"err")})}' +
         '$("tb").onclick=function(e){var a=e.target.getAttribute.bind(e.target),k;' +
-        'if((k=a("data-cc"))!==null){var id=C.codes[+k].id,l=(C.card||[]).filter(function(x){return x!==id});if(e.target.checked)l.push(id);post("codes/card",{ids:l}).then(function(r){C.card=r.card;drawCodes();say("tmsg",r.card.length+" of 7 codes on the Control center card","ok")});return}' +
+        'if((k=a("data-cc"))!==null){var id=C.codes[+k].id,l=(C.card||[]).filter(function(x){return x!==id});if(e.target.checked)l.push(id);post("codes/card",{ids:l}).then(function(r){C.card=r.card;drawCodes();say("tmsg",r.card.length+" of 7 codes on the Control center card","ok")})["catch"](function(x){say("tmsg",x.message,"err");drawCodes()});return}' +
         '' +
         'if((k=a("data-u"))!==null)return move(+k,-1);if((k=a("data-d"))!==null)return move(+k,1);' +
-        'if((k=a("data-r"))!==null){say("tmsg","Sending from the remote\\u2026");post("rc/send",{id:C.codes[+k].id}).then(function(r){say("tmsg",r.ok?"The remote sent \\u201c"+C.codes[+k].name+"\\u201d"+(r.loaded?" (codes loaded into the remote first)":""):(r.note||"Failed"),r.ok?"ok":"err");poll()});return}' +
-        'if((k=a("data-s"))!==null){say("tmsg","Sending\\u2026");post("send",{id:C.codes[+k].id}).then(function(r){say("tmsg",r.ok?"Sent \\u201c"+C.codes[+k].name+"\\u201d":(r.note||"Failed"),r.ok?"ok":"err");poll()});return}' +
+        'if((k=a("data-r"))!==null){say("tmsg","Sending from the remote\\u2026");post("rc/send",{id:C.codes[+k].id}).then(function(r){say("tmsg",r.ok?"The remote sent \\u201c"+C.codes[+k].name+"\\u201d"+(r.loaded?" (codes loaded into the remote first)":""):(r.note||"Failed"),r.ok?"ok":"err");poll()})["catch"](function(x){say("tmsg",x.message,"err")});return}' +
+        'if((k=a("data-s"))!==null){say("tmsg","Sending\\u2026");post("send",{id:C.codes[+k].id}).then(function(r){say("tmsg",r.ok?"Sent \\u201c"+C.codes[+k].name+"\\u201d":(r.note||"Failed"),r.ok?"ok":"err");poll()})["catch"](function(x){say("tmsg",x.message,"err")});return}' +
         'if((k=a("data-e"))!==null){fill(C.codes[+k]);setEdit(+k);$("fh").scrollIntoView({behavior:"smooth"});return}' +
-        'if((k=a("data-x"))!==null&&sure(e.target,"Delete? Click again")){post("codes/delete",{id:C.codes[+k].id}).then(function(c){C.codes=c.codes;drawCodes();if(editing===null)return;setEdit(null)})}};' +
+        'if((k=a("data-x"))!==null&&sure(e.target,"Delete? Click again")){post("codes/delete",{id:C.codes[+k].id}).then(function(c){C.codes=c.codes;drawCodes();if(editing===null)return;setEdit(null)})["catch"](function(x){say("tmsg",x.message,"err")})}};' +
         '$("new").onclick=function(){setEdit(null);$("name").value="";say("fmsg","")};' +
         '$("snd").onclick=function(){say("fmsg","Sending\\u2026");post("send",{code:form()}).then(function(r){say("fmsg",r.ok?"Sent":(r.note||"Failed"),r.ok?"ok":"err");poll()})["catch"](function(e){say("fmsg",e.message,"err")})};' +
         '$("save").onclick=function(){var c=form();if(editing)c.id=editing;post("codes/save",c).then(function(r){if(r.error)throw new Error(r.error);C.codes=r.codes;drawCodes();' +
@@ -1450,13 +1707,13 @@ module.exports = function (ctx) {
         'function addRows(es){var t=$("lt"),box=$("log"),atEnd=box.scrollTop+box.clientHeight>=box.scrollHeight-8;es.forEach(function(e){E[e.seq]=e;' +
         'if(learning&&(e.dir==="in"||e.dir==="ext")&&!e.repeat){if(e.irp||(e.proto&&e.value))learned(e);else if(e.raw&&!cand){cand=e;setTimeout(function(){if(learning&&cand)learned(cand)},1500)}}' +
         'if($("hr").checked&&e.repeat)return;if($("he").checked&&e.dir==="echo")return;var r=t.insertRow(-1);r.className=e.dir+(e.repeat?" rep":"");' +
-        'var pn=e.irp?e.irp.name:(e.proto||(e.raw?"unknown":""));' +
+        'var pn=e.irp?e.irp.name:(e.proto||(e.raw||e.dir==="ext"?"unknown":""));' +
         'r.innerHTML="<td>"+esc(e.time)+"</td><td>"+ARROW[e.dir]+"</td><td"+(e.alts&&e.alts.length?" title=\\"also fits: "+esc(e.alts.join(", "))+"\\"":"")+">"+esc(pn)+(e.repeat?" (repeat)":"")+(e.alts&&e.alts.length?" <span class=muted>+"+e.alts.length+"</span>":"")+"</td>"+' +
         '"<td>"+esc(e.irp?ptext(e.irp.params):(e.raw&&!e.proto?e.raw.length+" values":""))+"</td>"+' +
         '"<td>"+(e.proto&&e.value?esc(e.proto+" "+e.value):"")+"</td>"+' +
         '"<td>"+esc(e.name)+(e.hz?" <span class=muted>"+kHz(e.hz)+"</span>":"")+"</td>"+' +
         '"<td>"+(e.irp||(e.proto&&e.value)||e.raw?"<button class=small data-ls="+e.seq+">Use</button> ":"")+(e.irp&&!e.irp.repeat&&e.raw?"<button class=small data-lf="+e.seq+">Find</button> ":"")+(e.raw?"<button class=small data-lr="+e.seq+">Raw</button>":"")+"</td>"});' +
-        'while(t.rows.length>1501)t.deleteRow(1);if(atEnd)box.scrollTop=box.scrollHeight}' +
+        'while(t.rows.length>1501)t.deleteRow(1);var lo=off-4000;if(lo>0)for(var q in E)if(+q<lo)delete E[q];if(atEnd)box.scrollTop=box.scrollHeight}' +
         'function pronto(raw,hz){var r=raw.slice();if(r.length%2)r.push(40000);var u=Math.round(1e6/(hz*0.241246)),per=u*0.241246;function h(v){v=Math.max(1,Math.min(65535,Math.round(v)));return ("000"+v.toString(16).toUpperCase()).slice(-4)}' +
         'return ["0000",h(u),h(r.length/2),"0000"].concat(r.map(function(v){return h(v/per)})).join(" ")}' +
                 'function findCode(e){$("drem").style.display="none";$("dresw").style.display="";$("dres").innerHTML="";say("dmsg","Looking for devices that send "+e.irp.name+" "+ptext(e.irp.params)+"…");$("dmsg").scrollIntoView({block:"center"});' +
@@ -1465,12 +1722,13 @@ module.exports = function (ctx) {
         'if(!DS.length)h="<tr><td class=muted>No device in the databases sends this code</td></tr>";$("dres").innerHTML=h;' +
         'say("dmsg",d.code+": "+d.exact.toLocaleString()+" devices send this exact code"+(d.brands.length?" ("+d.brands.map(function(b){return b.brand+" "+b.count.toLocaleString()}).join(", ")+")":"")+(d.total>d.exact?"; "+(d.total-d.exact).toLocaleString()+" more have the same device code with other keys":"")+(d.sources?" \u00b7 "+Object.keys(d.sources).map(function(k){return k+" "+d.sources[k].toLocaleString()}).join(", "):"")+(d.total>DS.length?". Showing "+DS.length:"")+(d.hidden?". "+d.hidden.toLocaleString()+" Harmony devices show up once the data packs are downloaded":""))})["catch"](function(x){say("dmsg",x.message,"err")})}' +
 '$("lt").onclick=function(ev){var a=ev.target.getAttribute.bind(ev.target),k,e;' +
+        'if((k=a("data-lf")||a("data-ls")||a("data-lr"))!==null&&!E[k]){say("cst","That row is too old: Clear view and catch the code again","err");return}' +
         'if((k=a("data-lf"))!==null){findCode(E[k]);return}' +
         'if((k=a("data-ls"))!==null){e=E[k];fill(fromEntry(e,e.name||""));setEdit(null);' +
         'say("fmsg","Taken from the log. Name it and Save, or Send now.","ok");$("fh").scrollIntoView({behavior:"smooth"});return}' +
         'if((k=a("data-lr"))!==null){e=E[k];var row=ev.target.parentNode.parentNode,nx=row.nextSibling;if(nx&&nx.className==="rawrow"){nx.parentNode.removeChild(nx);return}' +
         'var r=row.parentNode.insertRow(row.rowIndex+1);r.className="rawrow";r.innerHTML="<td colspan=7 class=raw>"+(e.alts&&e.alts.length?"<span class=muted>Also fits: "+esc(e.alts.join(", "))+"</span><br>":"")+esc(e.raw.join(" "))+"<br><span class=muted>Pronto ("+(e.hz?kHz(e.hz):"38 kHz assumed")+"): </span>"+esc(pronto(e.raw,e.hz||38000))+"</td>"}};' +
-        'function status(d){var st=[],r=d.receiver;if(!cap){$("cst").innerHTML="IR log paused: press Start to listen"+(r.state==="listening"?" (the TV receiver stops within 20 s)":"");return}st.push(r.state==="listening"?"<span class=ok>TV receiver: listening</span>":r.state==="error"?"<span class=err>TV receiver: "+esc(r.note)+"</span>":"TV receiver: "+r.state+(r.state==="starting"?"\\u2026":""));' +
+        'function status(d){var st=[],r=d.receiver;if(!cap){$("cst").innerHTML="IR log paused: press Start to listen"+(r.state==="listening"?" (the TV receiver is stopping)":"");return}st.push(r.state==="listening"?"<span class=ok>TV receiver: listening</span>":r.state==="error"?"<span class=err>TV receiver: "+esc(r.note)+"</span>":"TV receiver: "+r.state+(r.state==="starting"?"\\u2026":""));' +
         'if(C.sniffer)st.push(d.snifferError?"<span class=err>"+esc(d.snifferError)+"</span>":"<span class=ok>sniffer: reading</span>");$("cst").innerHTML=st.join(" \\u00b7 ")}' +
         'function poll(){return fetch("log?from="+off+(cap?"":"&listen=0")).then(j).then(function(d){off=d.next;if(REV&&d.rev!==REV)loadCfg();REV=d.rev;addRows(d.entries);status(d)})["catch"](function(e){$("cst").innerHTML="<span class=err>"+esc(e.message)+"</span>"})}' +
         'function setCap(on){cap=on;$("cap").textContent=on?"Pause":"Start";if(timer){clearInterval(timer);timer=null}if(on){timer=setInterval(poll,700);poll()}else post("log/stop").then(poll)}' +
@@ -1489,14 +1747,14 @@ module.exports = function (ctx) {
         'function brandOf(v){v=v.trim().toLowerCase();for(var i=0;i<BR.length;i++)if(BR[i].name.toLowerCase()===v)return BR[i];return null}' +
         'function dbModels(){var b=brandOf($("dbrand").value),s=$("dsrc").value;if(!b)return;$("dbrand").value=b.name;$("drem").style.display="none";$("dresw").style.display="";say("dmsg","Loading "+b.name+"…");' +
         'fetch("db/models?src="+s+"&brand="+encodeURIComponent(b.name)+"&cat="+encodeURIComponent(s!=="irdb"?$("dcat").value:"")).then(j).then(function(d){if(d.error)throw new Error(d.error);DM=d.models;dbFilter()})["catch"](function(e){say("dmsg",e.message,"err")})}' +
-        'function dbFilter(){var w=$("dq").value.toLowerCase().split(/\s+/).filter(Boolean),all=DM.filter(function(m){var t=(m.title+" "+m.cat).toLowerCase();return w.every(function(x){return t.indexOf(x)>=0})});' +
+        'function dbFilter(){var w=$("dq").value.toLowerCase().split(/\\s+/).filter(Boolean),all=DM.filter(function(m){var t=(m.title+" "+m.cat).toLowerCase();return w.every(function(x){return t.indexOf(x)>=0})});' +
         'DS=all;var fl=$("dsrc").value!=="irdb",h="<tr><th>Model</th>"+(fl?"<th>Category</th>":"")+"<th></th></tr>";' +
         'DS.forEach(function(r,k){h+="<tr><td>"+esc(r.title)+"</td>"+(fl?"<td class=muted>"+esc(r.cat)+"</td>":"")+"<td><button class=small data-do="+k+">Open</button></td></tr>"});' +
         'if(!DS.length)h="<tr><td class=muted>"+(DM.length?"No model matches the filter":"Pick a brand")+"</td></tr>";$("dres").innerHTML=h;' +
         'if(DM.length)say("dmsg",(w.length?n0(all.length)+" of ":"")+n0(DM.length)+" devices of "+DM[0].brand)}' +
-        'function catNote(c){if(!c)return;var b=$("pkb"),f=$("fst");b.hidden=c.state==="ready";if(c.state==="ready"){f.textContent="Searches every database: about 292,000 devices.";return}if(c.state==="missing"){b.innerHTML="<b>The data packs are not downloaded</b><p>Searching Harmony models without a brand, the Xiaomi codes and Find on a log row need them: "+c.total+" MB to download once"+(c.disk?", "+c.disk+" MB on the TV":"")+". Until then the database search covers Flipper-IRDB and irdb only.</p><button id=pkgo class=primary>Download "+c.total+" MB</button>";f.innerHTML="Without the data packs this searches Flipper-IRDB and irdb only. <button id=fbuild class=small>Download "+c.total+" MB</button>";$("pkgo").onclick=catBuild;$("fbuild").onclick=catBuild;return}if(c.state==="error"){b.innerHTML="<b>The data packs could not be downloaded</b><p class=err>"+esc(c.note)+"</p><button id=pkgo class=primary>Try again</button>";f.innerHTML="<span class=err>Data packs: "+esc(c.note)+"</span>";$("pkgo").onclick=catBuild;return}var t="Downloading the data packs: "+c.mb+" of "+c.total+" MB"+(c.current?" ("+esc(c.current)+")":"")+"\u2026";b.innerHTML="<b>Downloading the data packs</b><p>"+t+"</p><progress max="+(c.total||1)+" value="+c.mb+"></progress>";f.textContent=t;setTimeout(catPoll,2000)}' +
-        'function catPoll(){fetch("db/catalog").then(j).then(function(c){catNote(c);if(c.state==="ready"&&$("fq").value.trim())findAll()})}' +
-        'function catBuild(){post("db/catalog").then(catNote)}' +
+        'function catNote(c){if(!c)return;var b=$("pkb"),f=$("fst");b.hidden=c.state==="ready";if(c.state==="ready"){f.textContent="Searches every database: about 292,000 devices.";return}if(c.state==="missing"){b.innerHTML="<b>The data packs are not downloaded</b><p>Searching Harmony models without a brand, the Xiaomi codes and Find on a log row need them: "+c.total+" MB to download once"+(c.disk?", "+c.disk+" MB on the TV":"")+". Until then the database search covers Flipper-IRDB and irdb only.</p><button id=pkgo class=primary>Download "+c.total+" MB</button>";f.innerHTML="Without the data packs this searches Flipper-IRDB and irdb only. <button id=fbuild class=small>Download "+c.total+" MB</button>";$("pkgo").onclick=catBuild;$("fbuild").onclick=catBuild;return}if(c.state==="error"){b.innerHTML="<b>The data packs could not be downloaded</b><p class=err>"+esc(c.note)+"</p><button id=pkgo class=primary>Try again</button>";f.innerHTML="<span class=err>Data packs: "+esc(c.note)+"</span>";$("pkgo").onclick=catBuild;return}var t="Downloading the data packs: "+c.mb+" of "+c.total+" MB"+(c.current?" ("+esc(c.current)+")":"")+"\u2026";b.innerHTML="<b>Downloading the data packs</b><p>"+t+"</p><progress max="+(c.total||1)+" value="+c.mb+"></progress>";f.textContent=t;clearTimeout(CT);CT=setTimeout(catPoll,2000)}' +
+        'var CT=0;function catPoll(){fetch("db/catalog").then(j).then(function(c){catNote(c);if(c.state==="ready"&&$("fq").value.trim())findAll()})}' +
+        'function catBuild(){post("db/catalog").then(catNote)["catch"](function(x){say("dmsg",x.message,"err")})}' +
         'function findAll(){var q=$("fq").value.trim();if(q.length<2){say("dmsg","Type at least two characters");return}$("drem").style.display="none";$("dresw").style.display="";say("dmsg","Searching…");' +
         'fetch("db/find?q="+encodeURIComponent(q)).then(j).then(function(d){if(d.error)throw new Error(d.error);DS=d.results;catNote(d.catalog);' +
         'var h="<tr><th>Database</th><th>Brand</th><th>Model</th><th>Category</th><th></th></tr>";DS.forEach(function(r,k){h+="<tr><td class=muted>"+esc(r.src)+"</td><td>"+esc(r.brand)+"</td><td>"+esc(r.title)+"</td><td class=muted>"+esc(r.cat)+"</td><td><button class=small data-do="+k+">Open</button></td></tr>"});' +
@@ -1512,16 +1770,27 @@ module.exports = function (ctx) {
         'var v=window.VR?VR.render(d.buttons):{html:"",mapped:0};$("dvr").innerHTML=v.html;setView(v.mapped>=4?"remote":"list");$("dmsg").scrollIntoView({block:"start"})})["catch"](function(e){say("dmsg",e.message,"err")})}' +
         'function setView(m){$("dvr").style.display=m==="remote"?"":"none";$("dlist").style.display=m==="list"?"":"none";$("dvR").className=m==="remote"?"small primary":"small";$("dvL").className=m==="list"?"small primary":"small"}' +
         '$("dvR").onclick=function(){setView("remote")};$("dvL").onclick=function(){setView("list")};' +
-        'function dbSend(k){var b=DR.buttons[+k];say("dbmsg","Sending "+b.name+"\u2026");post("send",{code:dbCode(b)}).then(function(r){say("dbmsg",r.ok?"Sent "+b.name:(r.note||"Failed"),r.ok?"ok":"err");poll()})}' +
+        'function dbSend(k){var b=DR.buttons[+k];say("dbmsg","Sending "+b.name+"\u2026");post("send",{code:dbCode(b)}).then(function(r){say("dbmsg",r.ok?"Sent "+b.name:(r.note||"Failed"),r.ok?"ok":"err");poll()})["catch"](function(x){say("dbmsg",x.message,"err")})}' +
         '$("dvr").onclick=function(e){var t=e.target;while(t&&t!==this&&!(t.getAttribute&&t.getAttribute("data-bs")!==null))t=t.parentNode;if(t&&t!==this)dbSend(t.getAttribute("data-bs"))};' +
         '$("dres").onclick=function(e){var k=e.target.getAttribute("data-do");if(k!==null){var t=e.target;while(t&&t.tagName!=="TR")t=t.parentNode;dbOpen(DS[+k],t)}};$("dback").onclick=function(){$("drem").style.display="none";$("dresw").style.display="";if(DROW&&DROW.isConnected)DROW.scrollIntoView({block:"center"})};' +
         'function dbCode(b){var c=JSON.parse(JSON.stringify(b.code));c.name=(DR.title+" "+b.name).slice(0,40);c.times=1;return c}' +
         '$("dbtn").onclick=function(e){var a=e.target.getAttribute.bind(e.target),k;' +
         'if((k=a("data-bs"))!==null){dbSend(k);return}' +
-        'if((k=a("data-ba"))!==null){post("codes/addmany",{codes:[dbCode(DR.buttons[+k])]}).then(function(r){C.codes=r.codes;drawCodes();say("dbmsg",r.added?"Added \u201c"+dbCode(DR.buttons[+k]).name+"\u201d to your codes":(r.skipped[0]||"Not added"),r.added?"ok":"err")})}};' +
+        'if((k=a("data-ba"))!==null){post("codes/addmany",{codes:[dbCode(DR.buttons[+k])]}).then(function(r){C.codes=r.codes;drawCodes();say("dbmsg",r.added?"Added \u201c"+dbCode(DR.buttons[+k]).name+"\u201d to your codes":(r.skipped[0]||"Not added"),r.added?"ok":"err")})["catch"](function(x){say("dbmsg",x.message,"err")})}};' +
         '$("dall").onclick=function(){var list=DR.buttons.filter(function(b){return b.code}).map(dbCode);if(!list.length)return;' +
         'if(!sure(this,"Add "+list.length+" codes? Click again"))return;post("codes/addmany",{codes:list}).then(function(r){C.codes=r.codes;drawCodes();' +
-        'say("dbmsg","Added "+r.added+(r.skipped.length?", skipped "+r.skipped.length+" ("+r.skipped[0]+")":""),r.skipped.length?"err":"ok")})};' +
+        'say("dbmsg","Added "+r.added+(r.skipped.length?", skipped "+r.skipped.length+" ("+r.skipped[0]+")":""),r.skipped.length?"err":"ok")})["catch"](function(x){say("dbmsg",x.message,"err")})};' +
+        // export and import
+        'var XN="ir-remote.json";function xerr(e){say("xmsg",e.message,"err")}' +
+        '$("xexp").onclick=function(){fetch("export").then(j).then(function(d){$("xtext").value=JSON.stringify(d);XN="ir-remote.json";say("xmsg",d.codes.length+" codes and "+d.remotes.length+" remotes are in the box","ok")})["catch"](xerr)};' +
+        '$("xflip").onclick=function(){fetch("export?as=flipper").then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()}).then(function(t){$("xtext").value=t;XN="ir-remote.ir";say("xmsg","The codes are in the box as a Flipper .ir file (macros and remotes are not part of it)","ok")})["catch"](xerr)};' +
+        '$("xcopy").onclick=function(){var t=$("xtext"),ok=false;t.focus();t.select();try{ok=document.execCommand("copy")}catch(e){ok=false}say("xmsg",ok?"Copied":"Select the text in the box and copy it",ok?"ok":"err")};' +
+        // inside the dashboard the page is sandboxed and may not download: the button is for the page opened on its own
+        'if(window.origin==="null")$("xsave").style.display="none";' +
+        '$("xsave").onclick=function(){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([$("xtext").value],{type:"text/plain"}));a.download=XN;document.body.appendChild(a);a.click();a.parentNode.removeChild(a)};' +
+        '$("xfile").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){$("xtext").value=r.result;say("xmsg",f.name+" is in the box: press Import","ok")};r.onerror=function(){say("xmsg","The file could not be read","err")};r.readAsText(f)};' +
+        '$("ximp").onclick=function(){var t=$("xtext").value.trim();if(!t){say("xmsg","Paste an export or a Flipper .ir file into the box first","err");return}say("xmsg","Importing\\u2026");' +
+        'post("import",{text:t}).then(function(r){say("xmsg","Added "+r.codes+" codes and "+r.remotes+" remotes"+(r.same||r.sameRemotes?"; here already: "+r.same+" codes, "+r.sameRemotes+" remotes":"")+(r.skipped.length?"; skipped "+r.skipped.length+" ("+r.skipped[0]+")":""),r.skipped.length?"err":"ok");loadCfg()})["catch"](xerr)};' +
         'window.addEventListener("pagehide",function(){if(cap&&navigator.sendBeacon)navigator.sendBeacon("log/stop")});' +
         'if(window.MR)MR.init({esc:esc,say:say,post:post,codes:function(){return C.codes},sent:function(){poll()},appUrl:function(id){var u=location.href.replace(/\\/plugins\\/ir\\/.*$/,"");return u+"/plugins/ir/api/r/"+id}});' +
         'loadCfg().then(function(){kindChanged();setCap(false);dbIndex(false)});' +
@@ -1531,11 +1800,11 @@ module.exports = function (ctx) {
         res.writeHead(code || 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(body));
     }
-    function readJson(req) {
+    function readJson(req, max) {
         return new Promise(function (resolve, reject) {
             var s = '';
             req.setEncoding('utf8');
-            req.on('data', function (d) { s += d; if (s.length > 65536) { reject(new Error('Body too large')); req.destroy(); } });
+            req.on('data', function (d) { s += d; if (s.length > (max || BODY_MAX)) { reject(new Error('Body too large')); if (req.destroy) req.destroy(); } });
             req.on('end', function () { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(new Error('Invalid JSON')); } });
             req.on('error', reject);
         });
@@ -1560,27 +1829,59 @@ module.exports = function (ctx) {
         }
         return checkCode(x);
     }
-    function publicCfg() { return { codes: cfg.codes, sniffer: cfg.sniffer, remotes: cfg.remotes, card: cfg.card, protocols: ir.info(), irp: irpInfo() }; }
-    function handle(req, res, fn) {
-        readJson(req).then(fn).then(function (r) { json(res, r); }, function (e) { json(res, { ok: false, error: e.message, note: e.message }, 400); });
+    function publicCfg() { return { codes: cfg.codes, sniffer: cfg.sniffer, remotes: cfg.remotes, card: cfg.card, appKey: cfg.appKey, protocols: ir.info(), irp: irpInfo() }; }
+    // An answer carries rev: the page that made the change keeps what it shows, any other page reloads.
+    function handle(req, res, fn, max) {
+        var was = rev;
+        readJson(req, max).then(fn).then(function (r) {
+            if (r && typeof r === 'object' && r.rev === undefined) { r.rev = rev; r.revWas = was; }
+            json(res, r);
+        }, function (e) { json(res, { ok: false, error: e.message, note: e.message }, 400); });
+    }
+
+    // The card's rows: a macro that is running says so, one that failed says why (in the card's note).
+    var cardFailed = {};
+    function cardRows(on) {
+        var note = '';
+        var rows = on.map(function (c) {
+            var bad = cardFailed[c.id];
+            if (bad && !note) note = c.name + ': ' + bad;
+            return { id: c.id, label: c.name, value: running[c.id] ? 'Running\u2026' : bad ? 'Failed' : c.proto === 'MACRO' ? 'Run' : 'Send' };
+        });
+        var out = { title: 'IR remote', rows: rows };
+        if (note) out.note = note;
+        return out;
     }
 
     load();
 
     return {
         start: function () { load(); stopListening(); try { unpack(); } catch (e) { /* reported when the page starts the receiver */ } },
-        stop: function () { stopListening(); if (packReq) { packReq.abort(); packReq = null; } },
+        // stop: the receiver, a running download, and every send or macro that is queued or waiting between steps
+        stop: function () { stopListening(); stopSending(); if (packReq) { packReq.abort(); packReq = null; } },
         status: function () { load(); return { codes: cfg.codes.length, receiver: receiverState().state }; },
         card: function () {
             load();
             var on = cardCodes();
             if (!on.length) return { title: 'IR remote', rows: [{ id: 'none', label: 'No codes on this card', value: '' }], note: 'Tick Card next to up to seven codes in the IR remote tab of the Vetro dashboard' };
-            return { title: 'IR remote', rows: on.map(function (c) { return { id: c.id, label: c.name, value: 'Send' }; }) };
+            return cardRows(on);
         },
         cardSelect: function (rowId) {
             load();
             // only a code the user put on the card
             if (cfg.card.indexOf(String(rowId)) < 0) return Promise.resolve({ ok: true });
+            var c = find(rowId);
+            if (c && c.proto === 'MACRO') {
+                // A macro can take a minute and the card has 10 seconds: it is started and runs on its own. OK on its
+                // row while it runs is ignored. How it ended shows on the row until the next press.
+                if (!running[c.id]) {
+                    delete cardFailed[c.id];
+                    runMacro(c, sendOne).then(function (r) { if (!r.ok && !r.busy) cardFailed[c.id] = r.note || 'failed'; }, function (e) { cardFailed[c.id] = String(e && e.message || e); });
+                }
+                var now = cardRows(cardCodes());
+                return Promise.resolve({ ok: true, note: now.note, rows: now.rows });
+            }
+            delete cardFailed[String(rowId)];
             return send({ id: rowId });
         },
         // GET ui | GET config | POST config {sniffer} | GET log?from=N[&listen=0] | POST log/stop
@@ -1629,6 +1930,12 @@ module.exports = function (ctx) {
                     var c = r.code, old = b.id ? find(b.id) : null;
                     if (b.id && !old) throw new Error('that code is gone');
                     if (!c.name) throw new Error('give it a name');
+                    if (c.proto === 'MACRO') {
+                        var problem = macroProblem(c), user = null;
+                        if (problem) throw new Error(problem);
+                        if (old) cfg.codes.forEach(function (m) { if (m.proto === 'MACRO' && m !== old && m.steps.some(function (st) { return st.id === old.id; })) user = m; });
+                        if (user) throw new Error('this code is a step of the macro \u201c' + user.name + '\u201d, so it cannot become a macro itself');
+                    }
                     var clash = find(c.name);
                     if (clash && clash !== old) throw new Error('"' + c.name + '" is taken');
                     if (old) { c.id = old.id; cfg.codes[cfg.codes.indexOf(old)] = c; }
@@ -1647,6 +1954,7 @@ module.exports = function (ctx) {
                     var added = 0, skipped = [];
                     (b.codes && b.codes.length ? b.codes : []).forEach(function (x) {
                         var r = checkCode(x);
+                        if (!r.error && r.code.proto === 'MACRO') r.error = macroProblem(r.code);
                         if (r.error || !r.code.name) { skipped.push((x && x.name) + ': ' + (r.error || 'no name')); return; }
                         if (cfg.codes.some(function (c) { return sameCode(c, r.code); })) { skipped.push(r.code.name + ': already in your codes'); return; }
                         if (cfg.codes.length >= MAX_CODES) { skipped.push(r.code.name + ': the library is full'); return; }
@@ -1656,7 +1964,7 @@ module.exports = function (ctx) {
                     });
                     save();
                     return { ok: true, added: added, skipped: skipped, codes: cfg.codes };
-                });
+                }, BODY_BIG);                 // a whole device with long raw codes (an air conditioner)
                 return true;
             }
             if (sub === 'db/index' && get) {
@@ -1731,10 +2039,38 @@ module.exports = function (ctx) {
                         if (cfg.remotes.length >= MAX_REMOTES) throw new Error('at most ' + MAX_REMOTES + ' remotes');
                         r.id = newRemoteId(); cfg.remotes.push(r);
                     } else { r.key = cfg.remotes[at].key; cfg.remotes[at] = r; }
-                    if (!r.key) r.key = crypto.randomBytes(10).toString('hex');
+                    if (!r.key) r.key = newKey();
+                    if (!cfg.appKey) cfg.appKey = newKey();
                     save();
-                    return { ok: true, id: r.id, key: r.key };
+                    return { ok: true, id: r.id, key: r.key, appKey: cfg.appKey };
                 });
+                return true;
+            }
+            // a new address for a remote's phone page (or for the app with all of them): the old one stops working
+            if (sub === 'remotes/newkey' && post) {
+                handle(req, res, function (b) {
+                    load();
+                    var id = String(b.id || ''), key = newKey();
+                    if (id === 'all') cfg.appKey = key;
+                    else {
+                        var hit = null;
+                        cfg.remotes.forEach(function (x) { if (x.id === id) hit = x; });
+                        if (!hit) throw new Error('no such remote');
+                        hit.key = key;
+                    }
+                    save();
+                    return { ok: true, id: id, key: key };
+                });
+                return true;
+            }
+            if (sub === 'export' && get) {
+                load();
+                if (query(req).as === 'flipper') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(exportFlipper()); }
+                else json(res, exportData());
+                return true;
+            }
+            if (sub === 'import' && post) {
+                handle(req, res, function (b) { load(); var r = importData(b); save(); return r; }, BODY_BIG);
                 return true;
             }
             if (sub === 'remotes/delete' && post) {
