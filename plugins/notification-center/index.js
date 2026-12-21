@@ -31,10 +31,14 @@ var SOUND_BOOST = 3;
 var SEEN_FILE = '/tmp/notification-center-seen.json', SOUND_WAIT_MS = 10000, SOUND_POLL_MS = 50, MAX_WAITING_SOUNDS = 8;   // at most 8 sounds wait for their banner at once; more are skipped
 // The TV's system sounds a request can choose (the names are the closed list in rules.js).
 var SOUND_FILES = { chime: 'normal_noti.wav', soft: 'select.wav', reward: 'vi_reward.wav', success: 'vi_success.wav', alert: 'vi_fail.wav', rotation: 'p_rotation_fail.wav', open: 'home_open.wav', poweron: 'power_on.wav' };
+// Your own sounds: WAV files uploaded through the panel or POST sound-upload, kept in CUSTOM_DIR on the TV. Only names matching CUSTOM_NAME_RE that are files in that folder can be played.
+var CUSTOM_DIR = '/home/owner/share/tmp/nc-sounds', CUSTOM_NAME_RE = /^[a-z0-9][a-z0-9-]{0,23}$/, MAX_CUSTOM = 12, MAX_WAV_BYTES = 1048576, MAX_WAV_SECONDS = 10;
 var MAX_TITLE = 40, MAX_MESSAGE = 200, MAX_QUEUE = 5, MAX_RECENT = 20, MAX_BODY = 8192, MAX_ICON = 16;
 var DEFAULT_SECONDS = 30, MIN_SECONDS = 5, MAX_SECONDS = 300, MIN_RELAUNCH_MS = 2000, APP_ACTIVE_MS = 3500;
 // The banner service reads the queue from this file, so it needs no network and no Vetro key (it still works with pairing on).
 var QUEUE_FILE = '/tmp/notification-center-queue.json';
+var REPORT_FILE = '/tmp/notification-center-report.json', MAX_REPORTS = 8;   // diagnosis of the banner service
+var REPORT_TEXT = ['stage', 'node', 'fetch', 'webapis', 'postFunction', 'source', 'fileError', 'netError', 'error', 'returned', 'id'];
 var DEFAULT_APP = 'NotifCtr01.NotifCenter';   // the companion app (screen: full-screen card, native banner)
 var SERVICE_APP = 'NotifCtr01.Svc';           // its background service (native banner over the running app, no app switch)
 var LEVELS = { info: 1, ok: 1, warn: 1, alert: 1 };
@@ -54,12 +58,21 @@ module.exports = function (ctx) {
         if (typeof ctx.sound.seenFile === 'string') { seenFile = ctx.sound.seenFile; }
         if (typeof ctx.sound.songScale === 'number') { songScale = ctx.sound.songScale; }
     }
+    var reportFile = typeof ctx.reportFile === 'string' ? ctx.reportFile : REPORT_FILE;   // only a test changes this
+    var serviceReports = [], serviceLaunch = null;   // what the banner service said, and what Vetro answered when asked to start it
     var queue = [];      // active notifications (memory only)
     var recent = [];     // last ones sent, for the page; kept in ctx.config so they survive a restart or an update
     try { var saved = (ctx.config.get() || {}).recent; if (Array.isArray(saved)) { recent = saved.slice(0, MAX_RECENT); } } catch (e) { recent = []; }
     function saveRecent() { try { var c = ctx.config.get() || {}; c.recent = recent; ctx.config.set(c); } catch (e) { /* storage unavailable */ } }
     var seq = 0;
-    var lastOpen = 0, appPoll = 0;   // appPoll: when the app screen last asked for the queue (0 = it is closed)
+    var lastOpen = 0, appPoll = 0;
+    // When the full-screen app last reached this Shard (for the status route): the script nt.js, the queue poll and a picture, and from which address.
+    var appSeen = { ntjs: 0, poll: 0, img: 0, from: '' };
+    function mark(kind, req) {
+        appSeen[kind] = Date.now();
+        try { appSeen.from = str(req && req.socket && req.socket.remoteAddress).replace(/^::ffff:/, '').slice(0, 45); } catch (e) { appSeen.from = ''; }
+    }
+    function ageS(t) { return t ? Math.round((Date.now() - t) / 1000) : null; }   // appPoll: when the app screen last asked for the queue (0 = it is closed)
 
     // Display language of the app screen and the panel: 'en' (default) or 'pt'. The only thing kept in ctx.config.
     function getLang() { var c = ctx.config.get() || {}; return c.lang === 'pt' ? 'pt' : 'en'; }
@@ -118,6 +131,9 @@ module.exports = function (ctx) {
             keys.sort(function (x, y) { return groups[x].at - groups[y].at; }).slice(0, keys.length - MAX_GROUPS).forEach(function (k) { delete groups[k]; });
         }
     }
+    // `app`: the id of an app installed on the TV (for example 9Ur5IzDKqV.TizenYouTube). Its icon is the picture of the notification when the request has no
+    // `image` of its own: Vetro serves it at /apps/icon (the same bounded download as any picture). Only a plain id is accepted.
+    function appIconUrl(v) { var id = str(v); return /^[A-Za-z0-9._-]{1,64}$/.test(id) ? 'http://' + VHOST + ':' + VPORT + '/apps/icon?appId=' + id : ''; }
     function soundVolume(v) { return rules.clampVolume(v); }
     function settingsNow() { return rules.sanitizeSettings(cfgGet().settings, {}); }
     function clean(text, max) {
@@ -133,7 +149,7 @@ module.exports = function (ctx) {
 
     // Asks Vetro to launch the companion app (at most once every 10 s), or its background service (every time: it is
     // headless, so launching it only makes it read the queue and post the banner).
-    function openApp(service) {
+    function openApp(service, id) {
         var now = Date.now();
         if (!service) {
             // The app screen announces itself while it is open (it polls every 2 s and says goodbye when it leaves), so a notification
@@ -147,8 +163,15 @@ module.exports = function (ctx) {
             var rq = http.request({
                 host: VHOST, port: VPORT, path: '/apps/launch', method: 'POST', timeout: 5000,
                 headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
-            }, function (r) { r.resume(); });
-            rq.on('error', function () { /* Vetro busy or app not installed */ });
+            }, function (r) {
+                var answer = '';
+                r.on('data', function (d) { if (answer.length < 300) { answer += d; } });
+                r.on('end', function () {
+                    if (service) { serviceLaunch = { at: now, status: r.statusCode, body: clean(answer, 200) }; }
+                    if (r.statusCode >= 400) { setStatus(id, 'failed', 'could not open the app (http ' + r.statusCode + ')'); }
+                });
+            });
+            rq.on('error', function (e) { if (service) { serviceLaunch = { at: now, error: clean(e && e.message, 200) }; } setStatus(id, 'failed', 'could not reach Vetro'); });
             rq.setTimeout(5000);   // the timeout option alone is ignored before Node 6.8
             rq.on('timeout', function () { rq.destroy(); });
             rq.write(body);
@@ -222,7 +245,7 @@ module.exports = function (ctx) {
     // The sound comes from a closed list and the volume is a clamped integer, so no text from a request ever reaches the command.
     // At most one sound every 0.8 s (a flood of requests cannot make the TV play a flood of sounds).
     function playSound(name, volume) {
-        if (typeof name !== 'string' || !has(SOUND_FILES, name)) { return 'none'; }
+        if (typeof name !== 'string' || !rules.hasSound(name)) { return 'none'; }
         var now = Date.now();
         if (now - soundAt < SOUND_GAP_MS) { return 'skipped'; }
         soundAt = now;
@@ -231,7 +254,7 @@ module.exports = function (ctx) {
     // The only place that runs a command.
     function execSound(name, volume, now) {
         var v = Math.round(65536 * (volume >= 10 && volume <= 100 ? volume : 100) / 100 * settingsNow().soundVolume / 100 * SOUND_BOOST), job;
-        try { job = ctx.execute('paplay --volume=' + v + ' ' + SOUND_DIR + SOUND_FILES[name], 8000); } catch (e) { soundLast = { at: now, ok: false, error: 'exec failed' }; return 'requested'; }
+        try { job = ctx.execute('paplay --volume=' + v + ' ' + (has(SOUND_FILES, name) ? SOUND_DIR + SOUND_FILES[name] : customDir() + '/' + name + '.wav'), 8000); } catch (e) { soundLast = { at: now, ok: false, error: 'exec failed' }; return 'requested'; }
         if (!job || typeof job.then !== 'function') { soundLast = { at: now, ok: false, error: 'exec unavailable' }; return 'requested'; }
         job.then(function (r) {
             soundLast = r && r.exit_code ? { at: now, ok: false, error: 'paplay exit ' + r.exit_code + (r.stderr ? ': ' + str(r.stderr).slice(0, 120) : '') } : { at: now, ok: true };
@@ -289,10 +312,159 @@ module.exports = function (ctx) {
     function cancelSounds() { Object.keys(waitingSounds).forEach(function (id) { var e = waitingSounds[id]; e.done = true; clearTimeout(e.timer); }); waitingSounds = {}; }
     function soundAvailable() { return typeof ctx.execute === 'function'; }
 
+    // ---- your own sounds ----
+    function customDir() { var d = ctx.sound && ctx.sound.dir; return typeof d === 'string' && /^[A-Za-z0-9_:\\\/.-]+$/.test(d) && d.charAt(0) !== '-' ? d : CUSTOM_DIR; }
+    function soundNames() { return Object.keys(rules.SOUNDS).concat(Object.keys(rules.CUSTOM)); }
+    // Keeps rules.CUSTOM in step with the folder: only well-named .wav files, never a name of a built-in sound.
+    function loadCustom() {
+        var list = [];
+        try { list = fs.readdirSync(customDir()); } catch (e) { list = []; }
+        Object.keys(rules.CUSTOM).forEach(function (k) { delete rules.CUSTOM[k]; });
+        list.sort().forEach(function (f) {
+            var m = /^([a-z0-9][a-z0-9-]{0,23})\.wav$/.exec(f);
+            if (m && !has(SOUND_FILES, m[1]) && Object.keys(rules.CUSTOM).length < MAX_CUSTOM) { rules.CUSTOM[m[1]] = 1; }
+        });
+    }
+    // A WAV the TV's paplay can surely play: PCM, 16 bit, mono or stereo, 8-48 kHz, short. Returns {seconds} or null.
+    function wavInfo(b) {
+        if (!b || b.length < 44 || b.length > MAX_WAV_BYTES || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WAVE') { return null; }
+        var pos = 12, fmt = null, dataLen = -1, id, len;
+        while (pos + 8 <= b.length) {
+            id = b.toString('ascii', pos, pos + 4); len = b.readUInt32LE(pos + 4);
+            if (id === 'fmt ' && len >= 16 && pos + 24 <= b.length) { fmt = { f: b.readUInt16LE(pos + 8), ch: b.readUInt16LE(pos + 10), rate: b.readUInt32LE(pos + 12), bits: b.readUInt16LE(pos + 22) }; }
+            else if (id === 'data') { dataLen = Math.min(len, b.length - pos - 8); break; }
+            pos += 8 + len + (len & 1);
+        }
+        if (!fmt || dataLen <= 0 || fmt.f !== 1 || fmt.ch < 1 || fmt.ch > 2 || fmt.bits !== 16 || fmt.rate < 8000 || fmt.rate > 48000) { return null; }
+        var secs = dataLen / (fmt.rate * fmt.ch * 2);
+        return secs <= MAX_WAV_SECONDS ? { seconds: Math.round(secs * 10) / 10 } : null;
+    }
+    function readBinary(req, res, cb, limit) {
+        var chunks = [], n = 0, over = false, max = limit || MAX_WAV_BYTES;
+        req.on('data', function (d) {
+            if (over) { return; }
+            var b = toBuf(d);
+            n += b.length;
+            if (n > max) { over = true; chunks = []; try { sendJson(res, 413, { error: 'request body too large' }); } catch (e) { /* already answered */ } return; }
+            chunks.push(b);
+        });
+        req.on('end', function () {
+            if (over) { return; }
+            try { cb(Buffer.concat(chunks)); } catch (e) { try { sendJson(res, 500, { error: 'internal error' }); } catch (e2) { /* answered */ } }
+        });
+    }
+    function handleSoundUpload(req, res) {
+        var m = /[?&]name=([^&]*)/.exec(String(req.url || '')), name = '';
+        try { name = m ? decodeURIComponent(m[1]) : ''; } catch (e) { name = ''; }
+        if (!CUSTOM_NAME_RE.test(name) || has(SOUND_FILES, name)) { return sendJson(res, 400, { error: 'name: 1-24 characters, a-z, 0-9 and -, and not the name of a built-in sound' }); }
+        if (!has(rules.CUSTOM, name) && Object.keys(rules.CUSTOM).length >= MAX_CUSTOM) { return sendJson(res, 400, { error: 'at most ' + MAX_CUSTOM + ' own sounds: delete one first' }); }
+        readBinary(req, res, function (buf) {
+            var info = wavInfo(buf);
+            if (!info) { return sendJson(res, 400, { error: 'not a WAV the TV can play: PCM 16 bit, mono or stereo, 8-48 kHz, at most ' + MAX_WAV_SECONDS + ' s and 1 MB' }); }
+            var dir = customDir();
+            try { fs.mkdirSync(dir); } catch (e) { /* exists */ }
+            if (!putFile(dir + '/' + name + '.wav', buf)) { return sendJson(res, 500, { error: 'could not save the file' }); }
+            loadCustom();
+            sendJson(res, 200, { ok: true, name: name, seconds: info.seconds });
+        });
+    }
+    function handleSoundDelete(req, res) {
+        readBodyG(req, res, function (raw) {
+            var b;
+            try { b = JSON.parse(raw); } catch (e) { return sendJson(res, 400, { error: 'invalid JSON' }); }
+            var name = rules.isObj(b) ? str(b.name) : '';
+            if (!has(rules.CUSTOM, name)) { return sendJson(res, 404, { error: 'no own sound with that name' }); }
+            try { fs.unlinkSync(customDir() + '/' + name + '.wav'); } catch (e) { /* already gone */ }
+            loadCustom();
+            sendJson(res, 200, { ok: true, deleted: name });
+        });
+    }
+
+    // Same pattern as the queue file: a new name with 'wx', then renamed over the target (never written through a planted symlink).
+    function putFile(file, data) {
+        var tmp = file + '.' + process.pid + '.' + Date.now().toString(36) + '.tmp';
+        try { fs.writeFileSync(tmp, data, { mode: 420, flag: 'wx' }); fs.renameSync(tmp, file); return true; } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* nothing to remove */ } return false; }
+    }
+    function isPng(b) { return b && b.length > 33 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47; }
+
+    // The apps of the TV, for the suggestions of the action button: the panel may only call routes of this Shard.
+    function handleApps(res) {
+        var done = false;
+        function reply(list) { if (!done) { done = true; sendJson(res, 200, { apps: list }); } }
+        try {
+            var rq = http.get({ host: VHOST, port: VPORT, path: '/apps', timeout: 5000 }, function (r) {
+                var s = '';
+                r.setEncoding('utf8');
+                r.on('data', function (d) { s += d; if (s.length > 3000000) { r.destroy(); reply([]); } });
+                r.on('end', function () {
+                    var out = [], i;
+                    try {
+                        var j = JSON.parse(s), list = Array.isArray(j) ? j : (j.apps || []);
+                        for (i = 0; i < list.length && out.length < 250; i++) {
+                            if (list[i] && list[i].show === true && /^[A-Za-z0-9._-]{1,64}$/.test(str(list[i].appId))) { out.push({ appId: str(list[i].appId), name: clean(list[i].name, 60) }); }
+                        }
+                    } catch (e) { out = []; }
+                    reply(out);
+                });
+            });
+            rq.on('error', function () { reply([]); });
+            rq.setTimeout(5000);
+            rq.on('timeout', function () { rq.destroy(); reply([]); });
+        } catch (e) { reply([]); }
+    }
+
     // Installation status for the panel: is the companion app (and its service) installed, is Vetro pairing on, which Shard version.
+    // Only known fields are kept, as short plain text or small numbers.
+    // The banner service reports what it does: while it is alive, the app screen must not post the banners again.
+    // A service that says it failed does not count: after a banner it could not post (until it posts one again), or a queue it could not read
+    // (until it reads it). What it posted, or failed to post, is also kept per notification.
+    var serviceSeenAt = 0, postBroken = false, readBroken = false, servicePosts = [];
+    function serviceHeard(r) {
+        if (r.stage === 'queue-failed') { readBroken = true; }
+        if (r.stage === 'queue') { readBroken = false; }
+        if (r.stage !== 'posted' && r.stage !== 'post-failed') { return; }
+        postBroken = r.stage === 'post-failed';
+        if (!postBroken) { readBroken = false; }
+        servicePosts.push({ id: r.id, ok: !postBroken });
+        if (servicePosts.length > 20) { servicePosts.shift(); }
+    }
+    // Does the banner service post this banner? Then the app screen must not.
+    function serviceHas(id) {
+        var i;
+        for (i = servicePosts.length - 1; i >= 0; i--) { if (servicePosts[i].id === id) { return servicePosts[i].ok; } }
+        return !postBroken && !readBroken && Date.now() - serviceSeenAt < 600000;
+    }
+    function cleanReport(v) {
+        if (!rules.isObj(v) || !str(v.stage)) { return null; }
+        var out = {};
+        REPORT_TEXT.forEach(function (k) { if (has(v, k)) { out[k] = clean(v[k], 200); } });
+        ['count', 'fresh'].forEach(function (k) { if (has(v, k) && num(v[k]) >= 0) { out[k] = num(v[k]); } });
+        return out;
+    }
+    function handleServiceReport(req, res) {
+        readBodyG(req, res, function (raw) {
+            var r;
+            try { r = cleanReport(JSON.parse(raw)); } catch (e) { r = null; }
+            if (!r) { return sendJson(res, 400, { error: 'a JSON object with a stage' }); }
+            r.at = serviceSeenAt = Date.now();
+            serviceHeard(r);
+            serviceReports.push(r);
+            if (serviceReports.length > MAX_REPORTS) { serviceReports.shift(); }
+            sendJson(res, 200, { ok: true });
+        });
+    }
+    // The copy the service leaves in a file, for a TV where it cannot reach the Shard over the network.
+    function fileReport() {
+        try {
+            if (fs.statSync(reportFile).size > 20000) { return null; }
+            var d = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+            return { at: num(d.at) || 0, reports: (Array.isArray(d.reports) ? d.reports.slice(-MAX_REPORTS) : []).map(cleanReport).filter(Boolean) };
+        } catch (e) { return null; }
+    }
     function statusInfo(cb) {
-        var out = { version: '', app: false, appVersion: '', service: false, pairing: 'unknown', handoff: false, sound: soundAvailable() }, left = 2;
+        var out = { version: '', app: false, appVersion: '', service: false, pairing: 'unknown', handoff: false, sound: soundAvailable(), screen: { ntjsAgoS: ageS(appSeen.ntjs), pollAgoS: ageS(appSeen.poll), imgAgoS: ageS(appSeen.img), from: appSeen.from, open: appPoll > 0 && Date.now() - appPoll < APP_ACTIVE_MS } }, left = 2;
         try { out.handoff = fs.existsSync(queueFile); } catch (e) { /* unknown */ }
+        out.serviceDiag = { launch: serviceLaunch, reports: serviceReports, file: fileReport() };
         try { out.version = require('./manifest.json').version; } catch (e) { /* manifest not readable */ }
         function once() { var d = false; return function () { if (!d) { d = true; left -= 1; if (!left) { cb(out); } } }; }
         var d1 = once(), d2 = once();
@@ -338,6 +510,16 @@ module.exports = function (ctx) {
         for (i = 0; i < queue.length; i++) { if (queue[i].id === id) { note = queue[i]; } }
         var kind = /[?&]kind=wallpaper(&|$)/.test(String(req.url || '')) ? 'wallpaper' : 'image', src = note && note[kind], key = id + ':' + kind;
         if (!src) { return sendJson(res, 404, { error: 'no ' + kind + ' for that notification' }); }
+        // A theme wallpaper ("theme:sport", "theme:news") is a small SVG shipped with the Shard: served from the plugin folder, nothing is fetched.
+        var tm = /^theme:(sport|news)$/.exec(String(src));
+        if (tm) {
+            return fs.readFile(path.join(__dirname, 'wallpapers', tm[1] + '.svg'), function (e, buf) {
+                if (e) { return sendJson(res, 404, { ok: false, error: 'theme wallpaper missing' }); }
+                if (info) { return sendJson(res, 200, { ok: true, type: 'image/svg+xml', bytes: buf.length }); }
+                res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
+                res.end(buf);
+            });
+        }
         function out(hit) {
             if (info) { return sendJson(res, 200, { ok: true, type: hit.type, bytes: hit.buf.length }); }
             res.writeHead(200, { 'Content-Type': hit.type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Length': hit.buf.length });
@@ -358,10 +540,11 @@ module.exports = function (ctx) {
         try { ver = require('./manifest.json').version; } catch (e) { /* manifest not readable */ }
         return {
             name: 'notification-center', version: ver, apiVersion: 1,
+            features: ['category', 'status', 'ttl', 'replace', 'policy'],
             base: '/plugins/notification-center/api/',
             auth: 'Same as the rest of Vetro: no key with pairing off; with pairing on, other devices send "Authorization: Bearer <key>". Shards on the same TV call http://127.0.0.1:8099 and need no key.',
-            enums: { level: Object.keys(LEVELS), mode: Object.keys(MODES), sound: Object.keys(rules.SOUNDS) },
-            limits: { title: MAX_TITLE, message: MAX_MESSAGE, queue: MAX_QUEUE, recent: MAX_RECENT, durationSeconds: [MIN_DURATION, MAX_DURATION], queueSeconds: [MIN_SECONDS, MAX_SECONDS], image: '3 MB, png/jpeg/gif/webp/bmp, http(s) URL up to 290 characters', relaunchAfterSeconds: MIN_RELAUNCH_MS / 1000 },
+            enums: { level: Object.keys(LEVELS), mode: Object.keys(MODES), sound: soundNames() },
+            limits: { title: MAX_TITLE, message: MAX_MESSAGE, queue: MAX_QUEUE, recent: MAX_RECENT, durationSeconds: [MIN_DURATION, MAX_DURATION], queueSeconds: [MIN_SECONDS, MAX_SECONDS], image: '3 MB, png/jpeg/gif/webp/bmp, http(s) URL up to 290 characters; per download 8 s without data on a socket and 10 s in total, 3 redirects; 2 downloads at once', relaunchAfterSeconds: MIN_RELAUNCH_MS / 1000 },
             fields: {
                 message: { type: 'string', required: true, max: MAX_MESSAGE, note: 'The text of the notification.' },
                 title: { type: 'string', max: MAX_TITLE },
@@ -370,31 +553,49 @@ module.exports = function (ctx) {
                 duration: { type: 'integer', min: MIN_DURATION, max: MAX_DURATION, default: DEFAULT_DURATION, note: 'Seconds on screen.' },
                 icon: { type: 'string', max: MAX_ICON, note: 'One emoji (or an emoji sequence) in front of the title; default by level. Cut at whole emoji, never in the middle of one.' },
                 image: { type: 'url', note: 'http/https picture under the message on the full-screen card. The Shard fetches it.' },
-                wallpaper: { type: 'url', note: 'http/https full-screen background behind the card. The Shard fetches it.' },
+                app: { type: 'string', note: 'Id of an app installed on the TV (for example 9Ur5IzDKqV.TizenYouTube; GET /apps on Vetro lists them). Its icon is used as the picture when there is no image: the card shows it.' },
+                wallpaper: { type: 'url', note: 'http/https full-screen background behind the card. The Shard fetches it. It wins over `theme`.' },
+                theme: { type: 'string', enum: themeNames(), note: 'A default wallpaper for the full-screen card: sport or news (shipped with the Shard) or a theme you added (GET themes), used when the request has no `wallpaper`. A source can have its own default theme.' },
+                priority: { type: 'string', enum: Object.keys(rules.PRIORITIES), default: 'normal', note: 'high = first in the queue, shown even in quiet hours and never merged as a repeat. A source can have a default priority. ntfy priority 5 is high.' },
+                action: { type: 'object', note: '{app, label?}: a button on the full-screen card (modes full and both) that opens the installed app with that id; label is up to 24 characters (default Open). The card also has a Dismiss button. The bar and the Samsung banner have no buttons.' },
                 seconds: { type: 'integer', min: MIN_SECONDS, max: MAX_SECONDS, default: DEFAULT_SECONDS, note: 'How long it waits in the queue (always at least duration + 20).' },
                 open: { type: 'boolean', default: true, note: 'false only queues it, without launching the app or its service.' },
-                sound: { type: 'string', enum: Object.keys(rules.SOUNDS), note: 'Plays one of the TV system sounds with the notification. Empty = no sound; one sound at most every 0.8 s. Not played for a notification held back by quiet hours or merged as a repeat.' },
+                sound: { type: 'string', enum: soundNames(), note: 'Plays one of the TV system sounds, or one of your own uploaded sounds (see GET sounds, custom), with the notification. Empty = no sound; one sound at most every 0.8 s. Not played for a notification held back by quiet hours or merged as a repeat.' },
                 volume: { type: 'integer', min: 10, max: 100, default: 100, note: 'Volume of the sound, in percent.' },
                 group: { type: 'boolean', default: true, note: 'false = never merge this notification with an identical recent one (the panel sends false for Resend and the test buttons). Merging only happens while the setting groupSeconds is above 0.' },
-                source: { type: 'string', max: 32, note: 'Who is sending (a-z, 0-9, . _ -), or the header X-NC-Source. If a profile with that name exists, its icon, level, mode and duration fill in what you leave out, and its key (header X-NC-Key), enabled flag and rate limit apply.' }
+                category: { type: 'string', max: 24, note: 'What kind of notification it is (a-z, 0-9, _ -), for example goal, civil, weather. A source can have its own defaults per category.' },
+                ttl: { type: 'integer', min: 1, max: 3600, note: 'After this many seconds it is no longer shown. It replaces seconds.' },
+                replace: { type: 'string', max: 40, note: 'A key of your own (for example match-123): a new notification of the same source with it replaces the one that waits or the bar on screen.' },
+                source: { type: 'string', max: 32, note: 'Who is sending (a-z, 0-9, . _ -), or the header X-NC-Source. If a profile with that name exists, its defaults (also per category) fill in what you leave out, its allow switches can overrule what you ask for, and its key, enabled flag and rate limit apply. It is only a name the sender states: without it that profile does not apply (strict refuses unknown names).' },
+                key: { type: 'string', max: 64, note: 'The key of the source, when its profile has one: this field of POST notify, or the header X-NC-Key (which wins). ntfy and webhooks take the header only. Never stored with the notification.' }
             },
             endpoints: [
-                { method: 'POST', path: 'notify', summary: 'Send a notification (JSON body with the fields above). With quiet hours it may answer {ok, id, suppressed}; a repeat inside the grouping window answers {ok, id, merged:true, count}.', returns: '{ok, id, open, sound}' },
+                { method: 'POST', path: 'notify', summary: 'Send a notification (JSON body with the fields above). With quiet hours it may answer {ok, id, suppressed}; a repeat inside the grouping window answers {ok, id, merged:true, count}.', returns: '{ok, id, status: queued|shown|merged|suppressed|failed, reason, effective:{mode,sound,volume,duration}, open, sound}; 429 {error, retryAfter} when the queue is full or over the rate' },
+                { method: 'GET', path: 'notify-status?id=<id>', summary: 'What happened to one of the last notifications: queued, shown, merged, suppressed, replaced, expired, dropped, rejected or failed.', returns: '{ok, id, status, reason, source, category}' },
                 { method: 'POST', path: 'ntfy', summary: 'ntfy-compatible publish: body = message; headers Title, Priority (5 alert, 4 warning), Tags; or JSON {message,title,priority,tags}.', returns: '{ok, id, open}' },
-                { method: 'GET', path: 'notifications', summary: 'The active queue (used by the app and its service); add ?js=1 for the script form.', returns: '{lang, notifications:[...]}' },
-                { method: 'GET', path: 'recent', summary: 'The last notifications sent.', returns: '{recent:[...]}' },
+                { method: 'GET', path: 'notifications', summary: 'The active queue (used by the app and its service); add ?js=1 for the script form.', returns: '{lang, notifications:[{id,title,message,level,mode,duration,icon,image,wallpaper,priority:"high"|"",svc,action:{label}|null,seconds}]}; svc true = the banner service posts that banner (it reported in the last 10 minutes and did not say it failed), so the app screen must not' },
+                { method: 'GET', path: 'recent', summary: 'The last 20, newest first, also the held back and refused ones.', returns: '{recent:[{id,title,message,level,mode,duration,icon,image,wallpaper,theme,priority,action,source,category,status,reason,sound,volume,at,count?,suppressed?}]}; action is the button label; a refused one has only id,title,message,level,source,category,status,reason,at' },
                 { method: 'GET', path: 'img?id=<id>[&kind=wallpaper][&info=1]', summary: 'The picture of a queued notification, fetched and served by the Shard; info=1 returns {ok,type,bytes}.', returns: 'image bytes or JSON' },
-                { method: 'GET', path: 'status', summary: 'Installation status: companion app, its service, Vetro pairing, Shard version.', returns: '{version, app, appVersion, service, pairing, sound}' },
+                { method: 'GET', path: 'status', summary: 'Installation status: companion app, its service, Vetro pairing, Shard version.', returns: '{version, app, appVersion, service, handoff, pairing, sound, screen, serviceDiag:{launch,reports,file}}; handoff = the queue file the banner service reads exists' },
+                { method: 'POST', path: 'service-report', summary: 'Used by the banner service to say what happened (started, where it read the queue, whether the banner function exists, its error). The last 8 are in GET status, serviceDiag.', body: '{stage, ...}', returns: '{ok}' },
                 { method: 'GET', path: 'lang', summary: 'Display language (en or pt).', returns: '{lang}' },
                 { method: 'POST', path: 'lang', summary: 'Set the display language.', body: '{lang: "en"|"pt"}', returns: '{lang}' },
-                { method: 'GET', path: 'profiles', summary: 'The sources (profiles): defaults per sender. Keys are never returned, only hasKey.', returns: '{profiles:{<source>:{enabled,icon,level,mode,duration,rate,hasKey}}, max}' },
-                { method: 'POST', path: 'profiles', summary: 'Create, change or delete a source.', body: '{source, icon?, level?, mode?, duration?, rate? (per minute, 0 = no limit), enabled?, key? ("" clears), genKey? (true returns a new key once), delete?}', returns: '{ok, source, profile, key?}' },
-                { method: 'GET', path: 'settings', summary: 'Quiet hours, grouping of repeats and strict mode.', returns: '{settings:{quiet:{enabled,from,to,allow},groupSeconds,strict,soundVolume,soundDelayMs}}' },
-                { method: 'POST', path: 'settings', summary: 'Change those settings (send only what changes).', body: '{quiet?:{enabled,from:"22:00",to:"07:00",allow:"alert"|"warn"|"none"}, groupSeconds? (0 = off), strict? (true rejects unknown sources), soundVolume? (10-100 %, the volume of every sound, default 100), soundDelayMs? (0-10000, how long after the request the sound starts, default 3000)}', returns: '{ok, settings}' },
-                { method: 'GET', path: 'hooks', summary: 'The webhooks (templates that turn any JSON into a notification).', returns: '{hooks, max, base}' },
-                { method: 'POST', path: 'hooks', summary: 'Create, change or delete a webhook.', body: '{name, message (template), title?, level?, icon?, mode?, duration?, source?, delete?}; templates use {{a.b.0.c}} from the posted JSON', returns: '{ok, name, hook, url}' },
+                { method: 'GET', path: 'profiles', summary: 'The sources (profiles): defaults per sender. Keys are never returned, only hasKey.', returns: '{profiles:{<source>:{enabled,icon,level,mode,duration,rate,sound,volume,theme,priority,allowSound,allowMode,allowUrgent,categories,hasKey}}, seen:{<source>:{categories,at,opened}}, max}' },
+                { method: 'POST', path: 'profiles', summary: 'Create, change or delete a source.', body: '{source, icon?, level?, mode?, duration?, sound?, volume?, theme?, priority?, allowSound?, allowMode?, allowUrgent? (false = what is set here wins over the request), categories? ({name:{mode?,sound?,volume?,duration?}}), rate? (per minute, 0 = no limit), enabled?, key? ("" clears), genKey? (true returns a new key once), delete?} or {source, opened:true} (the panel opened that sender: not new any more, nothing else changes)', returns: '{ok, source, profile, key?} or {ok, source, opened}' },
+                { method: 'GET', path: 'settings', summary: 'Quiet hours, grouping of repeats and strict mode.', returns: '{settings:{quiet:{enabled,from,to,allow},groupSeconds,strict,soundVolume,oneSound,soundDelayMs}}' },
+                { method: 'POST', path: 'settings', summary: 'Change those settings (send only what changes).', body: '{quiet?:{enabled,from:"22:00",to:"07:00",allow:"alert"|"warn"|"none"}, groupSeconds? (0 = off), strict? (true rejects unknown sources), soundVolume? (10-100 %, the volume of every sound, default 100), oneSound? (a sound name: every notification that has a sound plays this one instead; "" = off, the default), soundDelayMs? (0-10000, how long after the request the sound starts, default 3000)}', returns: '{ok, settings}' },
+                { method: 'GET', path: 'hooks', summary: 'The webhooks (templates that turn any JSON into a notification).', returns: '{hooks:{<name>:{title,message,level,icon,mode,duration,source,sound,volume}}, max, base}' },
+                { method: 'POST', path: 'hooks', summary: 'Create, change or delete a webhook.', body: '{name, message (template), title?, level?, icon?, mode?, duration?, sound? (a sound name), volume? (10-100), source?, delete?}; templates use {{a.b.0.c}} from the posted JSON', returns: '{ok, name, hook, url}' },
                 { method: 'POST', path: 'hook/<name>', summary: 'Send any JSON (up to 64 KB) to a webhook; its templates build the notification. Non-JSON bodies are available as {{text}}.', returns: 'same as notify' },
                 { method: 'POST', path: 'play', summary: 'Play one of the sounds without a notification, or a 10-second tune made of them (song). The sound volume setting applies. Answers 429 if another sound was played less than 0.8 s ago.', body: '{sound, volume?} or {song:"rock"|"fate"|"stop"}', returns: '{ok, sound:"requested"} or {ok, song:"playing"}' },
+                { method: 'POST', path: 'sound-upload?name=<name>', summary: 'Upload one of your own sounds: the raw bytes of a WAV (PCM 16 bit, mono or stereo, 8-48 kHz, at most 10 s and 1 MB) as the body. The name is 1-24 characters of a-z, 0-9 and -, and cannot be a built-in sound; at most 12. Then use the name as `sound`.', returns: '{ok, name, seconds}' },
+                { method: 'POST', path: 'sound-delete', summary: 'Delete one of your own sounds.', body: '{name}', returns: '{ok, deleted}' },
+                { method: 'POST', path: 'action?id=<id>', summary: 'Used by the full-screen card when the button of a notification is pressed: launches the app that notification named in `action` (404 if that notification has no button or is gone, 429 if used less than 2 s ago).', returns: '{ok, app}' },
+                { method: 'GET', path: 'themes', summary: 'The wallpaper themes: the built-in ones (sport, news) and your own (name to picture address).', returns: '{builtin:[...], custom:{name:url}, max}' },
+                { method: 'POST', path: 'themes', summary: 'Add or change one of your own themes, or delete it. Its name is 1-24 characters of a-z, 0-9 and -, not a built-in name; the address is http or https; at most 12. Then send theme:"<name>" (or give a source that default).', body: '{name, url} or {name, delete:true}', returns: '{ok, name, url} or {ok, deleted}' },
+                { method: 'GET', path: 'apps', summary: 'The apps shown on the TV, for the app id of an action button.', returns: '{apps:[{appId,name}]} (empty if Vetro does not answer)' },
+                { method: 'GET', path: 'export[?sounds=1][&keys=1]', summary: 'The setup of this Notification Center as one JSON file (settings, sources, webhooks); sounds=1 adds your own sounds, keys=1 adds the keys of the senders (keep that file private). Load it on another TV with POST import.', returns: 'a JSON file ({format, formatVersion, shard, exportedAt, settings, sources, webhooks, sounds})' },
+                { method: 'POST', path: 'import', summary: 'Load a setup file made by GET export: the settings are replaced, sources and webhooks of the same name are replaced and the others are kept, sounds are added. Everything is checked again; what cannot be used is listed in skipped.', body: 'the file, as it is', returns: '{ok, imported:{settings,sources,webhooks,sounds}, skipped:[...]}' },
                 { method: 'GET', path: 'sounds', summary: 'The sounds a request can choose, whether this Shard can play sounds (exec granted), the volume and timing settings, the timing of the last banner sound (trace) and the result of the last attempt.', returns: '{sounds:[...], songs:[{name,title}], available, volume, delayMs, trace, last}' },
                 { method: 'GET', path: 'emoji', summary: 'The bundled emoji list used by the icon picker.', returns: '{source, groups, list}' },
                 { method: 'GET', path: 'api', summary: 'This description.', returns: 'JSON' }
@@ -454,6 +655,7 @@ module.exports = function (ctx) {
             // Never loop over something the sender controls: only a real array, or a comma list, and at most 10 entries.
             tags = (Array.isArray(tags) ? tags : str(tags).split(',')).slice(0, 10);
             b.level = p >= 5 ? 'alert' : p === 4 ? 'warn' : 'info';
+            if (p >= 5) { b.priority = 'high'; }
             for (i = 0; i < tags.length; i++) {
                 t = str(tags[i]).trim().toLowerCase();
                 if (has(NTFY_TAGS, t)) {
@@ -489,7 +691,7 @@ module.exports = function (ctx) {
                 var played = playSong(b.song);
                 return sendJson(res, played === 'busy' ? 409 : 200, played === 'busy' ? { ok: false, error: 'a song is already playing (song: "stop" stops it)' } : { ok: true, song: played });
             }
-            if (!has(rules.SOUNDS, b.sound)) { return sendJson(res, 400, { error: 'sound must be one of: ' + Object.keys(rules.SOUNDS).join(', ') }); }
+            if (!rules.hasSound(b.sound)) { return sendJson(res, 400, { error: 'sound must be one of: ' + soundNames().join(', ') }); }
             var st = playSound(b.sound, soundVolume(b.volume));
             sendJson(res, st === 'skipped' ? 429 : 200, st === 'skipped' ? { ok: false, error: 'too soon: one sound every 0.8 s' } : { ok: true, sound: st });
         });
@@ -507,20 +709,228 @@ module.exports = function (ctx) {
         }), MAX_HOOK_BODY);
     }
 
+    // What happened to a notification, kept with it in the recent list (GET recent, GET notify-status). Saved only when it changes.
+    function setStatus(id, status, reason) {
+        var i;
+        for (i = 0; i < recent.length; i++) {
+            if (recent[i].id !== id) { continue; }
+            if (recent[i].status !== status || recent[i].reason !== (reason || '')) { recent[i].status = status; recent[i].reason = reason || ''; saveRecent(); }
+            return;
+        }
+    }
+    function record(entry) { recent.unshift(entry); if (recent.length > MAX_RECENT) { recent.pop(); } saveRecent(); }
+    // A refused request of a known sender is logged once (a flood of them cannot push everything else out of the list).
+    function refuse(res, code, text, source, b, known) {
+        var last = recent[0];
+        if (known && !(last && last.status === 'rejected' && last.source === source && last.reason === text)) {
+            seq += 1;
+            record({ id: seq + '-' + Date.now().toString(36), title: clean(b.title, MAX_TITLE), message: clean(b.message, MAX_MESSAGE), level: 'info', source: source, category: rules.cleanCategory(b.category), status: 'rejected', reason: text, at: Date.now() });
+        }
+        if (code === 429 && res.setHeader) { res.setHeader('Retry-After', '60'); }
+        sendJson(res, code, code === 429 ? { error: text, reason: text, retryAfter: 60 } : { error: text, reason: text });
+        return null;
+    }
+    // Senders announce themselves by sending: the panel lists them with their categories. The configuration is only written for something new.
+    var seenAt = {};
+    function noteSeen(source, category) {
+        if (!source) { return; }
+        seenAt[source] = Date.now();
+        var seen = cfgGet().seen || {}, s = has(seen, source) ? seen[source] : null;
+        if (s && (!category || s.indexOf(category) >= 0 || s.length >= 12)) { return; }
+        if (!s && Object.keys(seen).length >= rules.MAX_SOURCES) { return; }
+        saveCfg(function (c) { c.seen = c.seen || {}; c.seen[source] = (has(c.seen, source) ? c.seen[source] : []).concat(category ? [category] : []); });
+    }
+    function seenSources() {
+        var seen = cfgGet().seen || {}, opened = cfgGet().opened || {}, list = {};
+        Object.keys(seen).forEach(function (k) {
+            var at = seenAt[k] || 0, i;
+            for (i = 0; i < recent.length && !at; i++) { if (recent[i].source === k) { at = recent[i].at; } }
+            list[k] = { categories: seen[k], at: at, opened: opened[k] === true };
+        });
+        return list;
+    }
+
     // The one way into the queue: applies the source's profile (key, enabled, rate, defaults), then validates, then quiet hours and grouping.
+    // The checks every sender goes through before anything is queued or sent: strict mode, the source's on/off switch, key and rate limit, then its defaults.
+    // Answers the error itself and returns null, or returns {b, source, settings}.
+    function admit(b, headers, res, forcedSource) {
+        var settings = settingsNow(), profiles = cfgGet().profiles || {};
+        var source = forcedSource || rules.cleanSource(b.source || headers['x-nc-source']);
+        var profile = source && has(profiles, source) ? profiles[source] : null;
+        if (settings.strict && !profile) { return refuse(res, 403, source ? 'unknown source' : 'source is required', source, b, false); }
+        if (profile) {
+            if (profile.enabled === false) { return refuse(res, 403, 'source is disabled', source, b, true); }
+            if (profile.key && !rules.sameKey(headers['x-nc-key'] || b.key, profile.key)) { return refuse(res, 403, 'invalid key for this source', source, b, false); }
+            if (!limiter(source, profile.rate, Date.now())) { return refuse(res, 429, 'rate limit for this source', source, b, true); }
+        }
+        return { b: rules.applyProfile(b, profile), source: source, settings: settings };
+    }
+
+    // ---- wallpaper themes you can add ----
+    var THEME_NAME_RE = /^[a-z0-9][a-z0-9-]{0,23}$/, MAX_THEMES = 12;
+    function storedThemes() { var t = cfgGet().themes; return rules.isObj(t) ? t : {}; }
+    // Keeps rules.CUSTOM_THEMES in step with the configuration: only well-named themes with an http(s) address, never the name of a built-in one.
+    function loadThemes() {
+        var t = storedThemes();
+        Object.keys(rules.CUSTOM_THEMES).forEach(function (k) { delete rules.CUSTOM_THEMES[k]; });
+        Object.keys(t).forEach(function (n) {
+            if (THEME_NAME_RE.test(n) && !has(rules.THEMES, n) && cleanUrl(t[n]) && Object.keys(rules.CUSTOM_THEMES).length < MAX_THEMES) { rules.CUSTOM_THEMES[n] = 1; }
+        });
+    }
+    function themeNames() { return Object.keys(rules.THEMES).concat(Object.keys(rules.CUSTOM_THEMES)); }
+    function customThemes() { var t = storedThemes(), out = {}; Object.keys(rules.CUSTOM_THEMES).forEach(function (n) { out[n] = cleanUrl(t[n]); }); return out; }
+    // The wallpaper a theme stands for: a built-in one is served by the Shard (theme:name), an own one is the address the user gave.
+    function themeWallpaper(name) {
+        if (has(rules.THEMES, name)) { return 'theme:' + name; }
+        return has(rules.CUSTOM_THEMES, name) ? cleanUrl(storedThemes()[name]) : '';
+    }
+    function handleThemes(req, res) {
+        if (req.method === 'GET') { return sendJson(res, 200, { builtin: Object.keys(rules.THEMES), custom: customThemes(), max: MAX_THEMES }); }
+        readBodyG(req, res, function (raw) {
+            var b;
+            try { b = JSON.parse(raw); } catch (e) { return sendJson(res, 400, { error: 'invalid JSON' }); }
+            b = rules.isObj(b) ? b : {};
+            var name = str(b.name).trim();
+            if (!THEME_NAME_RE.test(name) || has(rules.THEMES, name)) { return sendJson(res, 400, { error: 'name: 1-24 characters, a-z, 0-9 and -, and not the name of a built-in theme' }); }
+            if (b.delete === true) {
+                if (!has(rules.CUSTOM_THEMES, name)) { return sendJson(res, 404, { error: 'no theme with that name' }); }
+                saveCfg(function (c) { if (rules.isObj(c.themes)) { delete c.themes[name]; } });
+                loadThemes();
+                return sendJson(res, 200, { ok: true, deleted: name });
+            }
+            var url = cleanUrl(b.url);
+            if (!url) { return sendJson(res, 400, { error: 'url must be an http or https address of a picture (up to 290 characters)' }); }
+            if (!has(rules.CUSTOM_THEMES, name) && Object.keys(rules.CUSTOM_THEMES).length >= MAX_THEMES) { return sendJson(res, 400, { error: 'at most ' + MAX_THEMES + ' own themes: delete one first' }); }
+            saveCfg(function (c) { c.themes = rules.isObj(c.themes) ? c.themes : {}; c.themes[name] = url; });
+            loadThemes();
+            sendJson(res, 200, { ok: true, name: name, url: url });
+        });
+    }
+
+    // ---- copy the setup to another TV ----
+    // GET export gives one JSON file with the settings, the sources, the webhooks and (only if asked) the own sounds and the sender keys;
+    // POST import reads such a file back through the same checks as every other route (nothing is trusted: each part is sanitised again).
+    var SETUP_FORMAT = 'notification-center-setup', MAX_SETUP_BYTES = 12582912;
+    function handleExport(req, res) {
+        var q = String(req.url || ''), withKeys = /[?&]keys=1(&|$)/.test(q), withSounds = /[?&]sounds=1(&|$)/.test(q), c = cfgGet(), ver = '';
+        try { ver = require('./manifest.json').version; } catch (e) { /* manifest not readable */ }
+        var out = { format: SETUP_FORMAT, formatVersion: 1, shard: ver, exportedAt: new Date().toISOString(), keysIncluded: withKeys, settings: settingsNow(), sources: {}, webhooks: c.hooks || {}, themes: customThemes(), sounds: {} };
+        Object.keys(c.profiles || {}).forEach(function (k) {
+            var p = c.profiles[k], pub = rules.publicProfile(p);
+            delete pub.hasKey;
+            if (withKeys && p && p.key) { pub.key = p.key; }
+            out.sources[k] = pub;
+        });
+        if (withSounds) {
+            Object.keys(rules.CUSTOM).forEach(function (n) { try { out.sounds[n] = fs.readFileSync(customDir() + '/' + n + '.wav').toString('base64'); } catch (e) { /* gone: left out */ } });
+        }
+        var body = JSON.stringify(out, null, 1);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="notification-center-setup.json"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(body);
+    }
+    function handleImport(req, res) {
+        readBinary(req, res, function (buf) {
+            var d;
+            try { d = JSON.parse(buf.toString('utf8')); } catch (e) { return sendJson(res, 400, { error: 'not a JSON file' }); }
+            if (!rules.isObj(d) || d.format !== SETUP_FORMAT || d.formatVersion !== 1) { return sendJson(res, 400, { error: 'not a Notification Center setup file' }); }
+            var skipped = [], done = { settings: false, sources: 0, webhooks: 0, sounds: 0, themes: 0 };
+            function short(v) { return str(v).replace(/[^A-Za-z0-9 ._-]/g, '?').slice(0, 32); }
+            // Sounds first, so that sources and webhooks can use them.
+            if (rules.isObj(d.sounds)) {
+                Object.keys(d.sounds).forEach(function (name) {
+                    var wb;
+                    if (!CUSTOM_NAME_RE.test(name) || has(SOUND_FILES, name) || typeof d.sounds[name] !== 'string') { skipped.push('sound ' + short(name)); return; }
+                    if (!has(rules.CUSTOM, name) && Object.keys(rules.CUSTOM).length >= MAX_CUSTOM) { skipped.push('sound ' + name + ' (too many sounds)'); return; }
+                    wb = new Buffer(d.sounds[name], 'base64');
+                    if (!wavInfo(wb)) { skipped.push('sound ' + name + ' (not a WAV the TV can play)'); return; }
+                    try { fs.mkdirSync(customDir()); } catch (e) { /* exists */ }
+                    if (!putFile(customDir() + '/' + name + '.wav', wb)) { skipped.push('sound ' + name + ' (could not save)'); return; }
+                    loadCustom(); done.sounds += 1;
+                });
+            }
+            saveCfg(function (c) {
+                if (rules.isObj(d.themes)) {
+                    c.themes = rules.isObj(c.themes) ? c.themes : {};
+                    Object.keys(d.themes).forEach(function (n) {
+                        var u = cleanUrl(d.themes[n]);
+                        if (!THEME_NAME_RE.test(n) || has(rules.THEMES, n) || !u) { skipped.push('theme ' + short(n)); return; }
+                        if (!has(c.themes, n) && Object.keys(c.themes).length >= MAX_THEMES) { skipped.push('theme ' + n + ' (too many themes)'); return; }
+                        c.themes[n] = u; done.themes += 1;
+                    });
+                }
+                if (rules.isObj(d.settings)) { c.settings = rules.sanitizeSettings(d.settings, c.settings); done.settings = true; }
+                var ps = c.profiles = c.profiles || {}, hs = c.hooks = c.hooks || {};
+                if (rules.isObj(d.sources)) {
+                    Object.keys(d.sources).forEach(function (k) {
+                        var name = rules.cleanSource(k), s;
+                        if (!name) { skipped.push('source ' + short(k)); return; }
+                        if (!has(ps, name) && Object.keys(ps).length >= rules.MAX_SOURCES) { skipped.push('source ' + name + ' (too many sources)'); return; }
+                        s = rules.sanitizeProfile(d.sources[k], cleanIcon, has(ps, name) ? ps[name] : {});
+                        if (s.error) { delete s.error; }   // an invalid key in the file is ignored: the source keeps the key it has (or none)
+                        ps[name] = s; done.sources += 1;
+                    });
+                }
+                if (rules.isObj(d.webhooks)) {
+                    Object.keys(d.webhooks).forEach(function (k) {
+                        var name = rules.cleanHookName(k), h;
+                        if (!name) { skipped.push('webhook ' + short(k)); return; }
+                        if (!has(hs, name) && Object.keys(hs).length >= rules.MAX_HOOKS) { skipped.push('webhook ' + name + ' (too many webhooks)'); return; }
+                        h = rules.sanitizeHook(d.webhooks[k]);
+                        if (!h.message) { skipped.push('webhook ' + name + ' (no message template)'); return; }
+                        hs[name] = h; done.webhooks += 1;
+                    });
+                }
+            });
+            loadThemes();   // the themes just imported can be used by the sources imported in the same file
+            sendJson(res, 200, { ok: true, imported: done, skipped: skipped.slice(0, 50) });
+        }, MAX_SETUP_BYTES);
+    }
+
+    // A high-priority notification goes to the front, the others to the back. When the queue is full the oldest normal one is dropped (the last one if all are high).
+    function enqueue(note) {
+        if (note.priority === 'high') { queue.unshift(note); } else { queue.push(note); }
+        while (queue.length > MAX_QUEUE) {
+            var i, drop = -1;
+            for (i = 0; i < queue.length; i++) { if (queue[i].priority !== 'high') { drop = i; break; } }
+            setStatus(queue.splice(drop < 0 ? queue.length - 1 : drop, 1)[0].id, 'dropped', 'queue full');
+        }
+    }
+    // The button on the full-screen card: the id of an app installed on the TV (a plain id) and a short label. Nothing else is kept.
+    function cleanAction(v) {
+        if (!rules.isObj(v)) { return null; }
+        var app = str(v.app);
+        if (!/^[A-Za-z0-9._-]{1,64}$/.test(app)) { return null; }
+        return { app: app, label: clean(v.label, 24) || 'Open' };
+    }
+    // POST action?id=<id>: the user pressed the button of a notification on the card. The Shard launches the app that notification named (never one the request names now).
+    var lastAction = 0;
+    function handleAction(req, res) {
+        var m = /[?&]id=([^&]+)/.exec(String(req.url || '')), id = '', note = null, i;
+        try { id = m ? decodeURIComponent(m[1]) : ''; } catch (e) { id = ''; }
+        for (i = 0; i < queue.length; i++) { if (queue[i].id === id) { note = queue[i]; } }
+        if (!note || !note.action) { return sendJson(res, 404, { ok: false, error: 'no button for that notification' }); }
+        var now = Date.now();
+        if (now - lastAction < MIN_RELAUNCH_MS) { return sendJson(res, 429, { ok: false, error: 'too soon' }); }
+        lastAction = now;
+        var body = JSON.stringify({ appId: note.action.app });
+        try {
+            var rq = http.request({ host: VHOST, port: VPORT, path: '/apps/launch', method: 'POST', timeout: 5000, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, function (r) { r.resume(); });
+            rq.on('error', function () { /* Vetro busy or no such app */ });
+            rq.setTimeout(5000);
+            rq.on('timeout', function () { rq.destroy(); });
+            rq.write(body);
+            rq.end();
+        } catch (e) { return sendJson(res, 502, { ok: false, error: 'could not reach Vetro' }); }
+        sendJson(res, 200, { ok: true, app: note.action.app });
+    }
+
     function submit(b, headers, res, forcedSource) {
         b = rules.isObj(b) ? b : {};
         {
-            var settings = settingsNow(), profiles = cfgGet().profiles || {};
-            var source = forcedSource || rules.cleanSource(b.source || headers['x-nc-source']);
-            var profile = source && has(profiles, source) ? profiles[source] : null;
-            if (settings.strict && !profile) { return sendJson(res, 403, { error: source ? 'unknown source' : 'source is required' }); }
-            if (profile) {
-                if (profile.enabled === false) { return sendJson(res, 403, { error: 'source is disabled' }); }
-                if (profile.key && !rules.sameKey(headers['x-nc-key'] || b.key, profile.key)) { return sendJson(res, 403, { error: 'invalid key for this source' }); }
-                if (!limiter(source, profile.rate, Date.now())) { return sendJson(res, 429, { error: 'rate limit for this source' }); }
-            }
-            b = rules.applyProfile(b, profile);
+            var adm = admit(b, headers, res, forcedSource);
+            if (!adm) { return; }
+            b = adm.b;
+            var settings = adm.settings, source = adm.source;
             var message = clean(b.message, MAX_MESSAGE);
             if (!message) { return sendJson(res, 400, { error: 'message is required' }); }
             var secs = num(b.seconds);
@@ -531,56 +941,74 @@ module.exports = function (ctx) {
             if (!(dur >= MIN_DURATION)) { dur = DEFAULT_DURATION; }
             if (dur > MAX_DURATION) { dur = MAX_DURATION; }
             if (secs < dur + 20) { secs = dur + 20; }
+            // ttl: after this many seconds the notification is old news and is not shown any more.
+            var ttl = num(b.ttl);
+            if (ttl >= 1) { secs = ttl > 3600 ? 3600 : ttl; }
+            var category = rules.cleanCategory(b.category);
+            noteSeen(source, category);
             prune();
             seq += 1;
+            var mode = has(MODES, b.mode) ? b.mode : 'banner';
             var note = {
                 id: seq + '-' + Date.now().toString(36),
                 title: clean(b.title, MAX_TITLE),
                 icon: cleanIcon(b.icon),
-                image: cleanUrl(b.image),
-                wallpaper: cleanUrl(b.wallpaper),
+                image: cleanUrl(b.image) || appIconUrl(b.app),
+                wallpaper: cleanUrl(b.wallpaper) || themeWallpaper(b.theme),
+                theme: rules.hasTheme(b.theme) ? b.theme : '',
+                priority: b.priority === 'high' ? 'high' : '',
+                action: cleanAction(b.action),
                 message: message,
                 level: has(LEVELS, b.level) ? b.level : 'info',
-                mode: has(MODES, b.mode) ? b.mode : 'banner',
+                mode: mode,
                 duration: dur,
                 source: source,
-                sound: has(rules.SOUNDS, b.sound) ? b.sound : '',
+                category: category,
+                replace: clean(b.replace, 40),
+                sound: !rules.hasSound(b.sound) ? '' : (rules.hasSound(settings.oneSound) ? settings.oneSound : b.sound),
                 volume: soundVolume(b.volume),
                 expires: Date.now() + secs * 1000
             };
-            var entry = { id: note.id, title: note.title, message: note.message, level: note.level, mode: note.mode, duration: note.duration, icon: note.icon, image: note.image, wallpaper: note.wallpaper, source: source, sound: note.sound, volume: note.volume, at: Date.now() };
+            var entry = { id: note.id, title: note.title, message: note.message, level: note.level, mode: note.mode, duration: note.duration, icon: note.icon, image: note.image, wallpaper: note.wallpaper, theme: note.theme, priority: note.priority, action: note.action ? note.action.label : '', source: source, category: category, status: 'queued', reason: '', sound: note.sound, volume: note.volume, at: Date.now() };
+            var effective = { mode: note.mode, sound: note.sound, volume: note.volume || 100, duration: note.duration };
             // Quiet hours: below the allowed level the notification is only recorded, never shown.
-            if (rules.isQuiet(settings, note.level, new Date())) {
-                entry.suppressed = true;
-                recent.unshift(entry); if (recent.length > MAX_RECENT) { recent.pop(); } saveRecent();
-                return sendJson(res, 200, { ok: true, id: note.id, suppressed: 'quiet hours' });
+            if (note.priority !== 'high' && rules.isQuiet(settings, note.level, new Date())) {
+                entry.suppressed = true; entry.status = 'suppressed'; entry.reason = 'quiet hours';
+                record(entry);
+                return sendJson(res, 200, { ok: true, id: note.id, status: 'suppressed', reason: 'quiet hours', suppressed: 'quiet hours', effective: effective });
+            }
+            // Full: say so instead of accepting a notification that would never be shown.
+            if (note.priority !== 'high' && queue.length >= MAX_QUEUE && queue.every(function (n) { return n.priority === 'high'; })) {
+                entry.status = 'rejected'; entry.reason = 'queue full';
+                record(entry);
+                if (res.setHeader) { res.setHeader('Retry-After', '10'); }
+                return sendJson(res, 429, { ok: false, id: note.id, error: 'queue full', reason: 'queue full', retryAfter: 10 });
             }
             // Grouping: the same source, title, message and level within the window is counted, not shown again. It is skipped when it is off
             // (groupSeconds 0) and for a request that says group:false (the panel's Resend and test buttons). The map only holds entries younger than the window.
-            if (settings.groupSeconds && b.group !== false) {
+            if (settings.groupSeconds && b.group !== false && !note.replace && note.priority !== 'high') {
                 var sig = [source, note.title, note.message, note.level].join(String.fromCharCode(1)), nowMs = Date.now(), g = has(groups, sig) ? groups[sig] : null, r;
                 if (g && nowMs - g.at < settings.groupSeconds * 1000) {
                     g.count += 1;
                     for (r = 0; r < recent.length; r++) { if (recent[r].id === g.id) { recent[r].count = g.count; } }
                     saveRecent();
-                    return sendJson(res, 200, { ok: true, id: g.id, merged: true, count: g.count });
+                    return sendJson(res, 200, { ok: true, id: g.id, status: 'merged', reason: 'repeat', merged: true, count: g.count, effective: effective });
                 }
                 groups[sig] = { at: nowMs, id: note.id, count: 1 };
                 pruneGroups(nowMs, settings.groupSeconds * 1000);
             }
-            queue.push(note);
-            if (queue.length > MAX_QUEUE) { queue.shift(); }
+            record(entry);
+            if (note.replace) { queue = queue.filter(function (n) { if (sameSlot(n, note)) { setStatus(n.id, 'replaced'); return false; } return true; }); }
+            enqueue(note);
             writeQueueFile();
-            recent.unshift(entry);
-            if (recent.length > MAX_RECENT) { recent.pop(); }
-            saveRecent();
-            var opened = b.open === false ? 'not requested' : openApp(note.mode === 'banner');
+            var opened = b.open === false ? 'not requested' : openApp(note.mode === 'banner', note.id);
             // The sound is asked for only now: not for a notification held back by quiet hours or merged as a repeat.
             var soundState = 'none';
             if (note.sound) {
                 if (b.open === false || soundWaitMs <= 0) { soundState = playSound(note.sound, note.volume); } else { soundState = scheduleSound(note) ? 'requested' : 'skipped'; }
             }
-            sendJson(res, 200, { ok: true, id: note.id, open: opened, sound: soundState });
+            var status = entry.status === 'failed' ? 'failed' : 'queued';
+            sendJson(res, 200, { ok: true, id: note.id, status: status, reason: entry.reason, effective: effective, open: opened, sound: soundState });
         }
     }
 
@@ -590,7 +1018,7 @@ module.exports = function (ctx) {
         if (req.method === 'GET') {
             var out = {}, ps = cfgGet().profiles || {};
             Object.keys(ps).forEach(function (k) { out[k] = rules.publicProfile(ps[k]); });
-            return sendJson(res, 200, { profiles: out, max: rules.MAX_SOURCES });
+            return sendJson(res, 200, { profiles: out, seen: seenSources(), max: rules.MAX_SOURCES });
         }
         readBodyG(req, res, function (raw) {
             var b, source, ps, p, genKey = '';
@@ -598,7 +1026,13 @@ module.exports = function (ctx) {
             source = rules.cleanSource(b && b.source);
             if (!source) { return sendJson(res, 400, { error: 'source must be 1-32 characters: a-z, 0-9, . _ -' }); }
             ps = cfgGet().profiles || {};
-            if (b.delete === true) { saveCfg(function (c) { c.profiles = c.profiles || {}; delete c.profiles[source]; }); return sendJson(res, 200, { ok: true, deleted: source }); }
+            if (b.delete === true) { saveCfg(function (c) { c.profiles = c.profiles || {}; delete c.profiles[source]; if (c.seen) { delete c.seen[source]; } if (c.opened) { delete c.opened[source]; } }); delete seenAt[source]; return sendJson(res, 200, { ok: true, deleted: source }); }
+            // {source, opened:true}: only remembers that the panel opened a sender that announced itself; no profile is made or changed.
+            if (b.opened === true) {
+                var known = has(cfgGet().seen || {}, source);
+                if (known && !has(cfgGet().opened || {}, source)) { saveCfg(function (c) { c.opened = c.opened || {}; c.opened[source] = true; }); }
+                return sendJson(res, 200, { ok: true, source: source, opened: known });
+            }
             if (!has(ps, source) && Object.keys(ps).length >= rules.MAX_SOURCES) { return sendJson(res, 400, { error: 'at most ' + rules.MAX_SOURCES + ' sources' }); }
             if (b.genKey === true) { genKey = require('crypto').randomBytes(16).toString('hex'); b.key = genKey; }
             p = rules.sanitizeProfile(b, cleanIcon, has(ps, source) ? ps[source] : null);
@@ -642,7 +1076,7 @@ module.exports = function (ctx) {
     }
 
     return {
-        start: function () {},
+        start: function () { loadCustom(); loadThemes(); },
         stop: function () { abortFetches(); cancelSounds(); stopSong(); queue = []; writeQueueFile(); },
         status: function () { prune(); return { queued: queue.length, appId: appId() }; },
         route: function (req, res, sub) {
@@ -651,26 +1085,36 @@ module.exports = function (ctx) {
             if (sub === 'ui' && req.method === 'GET') { sendFile(res, 'ui.html', 'text/html; charset=utf-8'); return true; }
             if (sub === 'api' && req.method === 'GET') { sendJson(res, 200, describe()); return true; }
             if (sub === 'status' && req.method === 'GET') { statusInfo(function (o) { sendJson(res, 200, o); }); return true; }
-            if (sub === 'img' && req.method === 'GET') { serveImage(req, res); return true; }
+            if (sub === 'service-report' && req.method === 'POST') { handleServiceReport(req, res); return true; }
+            if (sub === 'img' && req.method === 'GET') { mark('img', req); serveImage(req, res); return true; }
             if (sub === 'ntfy' && req.method === 'POST') { handleNtfy(req, res); return true; }
             if (sub === 'play' && req.method === 'POST') { handlePlay(req, res); return true; }
-            if (sub === 'sounds' && req.method === 'GET') { sendJson(res, 200, { sounds: Object.keys(rules.SOUNDS), songs: Object.keys(SONGS).map(function (k) { return { name: k, title: SONGS[k].title }; }), available: soundAvailable(), volume: settingsNow().soundVolume, delayMs: settingsNow().soundDelayMs, trace: soundTrace, last: soundLast }); return true; }
+            if (sub === 'themes' && (req.method === 'GET' || req.method === 'POST')) { handleThemes(req, res); return true; }
+            if (sub === 'action' && req.method === 'POST') { handleAction(req, res); return true; }
+            if (sub === 'apps' && req.method === 'GET') { handleApps(res); return true; }
+            if (sub === 'export' && req.method === 'GET') { handleExport(req, res); return true; }
+            if (sub === 'import' && req.method === 'POST') { handleImport(req, res); return true; }
+            if (sub === 'sound-upload' && req.method === 'POST') { handleSoundUpload(req, res); return true; }
+            if (sub === 'sound-delete' && req.method === 'POST') { handleSoundDelete(req, res); return true; }
+            if (sub === 'sounds' && req.method === 'GET') { sendJson(res, 200, { sounds: soundNames(), custom: Object.keys(rules.CUSTOM), songs: Object.keys(SONGS).map(function (k) { return { name: k, title: SONGS[k].title }; }), available: soundAvailable(), volume: settingsNow().soundVolume, delayMs: settingsNow().soundDelayMs, trace: soundTrace, last: soundLast }); return true; }
             if (sub === 'profiles' && (req.method === 'GET' || req.method === 'POST')) { handleProfiles(req, res); return true; }
             if (sub === 'settings' && (req.method === 'GET' || req.method === 'POST')) { handleSettings(req, res); return true; }
             if (sub === 'hooks' && (req.method === 'GET' || req.method === 'POST')) { handleHooks(req, res); return true; }
             if (/^hook\/[^\/]+$/.test(sub) && req.method === 'POST') { handleHook(req, res, sub.slice(5)); return true; }
             if (sub === 'emoji' && req.method === 'GET') { sendFile(res, 'emoji.json', 'application/json; charset=utf-8'); return true; }
-            if (sub === 'nt.js' && req.method === 'GET') { sendFile(res, 'nt.js', 'application/javascript; charset=utf-8'); return true; }
+            if (sub === 'nt.js' && req.method === 'GET') { mark('ntjs', req); sendFile(res, 'nt.js', 'application/javascript; charset=utf-8'); return true; }
             if (sub === 'notify' && req.method === 'POST') { handleNotify(req, res); return true; }
             if (sub === 'notifications' && req.method === 'GET') {
                 if (/[?&]src=app(&|$)/.test(String(req.url || ''))) {
+                    mark('poll', req);
+                    queue.forEach(function (n) { if (n.mode !== 'banner') { setStatus(n.id, 'shown'); } });
                     appPoll = /[?&]bye=1(&|$)/.test(String(req.url || '')) ? 0 : Date.now();
                     if (appPoll) { queue.forEach(function (n) { if (n.mode !== 'banner' && has(waitingSounds, n.id)) { waitingSounds[n.id].fire(); } }); }
                 }
                 prune();
                 var now = Date.now();
                 var out = { lang: getLang(), notifications: queue.map(function (n) {
-                    return { id: n.id, title: n.title, message: n.message, level: n.level, mode: n.mode, duration: n.duration, icon: n.icon, image: n.image, wallpaper: n.wallpaper, seconds: Math.ceil((n.expires - now) / 1000) };
+                    return { id: n.id, title: n.title, message: n.message, level: n.level, mode: n.mode, duration: n.duration, icon: n.icon, image: n.image, wallpaper: n.wallpaper, priority: n.priority, svc: n.mode === 'banner' && serviceHas(n.id), action: n.action ? { label: n.action.label } : null, seconds: Math.ceil((n.expires - now) / 1000) };
                 }) };
                 if (wantsScript(req)) { sendScript(res, out); } else { sendJson(res, 200, out); }
                 return true;
@@ -686,6 +1130,11 @@ module.exports = function (ctx) {
                     ctx.config.set(c);
                     sendJson(res, 200, { lang: b.lang });
                 });
+                return true;
+            }
+            if (sub === 'notify-status' && req.method === 'GET') {
+                var want = /[?&]id=([0-9a-z-]+)/.exec(String(req.url || '')), found = want ? recent.filter(function (r) { return r.id === want[1]; })[0] : null;
+                sendJson(res, found ? 200 : 404, found ? { ok: true, id: found.id, status: found.status || 'queued', reason: found.reason || '', source: found.source || '', category: found.category || '' } : { ok: false, error: 'unknown id (only the last ' + MAX_RECENT + ' are kept)' });
                 return true;
             }
             if (sub === 'recent' && req.method === 'GET') { sendJson(res, 200, { recent: recent }); return true; }

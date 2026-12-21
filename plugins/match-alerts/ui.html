@@ -99,7 +99,7 @@ label.f { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; }
 .switch input:checked { background:var(--action); border-color:var(--accent); }
 .switch input:checked::before { transform:translateX(16px); background:var(--text); }
 .switch input:disabled { opacity:.45; cursor:default; }
-/* No On/Off labels: only the switch itself. */
+/* No On/Off labels: only the switch itself (VETRO-UI-SHARDS.md). */
 .switch span { display:none; }
 @media (forced-colors:active) { .switch input { appearance:auto; -webkit-appearance:auto; } .switch input::before { display:none; } }
 .modgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px 14px; margin-top:10px; }
@@ -127,6 +127,8 @@ button.fail { border-color:var(--bad); }
 .msg { font-size:12px; color:var(--dim); min-height:16px; margin-top:8px; }
 .msg.ok { color:var(--ok); }
 .msg.err { color:var(--bad); }
+.msg.warn { color:var(--warn); }
+#last-notify { margin:0 0 8px; font-size:11px; }
 .club { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
 .club-head { display:flex; align-items:center; gap:8px; }
 .club-head b { flex:1; font-size:14px; }
@@ -157,6 +159,7 @@ details.sec .grid { margin-top:8px; }
 @media (max-width:620px) { #w-slots, .wslot-row { grid-template-columns:1fr; } }
 .tabnav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; }
 pre { white-space:pre-wrap; word-break:break-word; margin:0; font:11px/1.5 var(--mono,monospace); }
+#config-input { font-family:var(--mono,monospace); }
 .hidden { display:none !important; }
 #toast[hidden] { display:none !important; }
 
@@ -284,6 +287,39 @@ table.matrix .switch { min-height:36px; }
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 @media (max-width:620px) { .head { flex-wrap:wrap; } .head-id { flex:1; } .head-lead { display:none; } .lang { order:2; } .chips { order:3; flex-basis:100%; justify-content:flex-start; flex-wrap:wrap; } }
 
+/* Goal layout drawing selector: three radio cards, each with a CSS miniature of its TV look. */
+.layout-field { border:0; margin:0 0 4px; padding:0; min-width:0; }
+.layout-field legend { font-size:13px; color:var(--muted); margin:0 0 6px; padding:0; }
+.layout-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; }
+.layout-card { position:relative; display:flex; flex-direction:column; gap:5px; padding:8px; border:1px solid var(--border); border-radius:var(--r); background:var(--raised); cursor:pointer; color:var(--muted); }
+.layout-card:hover { border-color:var(--accent-line); }
+.layout-card.on { border-color:var(--accent); background:var(--accent-soft); color:var(--text); }
+.layout-card input { position:absolute; top:6px; left:6px; width:14px; height:14px; margin:0; opacity:0; cursor:pointer; }
+.layout-card input:focus-visible { outline:none; }
+.layout-card input:focus-visible ~ .layout-thumb { outline:2px solid var(--accent); outline-offset:2px; }
+.layout-card input:checked ~ .layout-thumb { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.layout-thumb { display:block; position:relative; height:72px; border:1px solid var(--border); border-radius:6px; background:#080f23; overflow:hidden; }
+.layout-name { font-size:13px; font-weight:600; }
+.layout-card.on .layout-name { color:var(--text); }
+.layout-card.on .layout-name::after { content:" \2713"; color:var(--accent); }
+.layout-desc { font-size:11px; line-height:1.3; }
+.mini-bar { position:absolute; left:7%; right:7%; top:9px; height:15px; display:flex; align-items:center; gap:4px; padding:0 6px; box-sizing:border-box; border:1px solid var(--border); border-radius:4px; background:var(--raised); }
+.mini-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.mini-line { display:block; height:4px; border-radius:2px; background:var(--muted); }
+.mini-line-a { width:42%; }
+.mini-line-b { width:26%; opacity:.65; }
+.mini-corner { position:absolute; top:0; left:0; width:62%; border-right:1px solid var(--border); border-bottom:1px solid var(--border); background:#0c1226; }
+.mini-row { display:flex; align-items:center; gap:4px; height:16px; padding:0 4px; box-sizing:border-box; border-bottom:1px solid var(--border); }
+.mini-crest { flex:none; width:9px; height:9px; border-radius:2px; background:#283652; border:1px solid #d9dee8; }
+.mini-crest-away { background:#4a78c8; }
+.mini-name { flex:1; height:4px; border-radius:2px; background:var(--muted); }
+.mini-score { flex:none; min-width:10px; text-align:center; font-size:9px; font-weight:700; color:var(--text); }
+.mini-event { display:block; height:9px; background:#16a34a; }
+.mini-bottomcard { position:absolute; left:10%; right:10%; bottom:11px; height:28px; display:flex; align-items:center; justify-content:space-between; gap:5px; padding:0 7px; box-sizing:border-box; border-radius:6px; background:#0b1832; border:1px solid #2a4a7a; }
+.mini-pill { position:absolute; top:2px; left:38%; width:24%; height:6px; border-radius:3px; background:#16a34a; }
+.mini-bcrest { flex:none; width:11px; height:11px; border-radius:3px; background:#3d5a85; }
+.mini-bname { flex:1; height:4px; border-radius:2px; background:var(--muted); }
+.mini-bscore { flex:none; font-size:10px; font-weight:700; color:#fff; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -296,33 +332,15 @@ table.matrix .switch { min-height:36px; }
   </div>
   <div class="lang" role="group" aria-label="Language"><button type="button" id="l-en" aria-pressed="true" aria-label="English">EN</button><button type="button" id="l-pt" aria-pressed="false" aria-label="Portugu&#234;s">PT</button></div>
 </div>
+<div class="msg" id="last-notify" aria-live="polite">No sends yet.</div>
 
 <div class="tabs" role="tablist" aria-label="Sections">
-  <button type="button" id="tabbtn-setup" role="tab" aria-selected="true" aria-controls="tab-setup" data-tab="settings" class="on" data-t="tabSettings">Settings</button>
-  <button type="button" id="tabbtn-sport" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-sport" data-tab="sport" data-t="tabFootball">Football</button>
+  <button type="button" id="tabbtn-sport" role="tab" aria-selected="true" aria-controls="tab-sport" data-tab="sport" class="on" data-t="tabFootball">Football</button>
+  <button type="button" id="tabbtn-setup" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-setup" data-tab="settings" data-t="tabSettings">Settings</button>
   <button type="button" id="tabbtn-tech" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-tech" data-tab="system" data-t="tabSystem">System</button>
 </div>
-<!-- ============ SETTINGS ============ -->
-<div class="tab on" id="tab-setup" role="tabpanel" aria-labelledby="tabbtn-setup">
-  <div class="appcols">
-  <div class="stack col1">
-    <div class="card wide full">
-      <details class="sec" open>
-        <summary data-t="generalCard">General</summary>
-        <div class="modgrid">
-          <div class="setting"><label for="m-sport" id="m-sport-name" data-t="sport">Sport</label><label class="switch"><input type="checkbox" role="switch" id="m-sport" aria-labelledby="m-sport-name"><span aria-hidden="true"></span></label></div>
-        </div>
-      </details>
-      <div class="msg" id="save-state" aria-live="polite"></div>
-    </div>
-
-  </div>
-  
-  </div>
-</div>
-
 <!-- ============ FOOTBALL ============ -->
-<div class="tab" id="tab-sport" role="tabpanel" aria-labelledby="tabbtn-sport" hidden>
+<div class="tab on" id="tab-sport" role="tabpanel" aria-labelledby="tabbtn-sport">
   <div class="layout">
   <div class="pairgrid pairrow">
     <div class="card wide activecard paircard">
@@ -351,6 +369,48 @@ table.matrix .switch { min-height:36px; }
   </div>
 </div>
 
+<!-- ============ SETTINGS ============ -->
+<div class="tab" id="tab-setup" role="tabpanel" aria-labelledby="tabbtn-setup" hidden>
+  <div class="appcols">
+  <div class="stack col1">
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="generalCard">General</summary>
+        <div class="modgrid">
+          <div class="setting"><label for="m-sport" id="m-sport-name" data-t="sport">Sport</label><label class="switch"><input type="checkbox" role="switch" id="m-sport" aria-labelledby="m-sport-name"><span aria-hidden="true"></span></label></div>
+        </div>
+      </details>
+      <div class="msg" id="save-state" aria-live="polite"></div>
+    </div>
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="backupCard">Backup</summary>
+        <div class="small" data-t="resetNote">Reset replaces the saved configuration with the initial values. An API key, if any, is kept.</div>
+        <div class="row">
+          <button type="button" class="g" id="btn-show-config" data-t="cfgShow">Show config</button>
+          <button type="button" class="g" id="btn-copy-config" data-t="cfgCopy">Copy</button>
+        </div>
+        <label class="f" for="config-input" data-t="cfgPaste">Paste configuration (JSON)</label>
+        <textarea id="config-input" rows="6" spellcheck="false"></textarea>
+        <div class="row">
+          <button type="button" class="g" id="btn-load-config" data-t="cfgLoad">Load config</button>
+          <button type="button" class="g" id="btn-reset-config" data-t="resetCfg">Reset</button>
+        </div>
+        <div id="reset-box" class="inline-confirm" hidden>
+          <p data-t="cfgResetQ">Reset the configuration to the initial values?</p>
+          <div class="row">
+            <button type="button" id="btn-reset-cancel" data-t="cancel">Cancel</button>
+            <button type="button" id="btn-reset-confirm" data-t="resetCfg">Reset</button>
+          </div>
+        </div>
+        <div class="msg" id="cfg-msg" aria-live="polite"></div>
+      </details>
+    </div>
+  </div>
+  
+  </div>
+</div>
+
 <!-- ============ SYSTEM ============ -->
 <div class="tab" id="tab-tech" role="tabpanel" aria-labelledby="tabbtn-tech" hidden>
   <div class="card wide">
@@ -358,6 +418,7 @@ table.matrix .switch { min-height:36px; }
       <summary data-t="techApi">API and examples</summary>
       <div class="table-wrap"><table class="api"><thead><tr><th data-t="thRoute">Route</th><th data-t="thUse">Use</th></tr></thead><tbody>
         <tr><td>GET /api/last</td><td data-t="routeLast">Public state, no key</td></tr>
+        <tr><td>GET /api/config</td><td data-t="routeConfig">Clean config export (panel)</td></tr>
         <tr><td>POST /api/teams</td><td>Team list</td></tr>
         <tr><td>POST /api/keycheck</td><td>Validate the API-Football key</td></tr>
         <tr><td>POST /api/test</td><td data-t="routeTest">Send one test banner</td></tr>
@@ -386,22 +447,40 @@ table.matrix .switch { min-height:36px; }
         <select id="f-provider"></select>
         <label class="f" for="apikey" data-t="apikey">API-Football key (TV only)</label>
         <input type="text" id="apikey" autocomplete="off" placeholder="...">
+        <div class="msg" id="key-state" aria-live="polite"></div>
         <div class="row"><button type="button" class="g" id="savekey" data-t="savekey">Save key</button><button type="button" class="g" id="checkkey" data-t="checkkey">Check key</button></div>
         <div class="msg" id="keymsg" aria-live="polite"></div>
       
     <h3 class="pophead" data-t="styleCard">Banner style</h3>
+          <fieldset class="layout-field" id="f-goal-layout">
+            <legend data-t="goalLayout">Goal layout</legend>
+            <div class="layout-cards">
+              <label class="layout-card on">
+                <input type="radio" name="f-goal-layout" id="f-goal-layout-bar" value="bar" checked>
+                <span class="layout-thumb layout-thumb-bar" aria-hidden="true"><span class="mini-bar"><span class="mini-dot"></span><span class="mini-line mini-line-a"></span><span class="mini-line mini-line-b"></span></span></span>
+                <span class="layout-name" data-t="goalBar">Bar</span>
+                <span class="layout-desc small" data-t="goalBarNote">Normal banner, no scene</span>
+              </label>
+              <label class="layout-card">
+                <input type="radio" name="f-goal-layout" id="f-goal-layout-corner" value="corner">
+                <span class="layout-thumb layout-thumb-corner" aria-hidden="true"><span class="mini-corner"><span class="mini-row"><span class="mini-crest"></span><span class="mini-name"></span><span class="mini-score">1</span></span><span class="mini-row"><span class="mini-crest mini-crest-away"></span><span class="mini-name"></span><span class="mini-score">0</span></span><span class="mini-event"></span></span></span>
+                <span class="layout-name" data-t="goalCorner">Corner</span>
+                <span class="layout-desc small" data-t="goalCornerNote">Scoreboard in the top-left corner</span>
+              </label>
+              <label class="layout-card">
+                <input type="radio" name="f-goal-layout" id="f-goal-layout-bottom" value="bottom">
+                <span class="layout-thumb layout-thumb-bottom" aria-hidden="true"><span class="mini-bottomcard"><span class="mini-pill"></span><span class="mini-bcrest"></span><span class="mini-bname"></span><span class="mini-bscore">1 : 0</span><span class="mini-bname"></span><span class="mini-bcrest"></span></span></span>
+                <span class="layout-name" data-t="goalBottom">Bottom bar</span>
+                <span class="layout-desc small" data-t="goalBottomNote">Card centered along the bottom</span>
+              </label>
+            </div>
+          </fieldset>
+          <div class="small" data-t="goalLayoutNote">Without scene support the normal banner is used.</div>
           <div class="field"><label for="f-mode" data-t="mode">Mode</label><select id="f-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="f-goalsec" data-t="seconds">Banner (s)</label><input type="range" id="f-goalsec" min="0" max="60"><b id="f-goalsecv"></b></div>
-          <div class="field"><label for="f-goal-layout" data-t="goalLayout">Goal layout</label>
-              <select id="f-goal-layout">
-                <option value="bar" data-t="goalBar">Bar</option>
-                <option value="corner" data-t="goalCorner">Corner</option>
-                <option value="bottom" data-t="goalBottom">Bottom bar</option>
-              </select>
-          </div>
-          <div class="small" data-t="goalLayoutNote">Without scene support the normal banner is used.</div>
-          <div class="field"><label for="f-sound" data-t="sound">Sound</label><select id="f-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="field"><label for="f-sound" data-t="sound">Sound</label><select id="f-sound"><option value="">soft (default)</option></select></div>
           <div class="dur"><label for="f-volume" data-t="volume">Volume</label><input type="range" id="f-volume" min="0" max="100" step="5"><b id="f-volumev"></b></div>
+          <div class="row"><button type="button" class="g cardtest" id="f-test" data-tk="goal" data-t="test">Test</button></div>
         
   </div>
 </div>
@@ -454,6 +533,7 @@ table.matrix .switch { min-height:36px; }
       modules:"Modules", seconds:"Banner (s)", mode:"Mode",
       style:"Style", sound:"Sound", test:"Test", save:"Save",
       saved:"Saved.", lastMsg:"Casted", lastSentTv:"Casted", checkCard:"Queue", ncCard:"Notification Center", noneyet:"Nothing yet.", checked:"Last check: ",
+      lastNotify:"Last send: ", noSendsYet:"No sends yet.",
       err:"Error: ", sent:"Test sent.", loading:"Loading...",
       add:"Add", mode_banner:"Samsung", mode_full:"Full screen", mode_overlay:"Bar", mode_ticker:"News ticker", mode_both:"Both", mode_glass:"Glass bar", mode_panel:"Panel",
       volume:"Volume", ncDefault:"Notification Center default",
@@ -463,8 +543,9 @@ table.matrix .switch { min-height:36px; }
       routeTest:"Send one test banner", routePoll:"Check one module now", routeClear:"Empty the log",
       close:"Close", del:"Delete", cancel:"Cancel",
       generalCard:"General", appearanceCard:"Appearance and duration", soundCard:"Sound", backupCard:"Backup",
-      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.",
-      resetCfg:"Reset", resetNote:"Reset discards edits in this panel and reloads what the Shard has saved.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
+      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.", cfgCopyFail:"Could not copy. Select the text and copy it.",
+      cfgResetQ:"Reset the configuration to the initial values?", cfgResetDone:"Configuration reset.", routeConfig:"Clean config export (panel)",
+      resetCfg:"Reset", resetNote:"Reset replaces the saved configuration with the initial values. An API key, if any, is kept.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
       styleInSettings:"Banner style, sound and volume are in Settings.",
       chipActive:"Alerts active", chipIdle:"No modules on", chipOnline:"Connected", chipRetry:"Try again", chipLoading:"Loading...", depFallback:"NC ?"
     },
@@ -475,6 +556,7 @@ table.matrix .switch { min-height:36px; }
       modules:"M\u00F3dulos", seconds:"Banner (s)", mode:"Modo",
       style:"Estilo", sound:"Som", test:"Teste", save:"Guardar",
       saved:"Guardado.", lastMsg:"Emitido", lastSentTv:"Emitido", checkCard:"Fila", ncCard:"Notification Center", noneyet:"Ainda nada.", checked:"\u00DAltima verifica\u00E7\u00E3o: ",
+      lastNotify:"\u00DAltimo envio: ", noSendsYet:"Ainda sem envios.",
       err:"Erro: ", sent:"Teste enviado.", loading:"A carregar...",
       add:"Adicionar", mode_banner:"Samsung", mode_full:"Ecr\u00E3 inteiro", mode_overlay:"Barra", mode_ticker:"Ticker de notícias", mode_both:"Ambos", mode_glass:"Barra de vidro", mode_panel:"Painel",
       volume:"Volume", ncDefault:"Predefini\u00E7\u00E3o do Notification Center",
@@ -484,8 +566,9 @@ table.matrix .switch { min-height:36px; }
       routeTest:"Enviar um aviso de teste", routePoll:"Verificar um m\u00F3dulo agora", routeClear:"Esvaziar o registo",
       close:"Fechar", del:"Apagar", cancel:"Cancelar",
       generalCard:"Geral", appearanceCard:"Aspeto e dura\u00E7\u00E3o", soundCard:"Som", backupCard:"C\u00F3pia",
-      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.",
-      resetCfg:"Repor", resetNote:"Repor descarta as altera\u00E7\u00F5es neste painel e recarrega o que o Shard guardou.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
+      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.", cfgCopyFail:"N\u00E3o foi poss\u00EDvel copiar. Seleciona o texto e copia.",
+      cfgResetQ:"Repor a configura\u00E7\u00E3o para os valores iniciais?", cfgResetDone:"Configura\u00E7\u00E3o reposta.", routeConfig:"Exporta\u00E7\u00E3o limpa da configura\u00E7\u00E3o (painel)",
+      resetCfg:"Repor", resetNote:"Repor substitui a configura\u00E7\u00E3o guardada pelos valores iniciais. A chave API, se existir, \u00E9 mantida.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
       styleInSettings:"O estilo do aviso, o som e o volume est\u00E3o em Defini\u00E7\u00F5es.",
       chipActive:"Avisos ativos", chipIdle:"Sem m\u00F3dulos", chipOnline:"Ligado", chipRetry:"Tentar outra vez", chipLoading:"A carregar...", depFallback:"NC ?"
     }
@@ -517,6 +600,7 @@ table.matrix .switch { min-height:36px; }
     $("l-pt").className = lang === "pt" ? "on" : "";
     $("l-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
     $("l-pt").setAttribute("aria-pressed", lang === "pt" ? "true" : "false");
+    paintLastNotify();
   }
   var toastTimer = null, lastState = null;
   // Success floats at the bottom for 4 s; an error stays next to the control (Vetro 0.19.0).
@@ -595,6 +679,15 @@ table.matrix .switch { min-height:36px; }
     e.hidden = !linkFailed;
     if (linkFailed) { e.textContent = tr("chipRetry"); e.className = "chip bad"; }
   }
+  function paintLastNotify() {
+    var e = $("last-notify"), n = (lastState && lastState.lastNotify) || null, d, hh, mm, st;
+    if (!e) { return; }
+    if (!n || !n.status || !n.at) { e.textContent = tr("noSendsYet"); e.className = "msg"; return; }
+    d = new Date(n.at); hh = d.getHours(); mm = d.getMinutes(); st = String(n.status);
+    e.textContent = tr("lastNotify") + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm +
+      " \u2014 " + st + (n.reason ? " (" + n.reason + ")" : "");
+    e.className = "msg" + (st === "error" || st === "failed" || st === "suppressed" ? " warn" : "");
+  }
   function paintPreview() {
     if (!cfg) { return; }
     var lm = ["sport", "news", "weather", "civ"], lj, li, lg, le, lx;
@@ -610,6 +703,7 @@ table.matrix .switch { min-height:36px; }
       cs = (lastState && lastState.status && lastState.status[ck[cj]]) || null;
       cx.textContent = cs && cs.next ? (new Date(cs.next).toLocaleTimeString() + (cs.source ? " - " + cs.source : "")) : tr("noneyet");
     }
+    paintLastNotify();
     updateHeader();
   }
   function api(path, body) {
@@ -712,6 +806,123 @@ table.matrix .switch { min-height:36px; }
   }
   wireTabs(tabs, switchTab);
 
+  // ---- Backup card (the EPG shard's Copia card, shared by both panels) --------------------------------
+  // Show fetches the Shard's clean export (GET api/config: {config, defaults} - the config only, with
+  // no key or token in it); Copy puts that text on the clipboard (EPG copyConfig, adapted to note());
+  // Load validates the pasted JSON (a plain object, with any secret-looking field stripped) and POSTs
+  // it to the same validated api/config route the Save buttons use; Reset asks first (inline, Escape
+  // cancels, as in the EPG shard) and then POSTs those initial values. After a load/reset the panel
+  // reloads what the Shard saved through the shard's own state().
+  var cfgDefaults = null;
+  function cfgStripSecrets(v) {
+    var i, k, lk, out;
+    if (v instanceof Array) {
+      out = [];
+      for (i = 0; i < v.length; i++) { out.push(cfgStripSecrets(v[i])); }
+      return out;
+    }
+    if (!v || typeof v !== "object") { return v; }
+    out = {};
+    for (k in v) {
+      if (!v.hasOwnProperty(k)) { continue; }
+      lk = String(k).toLowerCase();
+      if (lk === "keys" || lk.indexOf("key") >= 0 || lk.indexOf("token") >= 0 || lk.indexOf("secret") >= 0 || lk.indexOf("passw") >= 0 || lk.indexOf("credential") >= 0) { continue; }
+      out[k] = cfgStripSecrets(v[k]);
+    }
+    return out;
+  }
+  function cfgParseImport(text) {
+    var d;
+    try { d = JSON.parse(text); }
+    catch (e) { return null; }
+    if (!d || typeof d !== "object" || d instanceof Array) { return null; }
+    d = cfgStripSecrets(d);
+    if (!Object.keys(d).length) { return null; }
+    return d;
+  }
+  function cfgFetch() {
+    return api("config").then(function (d) {
+      cfgDefaults = (d && d.defaults) || null;
+      return (d && d.config) || {};
+    });
+  }
+  function cfgShowConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    return cfgFetch().then(function (c) {
+      t.value = JSON.stringify(cfgStripSecrets(c), null, 2);
+      note("cfg-msg", tr("cfgShown"), "ok");
+    });
+  }
+  function cfgCopyConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    function done(ok) { note("cfg-msg", tr(ok ? "cfgCopied" : "cfgCopyFail"), ok ? "ok" : "err"); }
+    function legacy() {
+      try { t.focus(); t.select(); done(document.execCommand("copy")); }
+      catch (e) { done(false); }
+    }
+    function put() {
+      if (!t.value) { done(false); return; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t.value).then(function () { done(true); }, legacy);
+      } else { legacy(); }
+    }
+    if (t.value) { put(); }
+    else { cfgShowConfig().then(put, put); }
+  }
+  function cfgReloaded() {
+    dirty = false; lastSaveAt = Date.now(); updateSaveState();
+    return state();
+  }
+  function wireBackupCard() {
+    var show = $("btn-show-config"), copy = $("btn-copy-config"), load = $("btn-load-config"),
+      reset = $("btn-reset-config"), box = $("reset-box"), input = $("config-input");
+    if (!show || !copy || !load || !reset || !box || !input) { return; }
+    function hideReset(focusIt) {
+      box.hidden = true;
+      if (focusIt && reset.focus) { reset.focus(); }
+    }
+    // act() reports failures through say()/add-msg, which not every panel has; the card's own line
+    // always shows the error. The rethrow keeps act()'s fail feedback on the button.
+    function cfgAct(btn, p) {
+      return act(btn, p.catch(function (e) {
+        note("cfg-msg", tr("err") + e.message, "err");
+        throw e;
+      }));
+    }
+    show.addEventListener("click", function () { cfgAct(this, cfgShowConfig()); });
+    copy.addEventListener("click", function () { cfgCopyConfig(); });
+    load.addEventListener("click", function () {
+      var d = cfgParseImport(input.value);
+      if (!d) { note("cfg-msg", tr("cfgInvalid"), "err"); return; }
+      cfgAct(this, api("config", d).then(function () {
+        note("cfg-msg", tr("cfgLoaded"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    reset.addEventListener("click", function () {
+      box.hidden = false;
+      var cancel = $("btn-reset-cancel");
+      if (cancel && cancel.focus) { cancel.focus(); }
+    });
+    $("btn-reset-cancel").addEventListener("click", function () { hideReset(true); });
+    $("btn-reset-confirm").addEventListener("click", function () {
+      hideReset(false);
+      cfgAct(reset, cfgFetch().then(function () {
+        if (!cfgDefaults) { throw new Error(tr("cfgInvalid")); }
+        return api("config", cfgStripSecrets(cfgDefaults));
+      }).then(function () {
+        note("cfg-msg", tr("cfgResetDone"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" || e.keyCode === 27) { hideReset(true); }
+    });
+  }
+  wireBackupCard();
+
   // ---- Desporto (Shard A) translations and icons ------------------------------------------------------
   (function () {
     var TS = {
@@ -724,18 +935,21 @@ table.matrix .switch { min-height:36px; }
         a_start:"Kick-off", a_half:"Half-time", a_end:"Full time",
         alertdelay:"Match alert delay (s)", noDelay:"Now", provider:"Provider",
         sceneLayout:"Goal layout", goalLayout:"Goal layout", goalBar:"Bar", goalCorner:"Corner", goalBottom:"Bottom bar",
+        goalBarNote:"Normal banner, no scene", goalCornerNote:"Scoreboard in the top-left corner", goalBottomNote:"Card centered along the bottom",
         goalLayoutNote:"Without scene support the normal banner is used.",
         apikey:"API-Football key (TV only)", savekey:"Save key", checkkey:"Check key",
         remove:"Remove", noClub:"No club", noClubs:"No clubs yet: add one below.",
         addClubSlot:"+ Add club", change:"Change", chooseTeam:"Choose", search:"Search", clubExists:"Club already added.",
         noTeams:"No team list for this league.",
         keyok:"Key OK - remaining today: ", keynone:"No key saved yet.", keyset:"A key is saved.",
+        keyValid:"Valid", keyMissing:"Missing", keyToCheck:"To check",
         onlysoccer:"API-Football works for football only.",
         compsTitle:"Competitions",
         nextWarn:"Warn before kick-off", minutesBefore:"Minutes before",
         maxClubs:"Maximum ",
         clubAlertsTitle:"Alerts for this club", custom:"custom", inherited:"inherited (global)", useGlobal:"Use global",
-        previewSport:"Goals and match events use the style chosen in Settings.", previewHelpSport:"The selected club decides the crest, the name and which alerts are shown; style is in Settings."
+        previewSport:"Goals and match events use the style chosen in Settings.", previewHelpSport:"The selected club decides the crest, the name and which alerts are shown; style is in Settings.",
+        quietActive:"Quiet hours active"
       },
       pt: {
         title:"Desporto", tabSport:"Desporto", tabFootball:"Futebol", sport:"Desporto", sportSettings:"Defini\u00E7\u00F5es do futebol",
@@ -746,18 +960,21 @@ table.matrix .switch { min-height:36px; }
         a_start:"In\u00EDcio do jogo", a_half:"Intervalo", a_end:"Fim do jogo",
         alertdelay:"Atraso dos alertas de jogo (s)", noDelay:"Imediato", provider:"Fornecedor",
         sceneLayout:"Layout de golo", goalLayout:"Layout de golo", goalBar:"Barra", goalCorner:"Canto", goalBottom:"Barra em baixo",
+        goalBarNote:"Banner normal, sem cena", goalCornerNote:"Resultado no canto superior esquerdo", goalBottomNote:"Cart\u00E3o centrado em baixo",
         goalLayoutNote:"Sem suporte a cenas, \u00E9 usado o banner normal.",
         apikey:"Chave API-Football (s\u00F3 na TV)", savekey:"Guardar chave", checkkey:"Testar chave",
         remove:"Remover", noClub:"Nenhum", noClubs:"Ainda sem clubes: adicione abaixo.",
         addClubSlot:"+ Adicionar clube", change:"Alterar", chooseTeam:"Escolher", search:"Pesquisar", clubExists:"Clube j\u00E1 adicionado.",
         noTeams:"Sem lista de equipas para esta liga.",
         keyok:"Chave v\u00E1lida - restantes hoje: ", keynone:"Ainda sem chave.", keyset:"H\u00E1 uma chave guardada.",
+        keyValid:"V\u00E1lida", keyMissing:"Em falta", keyToCheck:"A verificar",
         onlysoccer:"A API-Football s\u00F3 funciona para futebol.",
         compsTitle:"Competi\u00E7\u00F5es",
         nextWarn:"Avisar antes do jogo", minutesBefore:"Minutos antes",
         maxClubs:"M\u00E1ximo ",
         clubAlertsTitle:"Alertas deste clube", custom:"personalizados", inherited:"herdados (globais)", useGlobal:"Herdar globais",
-        previewSport:"Os golos e os eventos do jogo usam o estilo escolhido em Defini\u00E7\u00F5es.", previewHelpSport:"O clube escolhido decide o emblema, o nome e os alertas mostrados; o estilo est\u00E1 em Defini\u00E7\u00F5es."
+        previewSport:"Os golos e os eventos do jogo usam o estilo escolhido em Defini\u00E7\u00F5es.", previewHelpSport:"O clube escolhido decide o emblema, o nome e os alertas mostrados; o estilo est\u00E1 em Defini\u00E7\u00F5es.",
+        quietActive:"Sil\u00EAncio ativo"
       }
     };
     var k;
@@ -830,7 +1047,7 @@ table.matrix .switch { min-height:36px; }
     box.innerHTML = html + "</tbody></table></div>";
   }
   // Club picker: leagues on the left, team search on the right. Choosing a team creates the club
-  // exactly as the old column picker did (alerts off, competitions from the league).
+  // exactly as the old column picker did (goal alert on and the rest off, competitions from the league).
   var pickSlot = -1, pickLeague = "", pickTeams = [];
   function pickMsg(s, cls) { note("pick-msg", s, cls); }
   function renderPickLeagues() {
@@ -888,6 +1105,7 @@ table.matrix .switch { min-height:36px; }
     if (!name) { return; }
     for (i = 0; i < clubs.length; i++) { if (String(clubs[i].id) === id && i !== pickSlot) { pickMsg(tr("clubExists"), "err"); return; } }
     for (ak in cfg.football.alerts) { if (cfg.football.alerts.hasOwnProperty(ak)) { fresh[ak] = false; } }
+    fresh.goal = true;
     cl = { id: id, name: name, league: pickLeague, comps: compsFor(pickLeague).map(function (c) { return c.id; }), news: false, alerts: fresh };
     if (clubs[pickSlot]) { clubs[pickSlot] = cl; } else { clubs.push(cl); }
     closeClubPop();
@@ -904,6 +1122,62 @@ table.matrix .switch { min-height:36px; }
   $("club-pop").addEventListener("click", function (e) { if (e.target === this) { closeClubPop(); } });
   document.addEventListener("keydown", function (e) { if ((e.key === "Escape" || e.keyCode === 27) && !$("club-pop").hidden) { closeClubPop(); } });
 
+  // ---- API-Football key state ---------------------------------------------------------------------------------------------
+  // The Shard only ever sends whether a key is saved (cfg.hasKey, a boolean), never the key itself.
+  // "Valid" is shown only after a successful Check key in this panel session; a saved key that has
+  // not been checked yet still reads "To check". No request is made just to paint this line.
+  var keyChecked = false;
+  function paintKeyState() {
+    var e = $("key-state");
+    if (!e) { return; }
+    if (!(cfg && cfg.hasKey)) { e.textContent = tr("keyMissing"); e.className = "msg err"; }
+    else if (keyChecked) { e.textContent = tr("keyValid"); e.className = "msg ok"; }
+    else { e.textContent = tr("keyToCheck"); e.className = "msg warn"; }
+  }
+
+  // Status line: the shared #last-notify line (last send, status/reason from state.lastNotify)
+  // plus the hub version and the active silence. /api/state carries no hub version or quiet
+  // field today, so read them defensively where they may appear and fall back to the shared
+  // "NC ?"; a suppressed last send is the silence the hub reports.
+  function paintHubState() {
+    var e = $("last-notify"), n = (lastState && lastState.lastNotify) || null,
+      hub = (lastState && lastState.hub) || (cfg && cfg.hub) || null, hv = "", quiet = false;
+    if (!e) { return; }
+    paintLastNotify();
+    if (!lastState && !cfg) { return; }
+    if (lastState && lastState.hubVersion) { hv = String(lastState.hubVersion); }
+    else if (hub && hub.version) { hv = String(hub.version); }
+    else if (cfg && cfg.hubVersion) { hv = String(cfg.hubVersion); }
+    else if (lastState && lastState.ncVersion) { hv = String(lastState.ncVersion); }
+    else if (cfg && cfg.ncVersion) { hv = String(cfg.ncVersion); }
+    if ((n && n.status === "suppressed") || (lastState && lastState.quiet) || (hub && hub.quiet) || (cfg && cfg.quiet)) { quiet = true; }
+    e.textContent += " \u2014 " + (hv ? tr("ncCard") + " " + (hv.charAt(0) === "v" ? hv : "v" + hv) : tr("depFallback"));
+    if (quiet) { e.textContent += " \u2014 " + tr("quietActive"); e.className = "msg warn"; }
+  }
+
+  // ---- goal layout drawing selector -----------------------------------------------------------------------------------------
+  // Radio cards with the same saved values as the old select ("bar", "corner", "bottom"): the config
+  // key and its values are unchanged, so existing saved configurations keep working as they were.
+  function goalLayoutValue() {
+    var els = document.getElementsByName("f-goal-layout"), i;
+    for (i = 0; i < els.length; i++) { if (els[i].checked) { return els[i].value; } }
+    return "bar";
+  }
+  function syncGoalLayoutCards() {
+    var els = document.getElementsByName("f-goal-layout"), i, lab;
+    for (i = 0; i < els.length; i++) {
+      lab = els[i].parentNode;
+      if (lab) { lab.className = String(lab.className || "").replace(/\s?\bon\b/g, "").replace(/^\s+|\s+$/g, "") + (els[i].checked ? " on" : ""); }
+    }
+  }
+  function setGoalLayout(value) {
+    var els = document.getElementsByName("f-goal-layout"), i, want = value || "bar", ok = false;
+    for (i = 0; i < els.length; i++) { if (els[i].value === want) { ok = true; } }
+    if (!ok) { want = "bar"; }
+    for (i = 0; i < els.length; i++) { els[i].checked = els[i].value === want; }
+    syncGoalLayoutCards();
+  }
+
   // ---- fill -----------------------------------------------------------------------------------------------------------------
   function fill() {
     var c = cfg;
@@ -913,13 +1187,14 @@ table.matrix .switch { min-height:36px; }
     fillMode($("f-mode"), c.football.mode);
     fillSound($("f-sound"), c.football.sound);
     range("f-goalsec", c.football.goalSeconds); range("f-volume", c.football.volume);
-    $("f-goal-layout").value = c.football.goalLayout || "bar";
+    setGoalLayout(c.football.goalLayout || "bar");
     var slcard = $("scene-layout-card");
     if (slcard) { slcard.hidden = c.scene === false; }
     $("f-next-enabled").checked = !!(c.football.nextGame && c.football.nextGame.enabled);
     $("f-next-minutes").value = String((c.football.nextGame && c.football.nextGame.minutes) || 0);
     clubs = JSON.parse(JSON.stringify(c.football.clubs || []));
     renderClubs();
+    paintKeyState();
     applyTabVisibility();
     dirty = false;
   }
@@ -932,7 +1207,7 @@ table.matrix .switch { min-height:36px; }
         provider: $("f-provider").value, clubs: clubs,
         alerts: { goal: fb.goal, card: fb.card, sub: fb.sub, varNo: fb.varNo, penalty: fb.penalty, penMiss: fb.penMiss, start: fb.start, half: fb.half, end: fb.end },
         goalSeconds: parseInt($("f-goalsec").value, 10),
-        goalLayout: $("f-goal-layout").value,
+        goalLayout: goalLayoutValue(),
         sound: $("f-sound").value, mode: $("f-mode").value, volume: parseInt($("f-volume").value, 10),
         nextGame: { enabled: $("f-next-enabled").checked, minutes: parseInt($("f-next-minutes").value, 10) }
       }
@@ -962,9 +1237,11 @@ table.matrix .switch { min-height:36px; }
       if (first && cfg.lang && cfg.lang !== lang) { lang = cfg.lang; document.documentElement.lang = lang; applyText(); }
       if (first || !dirty) { fill(); }
       $("api-help").textContent = lang === "pt"
-        ? "Estado publico (sem chaves):\n  curl http://<TV-IP>:8099/plugins/match-alerts/api/last\n\nRotas:\n  GET  /api/state     estado completo (painel)\n  GET  /api/last      vista publica\n  POST /api/teams     lista de equipas {sport,league,provider}\n  POST /api/keycheck  valida a chave API-Football\n  POST /api/test      {kind:goal|against|card|sub|var|penalty|penMiss|start|half|end|next}\n  POST /api/poll      {module:sport}\n  POST /api/clearlog  esvazia o registo\n\nNota: o Vetro recusa pedidos com Origin de outro site; use um script na TV ou localhost."
-        : "Public state (no keys):\n  curl http://<TV-IP>:8099/plugins/match-alerts/api/last\n\nRoutes:\n  GET  /api/state     full state (panel only)\n  GET  /api/last      public read-only view\n  POST /api/teams     team list {sport,league,provider}\n  POST /api/keycheck  validate the API-Football key\n  POST /api/test      {kind:goal|against|card|sub|var|penalty|penMiss|start|half|end|next}\n  POST /api/poll      {module:sport}\n  POST /api/clearlog  empties the log\n\nNote: Vetro refuses requests with an Origin from another site; use a script on the TV or localhost.";
+        ? "Estado publico (sem chaves):\n  curl http://<TV-IP>:8099/plugins/match-alerts/api/last\n\nRotas:\n  GET  /api/state     estado completo (painel)\n  GET  /api/last      vista publica\n  GET  /api/config    configuracao limpa para copiar (painel)\n  POST /api/config    guarda/carrega a configuracao {lang,modules,football,sim}\n  POST /api/teams     lista de equipas {sport,league,provider}\n  POST /api/keycheck  valida a chave API-Football\n  POST /api/test      {kind:goal|against|card|sub|var|penalty|penMiss|start|half|end|next}\n  POST /api/poll      {module:sport}\n  POST /api/clearlog  esvazia o registo\n\nNota: o Vetro recusa pedidos com Origin de outro site; use um script na TV ou localhost."
+        : "Public state (no keys):\n  curl http://<TV-IP>:8099/plugins/match-alerts/api/last\n\nRoutes:\n  GET  /api/state     full state (panel only)\n  GET  /api/last      public read-only view\n  GET  /api/config    clean config export (panel)\n  POST /api/config    save/load the configuration {lang,modules,football,sim}\n  POST /api/teams     team list {sport,league,provider}\n  POST /api/keycheck  validate the API-Football key\n  POST /api/test      {kind:goal|against|card|sub|var|penalty|penMiss|start|half|end|next}\n  POST /api/poll      {module:sport}\n  POST /api/clearlog  empties the log\n\nNote: Vetro refuses requests with an Origin from another site; use a script on the TV or localhost.";
       paintPreview();
+      paintHubState();
+      paintKeyState();
       updateSaveState();
     });
   }
@@ -972,6 +1249,8 @@ table.matrix .switch { min-height:36px; }
   // ---- language --------------------------------------------------------------------------------------------------------------
   function setLang(l) {
     lang = l; document.documentElement.lang = l; applyText();
+    paintHubState();
+    paintKeyState();
     updateSaveState();
     if (!dirty) { fill(); }
     api("config", { lang: l }).catch(function () {});
@@ -1050,7 +1329,7 @@ table.matrix .switch { min-height:36px; }
   });
 
   var setTimer = null;
-  $("tab-setup").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
+  $("tab-setup").addEventListener("change", function (e) { if (e.target && e.target.id === "config-input") { return; } clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
   (function () { var ib = document.querySelectorAll("[data-tt]"), q; for (q = 0; q < ib.length; q++) { ib[q].setAttribute("title", tr(ib[q].getAttribute("data-tt"))); ib[q].setAttribute("aria-label", tr(ib[q].getAttribute("data-tt"))); } }());
   $("sport-set-open").addEventListener("click", function () { $("sport-pop").hidden = false; $("sport-pop-close").focus(); });
   function closeSportPop() { $("sport-pop").hidden = true; $("sport-set-open").focus(); }
@@ -1058,6 +1337,7 @@ table.matrix .switch { min-height:36px; }
   $("sport-pop").addEventListener("click", function (e) { if (e.target === this) { closeSportPop(); } });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("sport-pop").hidden) { closeSportPop(); } });
   var sportTimer = null;
+  $("f-goal-layout").addEventListener("change", syncGoalLayoutCards);
   $("sport-pop").addEventListener("change", function (e) { if (e.target.id === "apikey") { return; } clearTimeout(sportTimer); sportTimer = setTimeout(function () { save().then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
 
   document.body.addEventListener("click", function (e) {
@@ -1070,13 +1350,15 @@ table.matrix .switch { min-height:36px; }
   });
   $("savekey").addEventListener("click", function () {
     act(this, api("config", { apiKey: $("apikey").value }).then(function () {
-      $("apikey").value = ""; note("keymsg", tr("keyset"), "ok"); return state();
+      $("apikey").value = ""; keyChecked = false; note("keymsg", tr("keyset"), "ok"); return state();
     }));
   });
   $("checkkey").addEventListener("click", function () {
+    keyChecked = false; paintKeyState();
     act(this, api("keycheck", {}).then(function (d) {
+      keyChecked = true; paintKeyState();
       $("keymsg").textContent = tr("keyok") + d.remaining + " (" + (d.plan || "-") + ")";
-    }).catch(function (e) { $("keymsg").textContent = tr("err") + e.message; }));
+    }).catch(function (e) { keyChecked = false; paintKeyState(); $("keymsg").textContent = tr("err") + e.message; }));
   });
 
   sectionIcons();

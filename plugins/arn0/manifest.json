@@ -1,0 +1,10 @@
+{
+  "id": "arn0",
+  "name": "Arn0+",
+  "version": "0.1.2",
+  "apiVersion": 1,
+  "permissions": ["exec"],
+  "author": "dx616b",
+  "description": "Turns the TV panel off when Arn0+ asks, using Vetro's root agent and Samsung's display service. No network access.",
+  "main": "index.js"
+}

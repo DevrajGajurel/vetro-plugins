@@ -99,7 +99,7 @@ label.f { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; }
 .switch input:checked { background:var(--action); border-color:var(--accent); }
 .switch input:checked::before { transform:translateX(16px); background:var(--text); }
 .switch input:disabled { opacity:.45; cursor:default; }
-/* No On/Off labels: only the switch itself. */
+/* No On/Off labels: only the switch itself (VETRO-UI-SHARDS.md). */
 .switch span { display:none; }
 @media (forced-colors:active) { .switch input { appearance:auto; -webkit-appearance:auto; } .switch input::before { display:none; } }
 .modgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px 14px; margin-top:10px; }
@@ -127,6 +127,8 @@ button.fail { border-color:var(--bad); }
 .msg { font-size:12px; color:var(--dim); min-height:16px; margin-top:8px; }
 .msg.ok { color:var(--ok); }
 .msg.err { color:var(--bad); }
+.msg.warn { color:var(--warn); }
+#last-notify { margin:0 0 8px; font-size:11px; }
 .club { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
 .club-head { display:flex; align-items:center; gap:8px; }
 .club-head b { flex:1; font-size:14px; }
@@ -157,6 +159,7 @@ details.sec .grid { margin-top:8px; }
 @media (max-width:620px) { #w-slots, .wslot-row { grid-template-columns:1fr; } }
 .tabnav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:14px; }
 pre { white-space:pre-wrap; word-break:break-word; margin:0; font:11px/1.5 var(--mono,monospace); }
+#config-input { font-family:var(--mono,monospace); }
 .hidden { display:none !important; }
 #toast[hidden] { display:none !important; }
 
@@ -284,6 +287,9 @@ table.matrix .switch { min-height:36px; }
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 @media (max-width:620px) { .head { flex-wrap:wrap; } .head-id { flex:1; } .head-lead { display:none; } .lang { order:2; } .chips { order:3; flex-basis:100%; justify-content:flex-start; flex-wrap:wrap; } }
 
+details.adv > summary { pointer-events:auto; cursor:pointer; padding:10px 0 2px; }
+details.adv > summary::before { content:"\25B8  "; }
+details.adv[open] > summary::before { content:"\25BE  "; }
 </style>
 </head>
 <body>
@@ -296,37 +302,17 @@ table.matrix .switch { min-height:36px; }
   </div>
   <div class="lang" role="group" aria-label="Language"><button type="button" id="l-en" aria-pressed="true" aria-label="English">EN</button><button type="button" id="l-pt" aria-pressed="false" aria-label="Portugu&#234;s">PT</button></div>
 </div>
+<div class="msg" id="last-notify" aria-live="polite">No sends yet.</div>
 
 <div class="tabs" role="tablist" aria-label="Sections">
-  <button type="button" id="tabbtn-setup" role="tab" aria-selected="true" aria-controls="tab-setup" data-tab="settings" class="on" data-t="tabSettings">Settings</button>
-  <button type="button" id="tabbtn-news" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-news" data-tab="news" data-t="tabNews">News</button>
+  <button type="button" id="tabbtn-news" role="tab" aria-selected="true" aria-controls="tab-news" data-tab="news" class="on" data-t="tabNews">News</button>
   <button type="button" id="tabbtn-weather" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-weather" data-tab="weather" data-t="tabWeather">Weather</button>
   <button type="button" id="tabbtn-civ" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-civ" data-tab="civ" data-t="tabCiv">Emergency</button>
+  <button type="button" id="tabbtn-setup" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-setup" data-tab="settings" data-t="tabSettings">Settings</button>
   <button type="button" id="tabbtn-tech" role="tab" aria-selected="false" tabindex="-1" aria-controls="tab-tech" data-tab="system" data-t="tabSystem">System</button>
 </div>
-<!-- ============ SETTINGS ============ -->
-<div class="tab on" id="tab-setup" role="tabpanel" aria-labelledby="tabbtn-setup">
-  <div class="appcols">
-  <div class="stack col1">
-    <div class="card wide full">
-      <details class="sec" open>
-        <summary data-t="generalCard">General</summary>
-        <div class="modgrid">
-          <div class="setting"><label for="m-news" id="m-news-name" data-t="news">News</label><label class="switch"><input type="checkbox" role="switch" id="m-news" aria-labelledby="m-news-name"><span aria-hidden="true"></span></label></div>
-          <div class="setting"><label for="m-weather" id="m-weather-name" data-t="weather">Weather</label><label class="switch"><input type="checkbox" role="switch" id="m-weather" aria-labelledby="m-weather-name"><span aria-hidden="true"></span></label></div>
-          <div class="setting"><label for="m-civ" id="m-civ-name" data-t="tabCiv">Emergency</label><label class="switch"><input type="checkbox" role="switch" id="m-civ" aria-labelledby="m-civ-name"><span aria-hidden="true"></span></label></div>
-        </div>
-      </details>
-      <div class="msg" id="save-state" aria-live="polite"></div>
-    </div>
-
-  </div>
-  
-  </div>
-</div>
-
 <!-- ============ NEWS ============ -->
-<div class="tab" id="tab-news" role="tabpanel" aria-labelledby="tabbtn-news" hidden>
+<div class="tab on" id="tab-news" role="tabpanel" aria-labelledby="tabbtn-news">
   <div class="layout">
   <div class="pairgrid pairrow">
     <div class="card wide activecard paircard">
@@ -351,8 +337,13 @@ table.matrix .switch { min-height:36px; }
         <label class="f" for="n-ignore" data-t="newsIgnore">Words to ignore (one per line)</label>
         <textarea id="n-ignore" rows="4" style="width:100%;max-width:420px"></textarea>
         <div class="small" data-t="newsIgnoreNote">A headline containing any of these is not announced.</div>
+        <label class="f" for="n-keep" data-t="newsKeep">Words of interest (one per line)</label>
+        <textarea id="n-keep" rows="4" style="width:100%;max-width:420px"></textarea>
+        <div class="small" data-t="newsKeepNote">Only headlines containing any of these are announced. Leave empty to announce everything.</div>
         <div class="setting"><label for="n-breaking" id="n-breaking-name" data-t="newsBreaking">Breaking news</label><label class="switch"><input type="checkbox" role="switch" id="n-breaking" aria-labelledby="n-breaking-name"><span aria-hidden="true"></span></label></div>
         <div class="small" data-t="newsBreakingNote">Urgent alerts: strong words or the same story in several sources.</div>
+        <div class="setting"><label for="n-sequence" id="n-sequence-name" data-t="newsSequence">Up to 3 headlines at once</label><label class="switch"><input type="checkbox" role="switch" id="n-sequence" aria-labelledby="n-sequence-name"><span aria-hidden="true"></span></label></div>
+        <div class="small" data-t="newsSequenceNote">Up to three new headlines of the same source go out together, with one logo.</div>
               </details>
     </div>
   </div>
@@ -386,6 +377,16 @@ table.matrix .switch { min-height:36px; }
           <div>
             <label class="f" for="w-interval" data-t="interval">Interval (min)</label>
             <div class="dur" style="margin-top:0"><input type="range" id="w-interval" min="5" max="240" step="5"><b id="w-intervalv"></b></div>
+          </div>
+        </div>
+        <div class="grid">
+          <div style="display:none">
+            <label class="f" for="w-banner-morning" data-t="wxBannerMorning">Morning banner</label>
+            <input type="time" id="w-banner-morning">
+          </div>
+          <div>
+            <label class="f" for="w-banner-evening" data-t="wxBannerEvening">Evening banner</label>
+            <input type="time" id="w-banner-evening">
           </div>
         </div>
       </details>
@@ -434,11 +435,69 @@ table.matrix .switch { min-height:36px; }
         <div class="setting"><label for="civ-orange" id="civ-orange-name" data-t="civOrange">Orange</label><label class="switch"><input type="checkbox" role="switch" id="civ-orange" aria-labelledby="civ-orange-name"><span aria-hidden="true"></span></label></div>
         <div class="setting"><label for="civ-red" id="civ-red-name" data-t="civRed">Red</label><label class="switch"><input type="checkbox" role="switch" id="civ-red" aria-labelledby="civ-red-name"><span aria-hidden="true"></span></label></div>
         <div class="setting"><label for="civ-anepc" id="civ-anepc-name">ANEPC - Aviso &agrave; popula&ccedil;&atilde;o</label><label class="switch"><input type="checkbox" role="switch" id="civ-anepc" aria-labelledby="civ-anepc-name"><span aria-hidden="true"></span></label></div>
+        <div class="setting"><label for="civ-endnotice" id="civ-endnotice-name" data-t="civEndNotice">Notify when a warning ends</label><label class="switch"><input type="checkbox" role="switch" id="civ-endnotice" aria-labelledby="civ-endnotice-name"><span aria-hidden="true"></span></label></div>
               </div>
       </details>
     </div>
   </div>
   </div>
+  </div>
+</div>
+
+<!-- ============ SETTINGS ============ -->
+<div class="tab" id="tab-setup" role="tabpanel" aria-labelledby="tabbtn-setup" hidden>
+  <div class="appcols">
+  <div class="stack col1">
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="generalCard">General</summary>
+        <div class="modgrid">
+          <div class="setting"><label for="m-news" id="m-news-name" data-t="news">News</label><label class="switch"><input type="checkbox" role="switch" id="m-news" aria-labelledby="m-news-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="m-weather" id="m-weather-name" data-t="weather">Weather</label><label class="switch"><input type="checkbox" role="switch" id="m-weather" aria-labelledby="m-weather-name"><span aria-hidden="true"></span></label></div>
+          <div class="setting"><label for="m-civ" id="m-civ-name" data-t="tabCiv">Emergency</label><label class="switch"><input type="checkbox" role="switch" id="m-civ" aria-labelledby="m-civ-name"><span aria-hidden="true"></span></label></div>
+        </div>
+      </details>
+      <div class="msg" id="save-state" aria-live="polite"></div>
+    </div>
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="alertCard">Alert on the TV</summary>
+        <div class="setting"><label for="sh-on" id="sh-on-name" data-t="commonOn">The same for all three</label><label class="switch"><input type="checkbox" role="switch" id="sh-on" aria-labelledby="sh-on-name"><span aria-hidden="true"></span></label></div>
+        <div id="sh-fields">
+          <div class="field"><label for="sh-mode" data-t="mode">Mode</label><select id="sh-mode"></select></div>
+          <div class="dur"><label for="sh-seconds" data-t="seconds">Banner (s)</label><input type="range" id="sh-seconds" min="0" max="30"><b id="sh-secondsv"></b></div>
+          <div class="field"><label for="sh-sound" data-t="sound">Sound</label><select id="sh-sound"></select></div>
+          <div class="dur"><label for="sh-volume" data-t="volume">Volume</label><input type="range" id="sh-volume" min="0" max="100" step="5"><b id="sh-volumev"></b></div>
+        </div>
+        <div class="small" id="sh-off" data-t="commonOff" hidden>Each one uses its own values (Advanced, in its settings).</div>
+      </details>
+    </div>
+    <div class="card wide full">
+      <details class="sec" open>
+        <summary data-t="backupCard">Backup</summary>
+        <div class="small" data-t="resetNote">Reset replaces the saved configuration with the initial values. An API key, if any, is kept.</div>
+        <div class="row">
+          <button type="button" class="g" id="btn-show-config" data-t="cfgShow">Show config</button>
+          <button type="button" class="g" id="btn-copy-config" data-t="cfgCopy">Copy</button>
+        </div>
+        <label class="f" for="config-input" data-t="cfgPaste">Paste configuration (JSON)</label>
+        <textarea id="config-input" rows="6" spellcheck="false"></textarea>
+        <div class="row">
+          <button type="button" class="g" id="btn-load-config" data-t="cfgLoad">Load config</button>
+          <button type="button" class="g" id="btn-reset-config" data-t="resetCfg">Reset</button>
+        </div>
+        <div id="reset-box" class="inline-confirm" hidden>
+          <p data-t="cfgResetQ">Reset the configuration to the initial values?</p>
+          <div class="row">
+            <button type="button" id="btn-reset-cancel" data-t="cancel">Cancel</button>
+            <button type="button" id="btn-reset-confirm" data-t="resetCfg">Reset</button>
+          </div>
+        </div>
+        <div class="msg" id="cfg-msg" aria-live="polite"></div>
+      </details>
+    </div>
+  </div>
+  
   </div>
 </div>
 
@@ -449,6 +508,7 @@ table.matrix .switch { min-height:36px; }
       <summary data-t="techApi">API and examples</summary>
       <div class="table-wrap"><table class="api"><thead><tr><th data-t="thRoute">Route</th><th data-t="thUse">Use</th></tr></thead><tbody>
         <tr><td>GET /api/last</td><td data-t="routeLast">Public state, no key</td></tr>
+        <tr><td>GET /api/config</td><td data-t="routeConfig">Clean config export (panel)</td></tr>
         <tr><td>POST /api/geocode</td><td>Search a place by name</td></tr>
         <tr><td>POST /api/test</td><td data-t="routeTest">Send one test banner</td></tr>
         <tr><td>POST /api/poll</td><td data-t="routePoll">Check one module now</td></tr>
@@ -465,16 +525,16 @@ table.matrix .switch { min-height:36px; }
 <div id="weather-pop" class="popup" hidden>
   <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="weather-pop-title">
     <div class="dhead"><h2 id="weather-pop-title" data-t="weatherSettings">Weather settings</h2><button type="button" class="g" id="weather-pop-close" data-t="close">Close</button></div>
-          <div class="field"><label for="w-layout" data-t="wxLayout">Weather on the TV</label><select id="w-layout"></select></div>
-          <div class="setting"><label for="w-show-now" id="w-show-now-name" data-t="wxNow">Now</label><label class="switch"><input type="checkbox" role="switch" id="w-show-now" aria-labelledby="w-show-now-name"><span aria-hidden="true"></span></label></div>
-          <div class="setting"><label for="w-show-tomorrow" id="w-show-tomorrow-name" data-t="wxTomorrow">Tomorrow</label><label class="switch"><input type="checkbox" role="switch" id="w-show-tomorrow" aria-labelledby="w-show-tomorrow-name"><span aria-hidden="true"></span></label></div>
-          <div class="setting"><label for="w-show-hours" id="w-show-hours-name" data-t="wxHours">Hours of the day</label><label class="switch"><input type="checkbox" role="switch" id="w-show-hours" aria-labelledby="w-show-hours-name"><span aria-hidden="true"></span></label></div>
-          <div class="setting"><label for="w-show-days" id="w-show-days-name" data-t="wxDays">Next days</label><label class="switch"><input type="checkbox" role="switch" id="w-show-days" aria-labelledby="w-show-days-name"><span aria-hidden="true"></span></label></div>
-          <div class="field"><label data-t="wxTestLbl">Test the bar</label><div><button type="button" class="g" id="w-test-sq" data-t="wxTestSq">Square</button> <button type="button" class="g" id="w-test-h" data-t="wxTestH">Horizontal</button> <button type="button" class="g" id="w-test-v" data-t="wxTestV">Vertical</button></div></div>
-          <div class="field"><label for="w-mode" data-t="mode">Mode</label><select id="w-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
+          <div class="field"><label for="w-morning" data-t="wxMorning">Morning</label><select id="w-morning"><option value="samsung" data-t="wxf_samsung">Samsung</option><option value="ticker" data-t="wxf_ticker">Current conditions</option><option value="lateral" data-t="wxf_lateral">Next hours</option><option value="rodape" data-t="wxf_rodape">Extended forecast</option></select></div>
+          <div class="field"><label for="w-day" data-t="wxDay">Rest of the day</label><select id="w-day"><option value="samsung" data-t="wxf_samsung">Samsung</option><option value="ticker" data-t="wxf_ticker">Current conditions</option><option value="lateral" data-t="wxf_lateral">Next hours</option><option value="rodape" data-t="wxf_rodape">Extended forecast</option></select></div>
+          <div class="field"><label for="w-evening" data-t="wxEvening">Evening</label><select id="w-evening"><option value="samsung" data-t="wxf_samsung">Samsung</option><option value="ticker" data-t="wxf_ticker">Current conditions</option><option value="lateral" data-t="wxf_lateral">Next hours</option><option value="rodape" data-t="wxf_rodape">Extended forecast</option></select></div>
+          <div class="field"><label data-t="wxTestLbl">Test</label><div><button type="button" class="g" id="w-test-samsung" data-t="wxf_samsung">Samsung</button> <button type="button" class="g" id="w-test-ticker" data-t="wxf_ticker">Current conditions</button> <button type="button" class="g" id="w-test-lateral" data-t="wxf_lateral">Next hours</button> <button type="button" class="g" id="w-test-rodape" data-t="wxf_rodape">Extended forecast</button></div></div>
+          <div class="small" id="w-common" data-t="commonUsed" hidden>Mode, duration, sound and volume: common to all three (Settings).</div>
+          <details class="adv" id="w-adv"><summary data-t="advanced">Advanced</summary>
           <div class="dur"><label for="w-seconds" data-t="seconds">Banner (s)</label><input type="range" id="w-seconds" min="0" max="30"><b id="w-secondsv"></b></div>
           <div class="field"><label for="w-sound" data-t="sound">Sound</label><select id="w-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="w-volume" data-t="volume">Volume</label><input type="range" id="w-volume" min="0" max="100" step="5"><b id="w-volumev"></b></div>
+          </details>
         
   </div>
 </div>
@@ -482,10 +542,13 @@ table.matrix .switch { min-height:36px; }
 <div id="civ-pop" class="popup" hidden>
   <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="civ-pop-title">
     <div class="dhead"><h2 id="civ-pop-title" data-t="civSettings">Civil protection settings</h2><button type="button" class="g" id="civ-pop-close" data-t="close">Close</button></div>
+          <div class="small" id="civ-common" data-t="commonUsed" hidden>Mode, duration, sound and volume: common to all three (Settings).</div>
+          <details class="adv" id="civ-adv"><summary data-t="advanced">Advanced</summary>
           <div class="field"><label for="civ-mode" data-t="mode">Mode</label><select id="civ-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="civ-seconds" data-t="seconds">Banner (s)</label><input type="range" id="civ-seconds" min="0" max="60"><b id="civ-secondsv"></b></div>
           <div class="field"><label for="civ-sound" data-t="sound">Sound</label><select id="civ-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="civ-volume" data-t="volume">Volume</label><input type="range" id="civ-volume" min="0" max="100" step="5"><b id="civ-volumev"></b></div>
+          </details>
         
     <div class="dur"><label for="civ-interval" data-t="interval">Interval (min)</label><input type="range" id="civ-interval" min="5" max="240" step="5"><b id="civ-intervalv"></b></div>
   </div>
@@ -511,10 +574,13 @@ table.matrix .switch { min-height:36px; }
                 <option value="large" data-t="textSizeLarge">Larger</option>
               </select>
           </div>
+          <div class="small" id="n-common" data-t="commonUsed" hidden>Mode, duration, sound and volume: common to all three (Settings).</div>
+          <details class="adv" id="n-adv"><summary data-t="advanced">Advanced</summary>
           <div class="field"><label for="n-mode" data-t="mode">Mode</label><select id="n-mode"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="n-seconds" data-t="seconds">Banner (s)</label><input type="range" id="n-seconds" min="0" max="30"><b id="n-secondsv"></b></div>
           <div class="field"><label for="n-sound" data-t="sound">Sound</label><select id="n-sound"><option value="" data-t="ncDefault">Notification Center default</option></select></div>
           <div class="dur"><label for="n-volume" data-t="volume">Volume</label><input type="range" id="n-volume" min="0" max="100" step="5"><b id="n-volumev"></b></div>
+          </details>
         
   </div>
 </div>
@@ -552,6 +618,7 @@ table.matrix .switch { min-height:36px; }
       modules:"Modules", seconds:"Banner (s)", mode:"Mode",
       style:"Style", sound:"Sound", test:"Test", save:"Save",
       saved:"Saved.", lastMsg:"Casted", lastSentTv:"Casted", checkCard:"Queue", ncCard:"Notification Center", noneyet:"Nothing yet.", checked:"Last check: ",
+      lastNotify:"Last send: ", noSendsYet:"No sends yet.",
       err:"Error: ", sent:"Test sent.", loading:"Loading...",
       add:"Add", mode_banner:"Samsung", mode_full:"Full screen", mode_overlay:"Bar", mode_ticker:"News ticker", mode_both:"Both", mode_glass:"Glass bar", mode_panel:"Panel",
       volume:"Volume", ncDefault:"Notification Center default",
@@ -561,8 +628,9 @@ table.matrix .switch { min-height:36px; }
       routeTest:"Send one test banner", routePoll:"Check one module now", routeClear:"Empty the log",
       close:"Close", del:"Delete", cancel:"Cancel",
       generalCard:"General", appearanceCard:"Appearance and duration", soundCard:"Sound", backupCard:"Backup",
-      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.",
-      resetCfg:"Reset", resetNote:"Reset discards edits in this panel and reloads what the Shard has saved.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
+      cfgShow:"Show config", cfgCopy:"Copy", cfgLoad:"Load config", cfgPaste:"Paste configuration (JSON)", cfgShown:"Config shown below.", cfgCopied:"Config copied.", cfgLoaded:"Config loaded.", cfgInvalid:"Invalid JSON.", cfgCopyFail:"Could not copy. Select the text and copy it.",
+      cfgResetQ:"Reset the configuration to the initial values?", cfgResetDone:"Configuration reset.", routeConfig:"Clean config export (panel)",
+      resetCfg:"Reset", resetNote:"Reset replaces the saved configuration with the initial values. An API key, if any, is kept.", settingsWord:"all settings", statusTitle:"Status", depTitle:"Dependencies", depNote:"Hub, app and service", linkTitle:"Connection", linkNote:"Panel to Shard",
       styleInSettings:"Banner style, sound and volume are in Settings.",
       chipActive:"Alerts active", chipIdle:"No modules on", chipOnline:"Connected", chipRetry:"Try again", chipLoading:"Loading...", depFallback:"NC ?"
     },
@@ -573,6 +641,7 @@ table.matrix .switch { min-height:36px; }
       modules:"M\u00F3dulos", seconds:"Banner (s)", mode:"Modo",
       style:"Estilo", sound:"Som", test:"Teste", save:"Guardar",
       saved:"Guardado.", lastMsg:"Emitido", lastSentTv:"Emitido", checkCard:"Fila", ncCard:"Notification Center", noneyet:"Ainda nada.", checked:"\u00DAltima verifica\u00E7\u00E3o: ",
+      lastNotify:"\u00DAltimo envio: ", noSendsYet:"Ainda sem envios.",
       err:"Erro: ", sent:"Teste enviado.", loading:"A carregar...",
       add:"Adicionar", mode_banner:"Samsung", mode_full:"Ecr\u00E3 inteiro", mode_overlay:"Barra", mode_ticker:"Ticker de notícias", mode_both:"Ambos", mode_glass:"Barra de vidro", mode_panel:"Painel",
       volume:"Volume", ncDefault:"Predefini\u00E7\u00E3o do Notification Center",
@@ -582,8 +651,9 @@ table.matrix .switch { min-height:36px; }
       routeTest:"Enviar um aviso de teste", routePoll:"Verificar um m\u00F3dulo agora", routeClear:"Esvaziar o registo",
       close:"Fechar", del:"Apagar", cancel:"Cancelar",
       generalCard:"Geral", appearanceCard:"Aspeto e dura\u00E7\u00E3o", soundCard:"Som", backupCard:"C\u00F3pia",
-      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.",
-      resetCfg:"Repor", resetNote:"Repor descarta as altera\u00E7\u00F5es neste painel e recarrega o que o Shard guardou.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
+      cfgShow:"Mostrar config", cfgCopy:"Copiar", cfgLoad:"Carregar config", cfgPaste:"Colar configura\u00E7\u00E3o (JSON)", cfgShown:"Config apresentada abaixo.", cfgCopied:"Config copiada.", cfgLoaded:"Config carregada.", cfgInvalid:"JSON inv\u00E1lido.", cfgCopyFail:"N\u00E3o foi poss\u00EDvel copiar. Seleciona o texto e copia.",
+      cfgResetQ:"Repor a configura\u00E7\u00E3o para os valores iniciais?", cfgResetDone:"Configura\u00E7\u00E3o reposta.", routeConfig:"Exporta\u00E7\u00E3o limpa da configura\u00E7\u00E3o (painel)",
+      resetCfg:"Repor", resetNote:"Repor substitui a configura\u00E7\u00E3o guardada pelos valores iniciais. A chave API, se existir, \u00E9 mantida.", settingsWord:"todas as defini\u00E7\u00F5es", statusTitle:"Estado", depTitle:"Depend\u00EAncias", depNote:"Hub, app e servi\u00E7o", linkTitle:"Liga\u00E7\u00E3o", linkNote:"Painel ao Shard",
       styleInSettings:"O estilo do aviso, o som e o volume est\u00E3o em Defini\u00E7\u00F5es.",
       chipActive:"Avisos ativos", chipIdle:"Sem m\u00F3dulos", chipOnline:"Ligado", chipRetry:"Tentar outra vez", chipLoading:"A carregar...", depFallback:"NC ?"
     }
@@ -615,6 +685,7 @@ table.matrix .switch { min-height:36px; }
     $("l-pt").className = lang === "pt" ? "on" : "";
     $("l-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
     $("l-pt").setAttribute("aria-pressed", lang === "pt" ? "true" : "false");
+    paintLastNotify();
   }
   var toastTimer = null, lastState = null;
   // Success floats at the bottom for 4 s; an error stays next to the control (Vetro 0.19.0).
@@ -693,6 +764,15 @@ table.matrix .switch { min-height:36px; }
     e.hidden = !linkFailed;
     if (linkFailed) { e.textContent = tr("chipRetry"); e.className = "chip bad"; }
   }
+  function paintLastNotify() {
+    var e = $("last-notify"), n = (lastState && lastState.lastNotify) || null, d, hh, mm, st;
+    if (!e) { return; }
+    if (!n || !n.status || !n.at) { e.textContent = tr("noSendsYet"); e.className = "msg"; return; }
+    d = new Date(n.at); hh = d.getHours(); mm = d.getMinutes(); st = String(n.status);
+    e.textContent = tr("lastNotify") + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm +
+      " \u2014 " + st + (n.reason ? " (" + n.reason + ")" : "");
+    e.className = "msg" + (st === "error" || st === "failed" || st === "suppressed" ? " warn" : "");
+  }
   function paintPreview() {
     if (!cfg) { return; }
     var lm = ["sport", "news", "weather", "civ"], lj, li, lg, le, lx;
@@ -708,6 +788,7 @@ table.matrix .switch { min-height:36px; }
       cs = (lastState && lastState.status && lastState.status[ck[cj]]) || null;
       cx.textContent = cs && cs.next ? (new Date(cs.next).toLocaleTimeString() + (cs.source ? " - " + cs.source : "")) : tr("noneyet");
     }
+    paintLastNotify();
     updateHeader();
   }
   function api(path, body) {
@@ -810,6 +891,123 @@ table.matrix .switch { min-height:36px; }
   }
   wireTabs(tabs, switchTab);
 
+  // ---- Backup card (the EPG shard's Copia card, shared by both panels) --------------------------------
+  // Show fetches the Shard's clean export (GET api/config: {config, defaults} - the config only, with
+  // no key or token in it); Copy puts that text on the clipboard (EPG copyConfig, adapted to note());
+  // Load validates the pasted JSON (a plain object, with any secret-looking field stripped) and POSTs
+  // it to the same validated api/config route the Save buttons use; Reset asks first (inline, Escape
+  // cancels, as in the EPG shard) and then POSTs those initial values. After a load/reset the panel
+  // reloads what the Shard saved through the shard's own state().
+  var cfgDefaults = null;
+  function cfgStripSecrets(v) {
+    var i, k, lk, out;
+    if (v instanceof Array) {
+      out = [];
+      for (i = 0; i < v.length; i++) { out.push(cfgStripSecrets(v[i])); }
+      return out;
+    }
+    if (!v || typeof v !== "object") { return v; }
+    out = {};
+    for (k in v) {
+      if (!v.hasOwnProperty(k)) { continue; }
+      lk = String(k).toLowerCase();
+      if (lk === "keys" || lk.indexOf("key") >= 0 || lk.indexOf("token") >= 0 || lk.indexOf("secret") >= 0 || lk.indexOf("passw") >= 0 || lk.indexOf("credential") >= 0) { continue; }
+      out[k] = cfgStripSecrets(v[k]);
+    }
+    return out;
+  }
+  function cfgParseImport(text) {
+    var d;
+    try { d = JSON.parse(text); }
+    catch (e) { return null; }
+    if (!d || typeof d !== "object" || d instanceof Array) { return null; }
+    d = cfgStripSecrets(d);
+    if (!Object.keys(d).length) { return null; }
+    return d;
+  }
+  function cfgFetch() {
+    return api("config").then(function (d) {
+      cfgDefaults = (d && d.defaults) || null;
+      return (d && d.config) || {};
+    });
+  }
+  function cfgShowConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    return cfgFetch().then(function (c) {
+      t.value = JSON.stringify(cfgStripSecrets(c), null, 2);
+      note("cfg-msg", tr("cfgShown"), "ok");
+    });
+  }
+  function cfgCopyConfig() {
+    var t = $("config-input");
+    if (!t) { return; }
+    function done(ok) { note("cfg-msg", tr(ok ? "cfgCopied" : "cfgCopyFail"), ok ? "ok" : "err"); }
+    function legacy() {
+      try { t.focus(); t.select(); done(document.execCommand("copy")); }
+      catch (e) { done(false); }
+    }
+    function put() {
+      if (!t.value) { done(false); return; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t.value).then(function () { done(true); }, legacy);
+      } else { legacy(); }
+    }
+    if (t.value) { put(); }
+    else { cfgShowConfig().then(put, put); }
+  }
+  function cfgReloaded() {
+    dirty = false; lastSaveAt = Date.now(); updateSaveState();
+    return state();
+  }
+  function wireBackupCard() {
+    var show = $("btn-show-config"), copy = $("btn-copy-config"), load = $("btn-load-config"),
+      reset = $("btn-reset-config"), box = $("reset-box"), input = $("config-input");
+    if (!show || !copy || !load || !reset || !box || !input) { return; }
+    function hideReset(focusIt) {
+      box.hidden = true;
+      if (focusIt && reset.focus) { reset.focus(); }
+    }
+    // act() reports failures through say()/add-msg, which not every panel has; the card's own line
+    // always shows the error. The rethrow keeps act()'s fail feedback on the button.
+    function cfgAct(btn, p) {
+      return act(btn, p.catch(function (e) {
+        note("cfg-msg", tr("err") + e.message, "err");
+        throw e;
+      }));
+    }
+    show.addEventListener("click", function () { cfgAct(this, cfgShowConfig()); });
+    copy.addEventListener("click", function () { cfgCopyConfig(); });
+    load.addEventListener("click", function () {
+      var d = cfgParseImport(input.value);
+      if (!d) { note("cfg-msg", tr("cfgInvalid"), "err"); return; }
+      cfgAct(this, api("config", d).then(function () {
+        note("cfg-msg", tr("cfgLoaded"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    reset.addEventListener("click", function () {
+      box.hidden = false;
+      var cancel = $("btn-reset-cancel");
+      if (cancel && cancel.focus) { cancel.focus(); }
+    });
+    $("btn-reset-cancel").addEventListener("click", function () { hideReset(true); });
+    $("btn-reset-confirm").addEventListener("click", function () {
+      hideReset(false);
+      cfgAct(reset, cfgFetch().then(function () {
+        if (!cfgDefaults) { throw new Error(tr("cfgInvalid")); }
+        return api("config", cfgStripSecrets(cfgDefaults));
+      }).then(function () {
+        note("cfg-msg", tr("cfgResetDone"), "ok");
+        return cfgReloaded();
+      }));
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" || e.keyCode === 27) { hideReset(true); }
+    });
+  }
+  wireBackupCard();
+
   // ---- News (Shard B) translations and icons -------------------------------------------------------
   (function () {
     var TS = {
@@ -819,23 +1017,26 @@ table.matrix .switch { min-height:36px; }
         weatherCard:"Weather", place:"Place", interval:"Interval (min)",
         sources:"News sources", sourcesNote:"Pick as many as you like. Each source keeps its own history.",
         newsLogo:"Show the source logo", newsLogoNote:"Available for RTP, BBC, Sky, CNN and ESPN",
-        newsFilter:"Ignore summaries and opinion", newsIgnore:"Words to ignore (one per line)", newsIgnoreNote:"A headline containing any of these is not announced.",
+        newsFilter:"Ignore summaries and opinion", newsIgnore:"Words to ignore (one per line)", newsIgnoreNote:"A headline containing any of these is not announced.", newsKeep:"Words of interest (one per line)", newsKeepNote:"Only headlines containing any of these are announced. Leave empty to announce everything.",
         newsBreaking:"Breaking news", newsBreakingNote:"Urgent alerts: strong words or the same story in several sources.",
+        newsSequence:"Up to 3 headlines at once", newsSequenceNote:"Up to three new headlines of the same source go out together, with one logo.",
         headlines:"Headlines per source", newsTextSize:"Headline text", textSizeNormal:"Normal", textSizeLarge:"Larger",
         forecastCard:"Forecast",
+        alertCard:"Alert on the TV", commonOn:"The same for all three", commonOff:"Each one uses its own values (Advanced, in its settings).", commonUsed:"Mode, duration, sound and volume: common to all three (Settings).", advanced:"Advanced",
         chooseOne:"Pick at least one source.",
         find:"Find", addPlace:"Add selected", findFirst:"Search for a place first.",
         noPlaces:"No place found.", found:"Found: ", typePlace:"Type at least 2 letters.",
         place1:"Place 1", place2:"Place 2", clear:"Clear", noPlace:"No place", placeAdded:"Added", placeRemoved:"Removed",
         civNow:"Active warnings", civSources:"Sources and filters",
-        enabled:"Enabled", district:"District (IPMA)", civYellow:"Yellow (discreet)", civOrange:"Orange", civRed:"Red",
+        enabled:"Enabled", district:"District (IPMA)", civYellow:"Yellow (discreet)", civOrange:"Orange", civRed:"Red", civEndNotice:"Notify when a warning ends",
         concelho:"Municipality (optional)", civFires:"Fires (fogos.pt)", civOcc:"Occurrence", noCiv:"No active warnings for this district.",
         civSource:"Source", civUntil:"until", civNotice:"Civil notice",
         weatherProvider:"Provider", weatherWhen:"When to notify",
+        wxStyle:"Weather style", wxs_ticker:"By time of day", wxs_banner:"Banner (previous behaviour)", wxBannerMorning:"Morning time", wxBannerEvening:"Night starts",
         when_always:"Always", when_morning:"Morning until 10h (today)", when_night:"Night after 18h (tomorrow)", when_both:"Morning until 9:30 and night after 20h",
         wpTitle:"Advance warnings", wpEnable:"Enable", wpMinutes:"Look ahead", wRain:"Rain", wWind:"Wind", wHeat:"Heat", wStorm:"Thunderstorm",
         wpRainPct:"Rain %", wpWindKmh:"Wind km/h", wpHeatC:"Heat \u00B0C", wpStormCode:"Storm code \u2265",
-        wxTestLbl:"Test the weather", wxTestSq:"Square", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Weather on the TV", wxNow:"Now", wxTomorrow:"Tomorrow", wxHours:"Hours of the day", wxDays:"Next days", wxl_text:"Text banner", wxl_square:"Square on the right (one block at a time)", wxl_horizontal:"Whole bar on top (horizontal)", wxl_vertical:"Whole bar on the right (vertical)",
+        wxTestLbl:"Test the weather", wxMorning:"Morning", wxDay:"Rest of the day", wxEvening:"Evening", wxf_samsung:"Samsung", wxf_ticker:"Current conditions", wxf_lateral:"Next hours", wxf_rodape:"Extended forecast", wxTestSq:"Square", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Weather on the TV", wxNow:"Now", wxTomorrow:"Tomorrow", wxHours:"Hours of the day", wxDays:"Next days", wxl_text:"Text banner", wxl_square:"Square on the right (one block at a time)", wxl_horizontal:"Whole bar on top (horizontal)", wxl_vertical:"Whole bar on the right (vertical)",
         previewWeather:"The next weather alert will look like this.", previewHelpWeather:"The place and interval chosen here are used by every weather banner; style is in Settings.",
         previewNews:"New headlines appear as they arrive.", previewHelpNews:"Only headlines newer than the last check are announced, one source at a time.",
         foundPlaces:"Results"
@@ -846,23 +1047,26 @@ table.matrix .switch { min-height:36px; }
         weatherCard:"Tempo", place:"Local", interval:"Intervalo (min)",
         sources:"Fontes de not\u00EDcias", sourcesNote:"Escolha as que quiser. Cada fonte guarda o seu hist\u00F3rico.",
         newsLogo:"Mostrar logo da fonte", newsLogoNote:"Dispon\u00EDvel para RTP, BBC, Sky, CNN e ESPN",
-        newsFilter:"Ignorar resumos e opini\u00E3o", newsIgnore:"Palavras a ignorar (uma por linha)", newsIgnoreNote:"Uma manchete com alguma destas n\u00E3o \u00E9 anunciada.",
+        newsFilter:"Ignorar resumos e opini\u00E3o", newsIgnore:"Palavras a ignorar (uma por linha)", newsIgnoreNote:"Uma manchete com alguma destas n\u00E3o \u00E9 anunciada.", newsKeep:"Palavras que interessam (uma por linha)", newsKeepNote:"S\u00F3 s\u00E3o anunciadas manchetes com alguma destas. Deixe vazio para anunciar todas.",
         newsBreaking:"\u00DAltima hora", newsBreakingNote:"Avisos urgentes: palavras fortes ou a mesma not\u00EDcia em v\u00E1rias fontes.",
+        newsSequence:"At\u00E9 3 manchetes de cada vez", newsSequenceNote:"At\u00E9 tr\u00EAs manchetes novas da mesma fonte saem juntas, com um s\u00F3 logo.",
         headlines:"Manchetes por fonte", newsTextSize:"Tamanho da manchete", textSizeNormal:"Normal", textSizeLarge:"Maior",
         forecastCard:"Previs\u00E3o",
+        alertCard:"Aviso na TV", commonOn:"O mesmo para os tr\u00EAs", commonOff:"Cada um usa os seus valores (Avan\u00E7ado, nas respetivas defini\u00E7\u00F5es).", commonUsed:"Modo, dura\u00E7\u00E3o, som e volume: iguais para os tr\u00EAs (Defini\u00E7\u00F5es).", advanced:"Avan\u00E7ado",
         chooseOne:"Escolha pelo menos uma fonte.",
         find:"Procurar", addPlace:"Adicionar selecionado", findFirst:"Primeiro procura um local.",
         noPlaces:"Nenhum local encontrado.", found:"Encontrados: ", typePlace:"Escreve pelo menos 2 letras.",
         place1:"Lugar 1", place2:"Lugar 2", clear:"Limpar", noPlace:"Nenhum", placeAdded:"Adicionado", placeRemoved:"Removido",
         civNow:"Avisos ativos", civSources:"Fontes e filtros",
-        enabled:"Ativo", district:"Distrito (IPMA)", civYellow:"Amarelo (discreto)", civOrange:"Laranja", civRed:"Vermelho",
+        enabled:"Ativo", district:"Distrito (IPMA)", civYellow:"Amarelo (discreto)", civOrange:"Laranja", civRed:"Vermelho", civEndNotice:"Avisar quando um aviso termina",
         concelho:"Concelho (opcional)", civFires:"Inc\u00EAndios (fogos.pt)", civOcc:"Ocorr\u00EAncia", noCiv:"Sem avisos ativos neste distrito.",
         civSource:"Fonte", civUntil:"at\u00E9", civNotice:"Aviso \u00E0 popula\u00E7\u00E3o",
         weatherProvider:"Fornecedor", weatherWhen:"Quando notificar",
+        wxStyle:"Estilo do tempo", wxs_ticker:"Conforme a hora", wxs_banner:"Banner (comportamento anterior)", wxBannerMorning:"Hora da manh\u00E3", wxBannerEvening:"In\u00EDcio da noite",
         when_always:"Sempre", when_morning:"Manh\u00E3 at\u00E9 \u00E0s 10h (de hoje)", when_night:"Noite depois das 18h (de amanh\u00E3)", when_both:"Manh\u00E3 at\u00E9 \u00E0s 9:30 e noite depois das 20h",
         wpTitle:"Avisos antecipados", wpEnable:"Ativar", wpMinutes:"Anteced\u00EAncia", wRain:"Chuva", wWind:"Vento", wHeat:"Calor", wStorm:"Trovoada",
         wpRainPct:"Chuva %", wpWindKmh:"Vento km/h", wpHeatC:"Calor \u00B0C", wpStormCode:"C\u00F3digo trovoada \u2265",
-        wxTestLbl:"Testar a meteo", wxTestSq:"Quadrado", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Meteo na TV", wxNow:"Agora", wxTomorrow:"Amanh\u00E3", wxHours:"Horas do dia", wxDays:"Pr\u00F3ximos dias", wxl_text:"Banner de texto", wxl_square:"Quadrado \u00E0 direita (um bloco de cada vez)", wxl_horizontal:"Barra total no topo (horizontal)", wxl_vertical:"Barra total \u00E0 direita (vertical)",
+        wxTestLbl:"Testar a meteo", wxMorning:"Manh\u00E3", wxDay:"Resto do dia", wxEvening:"Noite", wxf_samsung:"Samsung", wxf_ticker:"Estado atual", wxf_lateral:"Pr\u00F3ximas horas", wxf_rodape:"Previs\u00E3o alargada", wxTestSq:"Quadrado", wxTestH:"Horizontal", wxTestV:"Vertical", wxLayout:"Meteo na TV", wxNow:"Agora", wxTomorrow:"Amanh\u00E3", wxHours:"Horas do dia", wxDays:"Pr\u00F3ximos dias", wxl_text:"Banner de texto", wxl_square:"Quadrado \u00E0 direita (um bloco de cada vez)", wxl_horizontal:"Barra total no topo (horizontal)", wxl_vertical:"Barra total \u00E0 direita (vertical)",
         previewWeather:"O pr\u00F3ximo aviso de tempo ter\u00E1 este aspeto.", previewHelpWeather:"O local e o intervalo escolhidos aqui s\u00E3o usados em todos os avisos de tempo; o estilo est\u00E1 em Defini\u00E7\u00F5es.",
         previewNews:"As manchetes novas aparecem \u00E0 medida que chegam.", previewHelpNews:"S\u00F3 s\u00E3o anunciadas manchetes mais recentes do que a \u00FAltima verifica\u00E7\u00E3o, uma fonte de cada vez.",
         foundPlaces:"Resultados"
@@ -938,18 +1142,14 @@ table.matrix .switch { min-height:36px; }
     fillSel($("w-provider"), (c.weatherProviders || []).map(function (p) {
       return { id: p.id, name: p.id === 'ipma' ? 'IPMA' : 'Open-Meteo' };
     }), c.weather.provider);
-    fillSel($("w-layout"), (c.weatherLayouts || ["text", "square", "horizontal", "vertical"]).map(function (id) {
-      return { id: id, name: tr("wxl_" + id) };
-    }), c.weather.layout);
-    var wsh = c.weather.show || {};
-    $("w-show-now").checked = wsh.now !== false; $("w-show-tomorrow").checked = wsh.tomorrow !== false;
-    $("w-show-hours").checked = wsh.hours !== false; $("w-show-days").checked = wsh.days !== false;
+    ["morning", "day", "evening"].forEach(function (k) { $("w-" + k).value = c.weather[k] || { morning: "lateral", day: "ticker", evening: "rodape" }[k]; });
+    $("w-banner-morning").value = c.weather.bannerMorning || "08:00";
+    $("w-banner-evening").value = c.weather.bannerEvening || "20:00";
     weatherPlaces = JSON.parse(JSON.stringify(c.weather.places || []));
     geoResults = [];
     renderPlaces();
     range("w-interval", c.weather.interval); range("w-seconds", c.weather.seconds); range("w-volume", c.weather.volume);
     fillSound($("w-sound"), c.weather.sound);
-    fillMode($("w-mode"), c.weather.mode);
 
     range("n-interval", c.news.interval); range("n-seconds", c.news.seconds); range("n-volume", c.news.volume);
     $("n-count").value = String(c.news.count);
@@ -957,7 +1157,9 @@ table.matrix .switch { min-height:36px; }
     $("n-logo").checked = c.news.logo !== false;
     $("n-filter").checked = c.news.filter !== false;
     $("n-breaking").checked = c.news.breaking !== false;
+    $("n-sequence").checked = c.news.sequence !== false;
     $("n-ignore").value = (c.news.ignore || []).join("\n");
+    $("n-keep").value = (c.news.keep || []).join("\n");
     fillSound($("n-sound"), c.news.sound);
     fillMode($("n-mode"), c.news.mode);
 
@@ -978,21 +1180,45 @@ table.matrix .switch { min-height:36px; }
     fillSel($("civ-district"), c.civAreas || [], cv.district);
     $("civ-yellow").checked = !!clv.yellow; $("civ-orange").checked = !!clv.orange; $("civ-red").checked = !!clv.red;
     $("civ-anepc").checked = !!cv.anepc;
-    $("civ-fires").checked = !!cv.fires; $("civ-alertapt").checked = !!cv.alertapt; $("civ-concelho").value = cv.concelho || "";
+    $("civ-fires").checked = !!cv.fires; $("civ-alertapt").checked = !!cv.alertapt; $("civ-endnotice").checked = cv.endNotice !== false; $("civ-concelho").value = cv.concelho || "";
     fillMode($("civ-mode"), cv.mode);
     fillSound($("civ-sound"), cv.sound);
     range("civ-interval", cv.interval); range("civ-seconds", cv.seconds); range("civ-volume", cv.volume);
 
+    var sh = commonOf(c);
+    $("sh-on").checked = !!sh.on;
+    fillMode($("sh-mode"), sh.mode);
+    fillSound($("sh-sound"), sh.sound);
+    range("sh-seconds", sh.seconds); range("sh-volume", sh.volume);
+    showCommon();
+
     applyTabVisibility();
     dirty = false;
+  }
+  // "The same for all three": the saved common block or, on a configuration without one, on only
+  // when the three modules already match (so nothing changes until the user changes it).
+  function commonOf(c) {
+    if (c.common) { return c.common; }
+    var n = c.news || {}, list = [c.weather || {}, c.civ || {}];
+    var same = list.every(function (m) { return m.mode === n.mode && m.seconds === n.seconds && m.sound === n.sound && m.volume === n.volume; });
+    return { on: same, mode: n.mode, seconds: n.seconds, sound: n.sound, volume: n.volume };
+  }
+  function showCommon() {
+    var on = $("sh-on").checked;
+    $("sh-fields").hidden = !on; $("sh-off").hidden = on;
+    ["w", "civ", "n"].forEach(function (p) { $(p + "-adv").hidden = on; $(p + "-common").hidden = !on; });
   }
   // ---- save -----------------------------------------------------------------------------------------------------------------
   function body() {
     return {
       modules: { weather: $("m-weather").checked, news: $("m-news").checked },
+      common: {
+        on: $("sh-on").checked, mode: $("sh-mode").value, sound: $("sh-sound").value,
+        seconds: parseInt($("sh-seconds").value, 10), volume: parseInt($("sh-volume").value, 10)
+      },
       civ: {
         enabled: $("civ-enabled").checked, district: $("civ-district").value, concelho: $("civ-concelho").value,
-        fires: $("civ-fires").checked, alertapt: $("civ-alertapt").checked,
+        fires: $("civ-fires").checked, alertapt: $("civ-alertapt").checked, endNotice: $("civ-endnotice").checked,
         levels: { yellow: $("civ-yellow").checked, orange: $("civ-orange").checked, red: $("civ-red").checked },
         anepc: $("civ-anepc").checked,
         interval: parseInt($("civ-interval").value, 10), seconds: parseInt($("civ-seconds").value, 10),
@@ -1000,10 +1226,10 @@ table.matrix .switch { min-height:36px; }
       },
       weather: {
         places: weatherPlaces.slice(0),
-        provider: $("w-provider").value, layout: $("w-layout").value,
-        show: { now: $("w-show-now").checked, tomorrow: $("w-show-tomorrow").checked, hours: $("w-show-hours").checked, days: $("w-show-days").checked },
+        provider: $("w-provider").value, morning: $("w-morning").value, day: $("w-day").value, evening: $("w-evening").value,
+        bannerMorning: $("w-banner-morning").value, bannerEvening: $("w-banner-evening").value,
         interval: parseInt($("w-interval").value, 10), seconds: parseInt($("w-seconds").value, 10),
-        sound: $("w-sound").value, mode: $("w-mode").value,
+        sound: $("w-sound").value,
         volume: parseInt($("w-volume").value, 10),
         proactive: {
           enabled: $("wp-enabled").checked, minutes: parseInt($("wp-minutes").value, 10),
@@ -1020,7 +1246,9 @@ table.matrix .switch { min-height:36px; }
         logo: $("n-logo").checked,
         filter: $("n-filter").checked,
         breaking: $("n-breaking").checked,
-        ignore: $("n-ignore").value.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; })
+        sequence: $("n-sequence").checked,
+        ignore: $("n-ignore").value.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; }),
+        keep: $("n-keep").value.split("\n").map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; })
       }
     };
   }
@@ -1076,8 +1304,8 @@ table.matrix .switch { min-height:36px; }
       $("civ-status").textContent = (d.status.civ && d.status.civ.at) ?
         (tr("checked") + new Date(d.status.civ.at).toLocaleTimeString()) : "";
       $("api-help").textContent = lang === "pt"
-        ? "Estado publico (sem chaves):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRotas:\n  GET  /api/state     estado completo (painel)\n  GET  /api/last      vista publica\n  POST /api/geocode   procura um local {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  esvazia o registo\n\nNota: o Vetro recusa pedidos com Origin de outro site; use um script na TV ou localhost."
-        : "Public state (no keys):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRoutes:\n  GET  /api/state     full state (panel only)\n  GET  /api/last      public read-only view\n  POST /api/geocode   search a place {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  empties the log\n\nNote: Vetro refuses requests with an Origin from another site; use a script on the TV or localhost.";
+        ? "Estado publico (sem chaves):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRotas:\n  GET  /api/state     estado completo (painel)\n  GET  /api/last      vista publica\n  GET  /api/config    configuracao limpa para copiar (painel)\n  POST /api/config    guarda/carrega a configuracao {lang,modules,weather,news,civ}\n  POST /api/geocode   procura um local {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  esvazia o registo\n\nNota: o Vetro recusa pedidos com Origin de outro site; use um script na TV ou localhost."
+        : "Public state (no keys):\n  curl http://<TV-IP>:8099/plugins/news-alerts/api/last\n\nRoutes:\n  GET  /api/state     full state (panel only)\n  GET  /api/last      public read-only view\n  GET  /api/config    clean config export (panel)\n  POST /api/config    save/load the configuration {lang,modules,weather,news,civ}\n  POST /api/geocode   search a place {name}\n  POST /api/test      {kind:weather|news|civ}\n  POST /api/poll      {module:news|civ|weather}\n  POST /api/clearlog  empties the log\n\nNote: Vetro refuses requests with an Origin from another site; use a script on the TV or localhost.";
       paintPreview();
       updateSaveState();
     });
@@ -1096,7 +1324,7 @@ table.matrix .switch { min-height:36px; }
   // Any edit marks the form dirty so the 20 s refresh does not overwrite it.
   document.body.addEventListener("input", function (e) {
     var t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") && t.id !== "club-search") {
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA") && t.id !== "club-search" && t.id !== "config-input") {
       dirty = true; updateSaveState();
       if (t.id && t.id.indexOf("v") < 0 && $(t.id + "v")) {
         $(t.id + "v").textContent = t.value === "0" ? tr("ncDefault") : t.value;
@@ -1182,8 +1410,10 @@ table.matrix .switch { min-height:36px; }
     }
   });
 
+  $("sh-on").addEventListener("change", showCommon);
+
   var setTimer = null;
-  $("tab-setup").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
+  $("tab-setup").addEventListener("change", function (e) { if (e.target && e.target.id === "config-input") { return; } clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
   $("tab-civ").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
   $("tab-weather").addEventListener("change", function () { clearTimeout(setTimer); setTimer = setTimeout(function () { save(true).then(function () { say(tr("saved"), "ok"); }, function () {}); }, 700); });
   (function () { var ib = document.querySelectorAll("[data-tt]"), q; for (q = 0; q < ib.length; q++) { ib[q].setAttribute("title", tr(ib[q].getAttribute("data-tt"))); ib[q].setAttribute("aria-label", tr(ib[q].getAttribute("data-tt"))); } }());
@@ -1201,7 +1431,7 @@ table.matrix .switch { min-height:36px; }
   $("news-pop").addEventListener("change", newsAuto);
 
   // One click runs every module's test in order; the Shard spaces banners 1 s apart.
-  [["sq", "square"], ["h", "horizontal"], ["v", "vertical"]].forEach(function (p) {
+  [["samsung", "samsung"], ["ticker", "ticker"], ["lateral", "lateral"], ["rodape", "rodape"]].forEach(function (p) {
     $("w-test-" + p[0]).addEventListener("click", function () {
       act(this, save(true).then(function () { return api("test", { kind: "weather", layout: p[1] }); }).then(function () { say(tr("sent"), "ok"); }));
     });
