@@ -45,6 +45,19 @@
       "size": 5440
     },
     {
+      "id": "art-mode-tweaks",
+      "name": "Art mode tweaks",
+      "version": "1.0.0",
+      "author": "RobinFrcd",
+      "description": "Hides the date or info card on personal photos in Art Mode (patches Art App), sets the slideshow interval, keeps the Vetro launcher off Art Mode. Root.",
+      "permissions": [
+        "exec"
+      ],
+      "url": "dist/art-mode-tweaks-1.0.0.vplugin",
+      "sha256": "ffd8299b8730821b55eff925d02cc9de880399ac8f6dc9e6d1bf0c9532170061",
+      "size": 85134
+    },
+    {
       "id": "art-sql",
       "name": "Art SQL API",
       "version": "0.1.2",

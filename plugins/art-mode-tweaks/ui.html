@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Art mode tweaks</title>
+<style>
+/* Vetro design tokens (vetro app/design-system/tokens.css): dark by default, light when the dashboard is light. */
+:root{--bg:#080f23;--surface:#101c35;--raised:#192943;--text:#f5f8ff;--muted:#aab8d1;--border:#344360;--control:#7183a2;--action:#123bb5;--action-hover:#0e3095;--accent:#8fbaff;--danger:#ef8a80;--r:8px;--r-surface:16px;--font:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:light){:root{--bg:#f5f8ff;--surface:#fff;--raised:#e1ebfd;--text:#101c35;--muted:#52617a;--border:#bcc9de;--control:#657898;--accent:#0450ef;--danger:#b3261e}}
+*{box-sizing:border-box}
+html,body{scrollbar-width:none}::-webkit-scrollbar{display:none}
+body{margin:0 auto;max-width:46rem;padding:20px 16px 40px;background:var(--bg);color:var(--text);font:14px/1.5 var(--font)}
+h2{font-size:1.5rem;font-weight:500;margin:0 0 16px}
+fieldset{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-surface);margin:0 0 12px;padding:12px 16px}
+legend{float:left;width:100%;padding:0;margin-bottom:4px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+legend+*{clear:both}
+label{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+input[type=radio],input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--action)}
+input[type=number]{width:7rem;margin-left:auto;background:var(--raised);color:var(--text);border:1px solid var(--control);border-radius:var(--r);padding:8px 9px;font:inherit}
+button{font:inherit;font-weight:500;min-height:44px;padding:9px 14px;margin:4px 8px 4px 0;border-radius:var(--r);border:1px solid var(--control);background:var(--raised);color:var(--text);cursor:pointer}
+button:hover{border-color:var(--accent)}
+#apply{background:var(--action);border-color:var(--action);color:#f5f8ff}#apply:hover{background:var(--action-hover)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#msg{min-height:1.5em;color:var(--muted)}.err{color:var(--danger)!important}
+small{display:block;margin-top:4px;color:var(--muted);font-size:12px}
+</style>
+<h2>Art mode tweaks</h2>
+<fieldset>
+  <legend>Photo info card</legend>
+  <label><input type="radio" name="mode" value="off" checked> Samsung default</label>
+  <label><input type="radio" name="mode" value="date"> Hide the date</label>
+  <label><input type="radio" name="mode" value="card"> Hide the whole card</label>
+  <small>Personal photos only. Changing this restarts Art App if Art Mode is on screen.</small>
+</fieldset>
+<fieldset>
+  <legend>Slideshow interval</legend>
+  <label>Minutes (0 = Samsung setting) <input id="interval" type="number" min="0" max="10080" step="1" value="0"></label>
+</fieldset>
+<fieldset>
+  <legend>Vetro launcher</legend>
+  <label><input id="hideLauncher" type="checkbox" checked> Close the launcher when it opens by itself over Art Mode</label>
+  <small>The Home key still opens it.</small>
+</fieldset>
+<fieldset>
+  <legend>Previous / Next</legend>
+  <label><input id="keepSlideshow" type="checkbox" checked> Keep the slideshow going</label>
+  <small>Samsung stops the slideshow on Left/Right, the remote's and these buttons'. Patches ArtApp.dll; changing it restarts Art App if Art Mode is on screen.</small>
+</fieldset>
+<p>
+  <button id="apply" type="button">Apply</button>
+  <button id="restore" type="button">Restore originals</button>
+</p>
+<fieldset>
+  <legend>Navigate</legend>
+  <p id="slideshow">Slideshow: …</p>
+  <button id="previous" type="button">Previous photo</button>
+  <button id="next" type="button">Next photo</button>
+  <button id="start" type="button">Start slideshow</button>
+  <small>Art Mode must be on screen. Start slideshow plays the category on screen, at the interval in use.</small>
+</fieldset>
+<div id="msg"></div>
+<small id="state"></small>
+<script>
+function $(id){return document.getElementById(id)}
+function say(text,bad){$("msg").textContent=text||"";$("msg").className=bad?"err":""}
+function post(route,body){return fetch(route,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(body||{})}).then(function(r){return r.json()})}
+function show(d){
+  if(d.ok===false){say(d.error||"Error",true);return d}
+  var s=d.status||d,a=s.actual||{},c=s.config||{};
+  say(s.lastError||"",!!s.lastError);
+  var installed=document.querySelector('input[name="mode"][value="'+a.mode+'"]');
+  $("state").textContent="Installed: "+(installed?installed.parentNode.textContent.trim():"?")+(a.keepSlideshow?" · slideshow kept on Previous/Next":"")+" · interval: "+(a.interval==null?"Samsung":a.interval+" s")+" · Art App "+(a.validatedVersion||"version not tested");
+  // Nothing applied since the install (a reinstall deletes the config): the form shows what is installed.
+  var mode=c.mode||a.mode,keep=typeof c.keepSlideshow==="boolean"?c.keepSlideshow:a.keepSlideshow;
+  var seconds=typeof c.intervalSeconds==="number"?c.intervalSeconds:a.interval>0?a.interval:null;
+  var radio=document.querySelector('input[name="mode"][value="'+mode+'"]');if(radio)radio.checked=true;
+  if(typeof c.hideLauncher==="boolean")$("hideLauncher").checked=c.hideLauncher;
+  if(typeof keep==="boolean")$("keepSlideshow").checked=keep;
+  if(typeof seconds==="number")$("interval").value=Math.round(seconds/60);
+  showSlideshow(s.slideshow);
+  return d;
+}
+function every(seconds){return seconds%60?seconds+" s":seconds/60+" min"}
+function showSlideshow(w){
+  $("slideshow").textContent=!w||!w.known?"Slideshow: unknown":w.running?"Slideshow: on"+(w.category?", "+w.category:"")+(w.interval?", every "+every(w.interval):""):"Slideshow: off, a single photo"+(w.category?" from "+w.category:"");
+}
+function refresh(){fetch("status").then(function(r){return r.json()}).then(function(d){if(d.ok!==false)showSlideshow(d.slideshow)}).catch(function(){})}
+// Two presses: the frame is sandboxed without modals, so confirm() is not available.
+function twoStep(button,label,prompt,action){
+  var armed=false,timer=null;
+  button.onclick=function(){
+    if(!armed&&prompt()){armed=true;button.textContent="Confirm";say(prompt(),false);
+      timer=setTimeout(function(){armed=false;button.textContent=label},5000);return}
+    armed=false;clearTimeout(timer);button.textContent=label;action();
+  };
+}
+var untested=false;
+function settings(){return{mode:document.querySelector('input[name="mode"]:checked').value,intervalSeconds:Math.round(Number($("interval").value)*60),hideLauncher:$("hideLauncher").checked,keepSlideshow:$("keepSlideshow").checked,allowUntested:untested}}
+twoStep($("apply"),"Apply",function(){return untested?"This Art App version was never tested with the patch. Press Confirm to apply it anyway.":""},function(){
+  say("Applying…");
+  post("apply",settings()).then(function(d){untested=d.code==="untested";show(d);if(untested)$("apply").onclick()}).catch(function(e){say(String(e),true)});
+});
+twoStep($("restore"),"Restore originals",function(){return"Press Confirm to restore the original files and interval."},function(){
+  say("Restoring…");untested=false;
+  post("restore").then(show).catch(function(e){say(String(e),true)});
+});
+// Art App saves what it shows a moment after the key.
+function navigate(direction){post(direction).then(function(d){say(d.ok===false?d.error:"",d.ok===false);setTimeout(refresh,3000)}).catch(function(e){say(String(e),true)})}
+$("previous").onclick=function(){navigate("previous")};
+$("next").onclick=function(){navigate("next")};
+$("start").onclick=function(){navigate("slideshow")};
+fetch("status").then(function(r){return r.json()}).then(show).catch(function(e){say(String(e),true)});
+</script>
