@@ -315,6 +315,14 @@ module.exports = function (ctx) {
                 wait = code === 429 ? (j && j.retryAfter > 0 ? Math.min(j.retryAfter, 300) * 1000 : NC_WAIT) : (code >= 500 ? NC_WAIT : 0);
                 reason = 'http ' + code + (j && j.error ? ': ' + j.error : (j && j.reason ? ': ' + j.reason : ''));
                 mark('error', reason, code);
+                // A refused scene (any 4xx but the rate limit) goes out once more as a text banner.
+                if (item.fallback && code >= 400 && code < 500 && code !== 429) {
+                    done = true;
+                    addLog('notify', 'error: ' + reason + ' (sending a text banner)');
+                    item.text = item.fallback;
+                    item.fallback = '';
+                    return bannerSend(item, tries);
+                }
                 return fail(reason, wait, code === 429);
             }
             if (j && j.status === 'failed') {
@@ -377,17 +385,15 @@ module.exports = function (ctx) {
         }
     }
     // The only output of this Shard: one POST to the Notification Center.
-    function enqueueNotify(body, lost) {
+    function enqueueNotify(body, lost, fallback) {
         while (bannerQueue.length >= BANNER_QUEUE_MAX) {
             bannerQueue.shift();
             addLog('notify', 'queue full, oldest banner dropped');
         }
-        bannerQueue.push({ text: JSON.stringify(body), lost: lost, at: Date.now() });
+        bannerQueue.push({ text: JSON.stringify(body), fallback: fallback ? JSON.stringify(fallback) : '', lost: lost, at: Date.now() });
         drain();
     }
-    function banner(title, message, opts) {
-        if (stopped) { return; }
-        opts = opts || {};
+    function bannerBody(title, message, opts) {
         var a = cfg.alert;
         // Regra 4: sound, volume, mode and duration go out only when the user chose them in the
         // Shard. ''/0 means "Notification Center default" and the field is omitted.
@@ -407,7 +413,7 @@ module.exports = function (ctx) {
         var img = opts.image || '';
         if (/^https?:\/\//.test(img) && img.length <= 290) { body.image = img; }
         if (opts.sourceTime && ncFeatures.indexOf('sourceTime') !== -1) { body.sourceTime = opts.sourceTime; }
-        enqueueNotify(body, opts.lost);
+        return body;
     }
 
     // The glass scene for "A começar na TV": one programme per card. Only the card changes; the
@@ -437,6 +443,8 @@ module.exports = function (ctx) {
     }
     function sendScene(programs, remembered, dur) {
         var a = cfg.alert;
+        // A hub that lists its features without "scene" gets the text banner.
+        if (ncVersion && ncFeatures.indexOf('scene') === -1) { return false; }
         // A real alert holds alert.duration (or 15 s when the hub default is asked); the panel
         // tests pass an explicit duration (TEST_HOLD) so their card stays longer on the screen.
         var hold = typeof dur === 'number' && dur % 1 === 0 && dur >= 3 && dur <= 300 ? dur : (a.duration >= 3 ? a.duration : 15);
@@ -472,7 +480,7 @@ module.exports = function (ctx) {
             for (j = 0; j < programs.length; j++) { delete seen[programs[j].key]; }
             c_seen();
             save();
-        } : null);
+        } : null, programs.length ? alertBody(programs[0], remembered) : null);
         // Remember when this card went out and for how long it stays: the next one waits for it.
         lastSceneAt = Date.now();
         lastSceneHold = hold;
@@ -505,12 +513,15 @@ module.exports = function (ctx) {
             return zlib.gunzipSync(buf);
         }
     }
-    function getBinary(url, cb, hops) {
+    function getBinary(url, cb, hops, pin) {
         var done = false;
         hops = hops || 0;
         function end(err, data, retryMs) { if (!done) { done = true; cb(err, data, retryMs); } }
         var m = /^(https?):\/\/([^\/]+)(\/.*)?$/.exec(String(url || ''));
         if (!m) { return end('bad feed url'); }
+        // A custom feed.url may only redirect on its own host; the built-in guides choose their own file hosts.
+        if (!hops && url !== FEED_URL && url !== URL_IPTV && url !== URL_LAT) { pin = m[2].toLowerCase(); }
+        if (pin && m[2].toLowerCase() !== pin) { return end('redirect to another host refused'); }
         try {
             var lib = m[1] === 'https' ? https : http;
             var rq = lib.get({ host: m[2], path: m[3] || '/', timeout: 30000, headers: { 'User-Agent': 'vetro-epg-alerts' } }, function (r) {
@@ -519,7 +530,7 @@ module.exports = function (ctx) {
                 if (code === 301 || code === 302 || code === 303 || code === 307 || code === 308) {
                     if (r.resume) { r.resume(); }
                     if (hops >= 3 || !r.headers || !r.headers.location) { return end('redirect without target'); }
-                    return getBinary(resolveUrl(url, r.headers.location), cb, hops + 1);
+                    return getBinary(resolveUrl(url, r.headers.location), cb, hops + 1, pin);
                 }
                 if (code && code !== 200) {
                     if (r.resume) { r.resume(); }
@@ -661,13 +672,18 @@ module.exports = function (ctx) {
     function announce(p, remembered) {
         if (!p) { return; }
         if (remembered) { seen[p.key] = true; }
-        var desc = p.desc ? ' - ' + clean(p.desc, 90) : '';
-        banner('\u0056\u0061\u0069\u0020\u0063\u006f\u006d\u0065\u00e7\u0061\u0072\u003a\u0020' + p.title,
-            epgscene.cleanName(p.chName || p.ch) + '\u0020\u00e0\u0073\u0020' + epg.localClock(p.start) + desc,
+        if (!stopped) {
             // Never arrived: forget that it was announced, so a later tick tries again while it is inside its window.
-            // The hub may only show it while the programme is still inside its window.
-            { image: p.image, sourceTime: remembered ? Number(p.start) : 0, ttl: Math.max(60, (p.start + (cfg.alert.toMin || 0) * 60000 - Date.now()) / 1000), lost: remembered ? function () { delete seen[p.key]; c_seen(); save(); } : null });
+            enqueueNotify(alertBody(p, remembered), remembered ? function () { delete seen[p.key]; c_seen(); save(); } : null);
+        }
         addLog(remembered ? 'alert' : 'test', p.ch + ': ' + p.title);
+    }
+    function alertBody(p, remembered) {
+        var desc = p.desc ? ' - ' + clean(p.desc, 90) : '';
+        // The hub may only show it while the programme is still inside its window.
+        return bannerBody('Vai começar: ' + p.title,
+            epgscene.cleanName(p.chName || p.ch) + ' às ' + epg.localClock(p.start) + desc,
+            { image: p.image, sourceTime: remembered ? Number(p.start) : 0, ttl: Math.max(60, (p.start + (cfg.alert.toMin || 0) * 60000 - Date.now()) / 1000) });
     }
     // The earliest programme of the list: several can be due at the same time, but only one is
     // announced per cycle.

@@ -3,7 +3,7 @@
   "apiVersion": 1,
   "name": "EPG alerts",
   "version": "0.5.15",
-  "description": "Channel and keyword reminders from an XMLTV guide, sent through Notification Center on Samsung TVs.",
+  "description": "TV guide reminders on Samsung TVs: pick programmes from an XMLTV guide and get a notice through Notification Center before they start.",
   "author": "mclaudiopt",
   "permissions": [],
   "main": "index.js",

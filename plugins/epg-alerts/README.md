@@ -9,7 +9,12 @@
 No permissions (`permissions: []`), no `exec`, no downloaded code. The Shard talks to Notification Center on the TV
 (`127.0.0.1:8099`) and downloads one XMLTV guide from the source chosen in the panel: `open-epg.com`,
 `iptv-epg.org` or `epg.lat` (the guides used by default list Portuguese channels). Channel logos are image addresses
-from the guide or from `raw.githubusercontent.com` (tv-logo/tv-logos), fetched by Notification Center.
+from `raw.githubusercontent.com` (tv-logo/tv-logos) and, in the text banner, from the programme's
+`<icon src>` in the guide, which can point to any host; Notification Center fetches them. A custom
+`feed.url` may redirect only on its own host.
+
+The drawn scenes need Notification Center 0.37 or later. With an older one, or when it refuses a scene,
+the reminder goes out as a text banner.
 
 ## 0.5.15 (2026-12-14)
 
@@ -144,6 +149,6 @@ Under `/plugins/epg-alerts/api/`:
 
 ## Shard constraints
 
-Plain ES5, Node 4.4 compatible, ASCII-only sources, no `eval`, no downloaded code, no `exec`
+Plain ES5, Node 4.4 compatible, UTF-8 sources, no `eval`, no downloaded code, no `exec`
 permission, at most 20 files / 512 KB. The panel uses buttons and `addEventListener` only: the
 Vetro dashboard iframe has no `allow-forms`. No keys, tokens or personal addresses in this repo.

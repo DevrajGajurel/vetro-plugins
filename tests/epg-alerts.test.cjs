@@ -33,3 +33,37 @@ test('/api/last is public and never carries config', async () => {
   const last = await get(shard, 'last');
   assert.equal(last.config, undefined);
 });
+
+test('a scene the hub refuses goes out again as a text banner', async () => {
+  const http = require('node:http');
+  const { EventEmitter } = require('node:events');
+  const original = http.request;
+  const sent = [];
+  http.request = (options, onResponse) => {
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    req.destroy = () => {};
+    req.write = text => sent.push(JSON.parse(text));
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = sent.length === 1 ? 400 : 200;
+      res.resume = () => {};
+      onResponse(res);
+      res.emit('end');
+    };
+    return req;
+  };
+  try {
+    const shard = make();
+    await new Promise(resolve => {
+      shard.route({ method: 'POST', url: '/plugins/epg-alerts/api/test', headers: {}, on() {} }, { writeHead() {}, end: resolve }, 'test');
+    });
+    assert.equal(sent.length, 2);
+    assert.ok(sent[0].scene);
+    assert.equal(sent[1].scene, undefined);
+    assert.match(sent[1].title, /^Vai começar: /);
+    shard.stop();
+  } finally {
+    http.request = original;
+  }
+});

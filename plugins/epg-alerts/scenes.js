@@ -1,7 +1,6 @@
 'use strict';
-// NEWS scene builder. The Shard owns the subject (what a goal is, the words, the colours, the
-// event clock and the layout); the Notification Center only checks and draws the scene.
-// Input is the result of index.js matchView(); output is the scene part of a notify body.
+// EPG alerts scene builder. The Shard owns the subject (the words, the colours and the layout);
+// the Notification Center only checks and draws the scene. The output is the scene part of a notify body.
 // ES5, no dependencies, no logos or trademarks stored: the crests are runtime image URLs.
 var LIMITS = { bytes: 4096, elements: 40, images: 3, animated: 12, text: 64, w: 1920, h: 1080 };
 var ANCHORS = ['tl', 'tr', 'bl', 'br', 'bc', 'tc', 'cc'];

@@ -101,11 +101,11 @@
       "name": "EPG alerts",
       "version": "0.5.15",
       "author": "mclaudiopt",
-      "description": "Channel and keyword reminders from an XMLTV guide, sent through Notification Center on Samsung TVs.",
+      "description": "TV guide reminders on Samsung TVs: pick programmes from an XMLTV guide and get a notice through Notification Center before they start.",
       "permissions": [],
       "url": "dist/epg-alerts-0.5.15.vplugin",
-      "sha256": "1a5aaa4b0c400b02c314e557af056ec6e5fc4fecbef9a124a56dafd21f590429",
-      "size": 172307
+      "sha256": "de99e2917000698f48e65979afdb7ab9f4dc9278ec91cd4b54dabd3b0745ed4c",
+      "size": 173603
     },
     {
       "id": "home-assistant",
