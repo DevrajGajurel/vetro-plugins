@@ -7,7 +7,7 @@
     "exec"
   ],
   "author": "mclaudiopt",
-  "description": "Banners, bars and live scenes from LAN devices. Runs fixed commands only; fetches an image only if sent. Support the author: https://ko-fi.com/L5S82BTAEM",
+  "description": "Banners, bars and scenes from LAN devices. Opens any rtsp/http(s) video or image address a sender gives. Fixed commands only.",
   "main": "index.js",
   "ui": {
     "label": "Notification Center"

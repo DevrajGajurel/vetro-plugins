@@ -6,7 +6,7 @@
 var LEVEL_RANK = { info: 0, ok: 0, warn: 1, alert: 2 };
 var LEVELS = { info: 1, ok: 1, warn: 1, alert: 1 };
 var MODES = { both: 1, banner: 1, full: 1, overlay: 1, glass: 1, panel: 1, ticker: 1 };
-// Default wallpapers of the full-screen card, shipped with the Shard as small SVG files (wallpapers/<name>.svg).
+// Default wallpapers of the full-screen card, shipped with the Shard as small SVG texts (assets.json).
 var THEMES = { sport: 1, news: 1 };
 // Wallpaper themes the user added (names only; the Shard keeps this in step with its configuration). A theme is a built-in one or one of these.
 var CUSTOM_THEMES = {};
@@ -195,6 +195,8 @@ function sanitizeSettings(s, old) {
         oneSound: has(s, 'oneSound') ? (hasSound(s.oneSound) ? s.oneSound : '') : str(old.oneSound),
         // The look of a request that names none (and whose sender sets none), and whether a banner with a picture is drawn as the bar.
         defaultMode: has(MODES, s.defaultMode) ? s.defaultMode : (has(MODES, old.defaultMode) ? old.defaultMode : 'ticker'),
+        // Start the screen helper together with the Shard, before any notification (off unless asked).
+        warmStart: has(s, 'warmStart') ? s.warmStart === true : old.warmStart === true,
         bannerImageAsBar: has(s, 'bannerImageAsBar') ? s.bannerImageAsBar === true : old.bannerImageAsBar === true,
         // For a TV whose native banner does not show: `banner` requests (also the ones without a mode) are drawn as the overlay bar.
         bannerAsOverlay: has(s, 'bannerAsOverlay') ? s.bannerAsOverlay === true : old.bannerAsOverlay === true,

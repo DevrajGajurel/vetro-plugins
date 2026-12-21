@@ -58,7 +58,7 @@ function tinyPng() {
     const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(1, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 6;
     return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.from([0, 255, 0, 0, 255]))), chunk('IEND', Buffer.alloc(0))]);
 }
-const COMMAND = /^P=[^ ]+\/pid; if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null && ! \[ \$P -ot [^ ]+\/ncoverlay\.dll \]; then echo running; else if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null; then kill \$\(cat \$P\); sleep 1; fi; \( N=; nice -n -10 true >\/dev\/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 \$N dotnet [^ ;&|`$"']+\/ncoverlay\.dll --scenes [^ ;&|`$"']+\/job\.json >\/dev\/null 2>&1 & echo \$! > \$P \); echo started; fi$/;
+const COMMAND = /^command -v dotnet >\/dev\/null 2>&1 \|\| \{ echo missing; exit 0; \}; P=[^ ]+\/pid; if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null && ! \[ \$P -ot [^ ]+\/ncoverlay\.dll \]; then echo running; else if \[ -f \$P \] && grep -q scenes \/proc\/\$\(cat \$P\)\/cmdline 2>\/dev\/null; then kill \$\(cat \$P\); sleep 1; fi; \( N=; nice -n -10 true >\/dev\/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 \$N dotnet [^ ;&|`$"']+\/ncoverlay\.dll --scenes [^ ;&|`$"']+\/job\.json >\/dev\/null 2>&1 & echo \$! > \$P \); sleep 1; if kill -0 \$\(cat \$P\) 2>\/dev\/null; then echo started; else echo failed; fi; fi$/;
 
 test('mode overlay is a known mode in rules and in the self-description', async () => {
     assert.ok(rules.MODES.overlay);
@@ -444,7 +444,7 @@ test('highlight names one of the two logos: it swells in the helper (fx.glow) an
 
 test('a request without a look is the ticker by default, and the banner when the helper cannot run', async () => {
     const send = expected => async s => assert.equal((await call(s, 'POST', 'notify', {message: 'm', open: false})).json.effective.mode, expected);
-    const seed = {settings: {defaultMode: undefined}};
+    const seed = {settings: {defaultMode: 'ticker'}};
     await withShard(send('ticker'), {seed});
     await withShard(send('banner'), {seed, execute: null});
 });
@@ -466,4 +466,40 @@ test('a black logo reaches the helper inverted on the ticker, and untouched on a
             assert.deepEqual(fs.readFileSync(path.join(dir, "bar-1.png")), lightOnDark(black));
         });
     } finally { web.close(); }
+});
+
+test('an updated install keeps the banner as default, and the README states the SHA-256 of the helper', () => {
+    const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), zlib = require('node:zlib');
+    const dir = path.join(__dirname, '..', 'plugins', 'notification-center');
+    const factory = require(path.join(dir, 'index.js'));
+    for (const [seed, expected] of [[{}, 'ticker'], [{recent: []}, 'banner'], [{settings: {defaultMode: 'glass'}}, 'glass']]) {
+        let store = JSON.parse(JSON.stringify(seed));
+        const shard = factory({id: 'notification-center', dir, config: {get: () => store, set: v => { store = v; }}});
+        shard.start();
+        shard.stop();
+        assert.equal(store.settings.defaultMode, expected);
+    }
+    const dll = zlib.gunzipSync(Buffer.from(fs.readFileSync(path.join(dir, 'overlay', 'ncoverlay.dll.b64'), 'ascii'), 'base64'));
+    const sha = crypto.createHash('sha256').update(dll).digest('hex');
+    for (const file of ['README.md', 'index.js']) assert.ok(fs.readFileSync(path.join(dir, file), 'utf8').includes(sha), file);
+});
+
+test('a helper that does not come up: the notification goes out as a banner', async () => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), {EventEmitter} = require('node:events');
+    const create = require('../plugins/notification-center/index.js');
+    for (const stdout of ['missing', 'started']) {   // no dotnet; and one that starts but never writes state.txt
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-down-'));
+        let config = {settings: {defaultMode: 'glass'}};
+        const shard = create({id: 'notification-center', dir: tmp, queueFile: path.join(tmp, 'q.json'),
+            config: {get: () => JSON.parse(JSON.stringify(config)), set: v => { config = v; }},
+            overlay: {dir: path.join(tmp, 'o'), secondMs: 0, checkMs: 30}, sound: {gapMs: 0, waitMs: 0},
+            vetro: {host: '127.0.0.1', port: 9}, execute: () => Promise.resolve({stdout})});
+        try {
+            const sent = (await call(shard, 'POST', 'notify', {message: 'm'})).json;
+            await new Promise(r => setTimeout(r, 120));
+            const queued = JSON.parse(fs.readFileSync(path.join(tmp, 'q.json'), 'utf8'));
+            assert.ok(JSON.stringify(queued).includes(sent.id), stdout);
+            assert.equal((await call(shard, 'POST', 'notify', {message: 'n', open: false})).json.effective.mode, 'banner', stdout);
+        } finally { shard.stop(); }
+    }
 });

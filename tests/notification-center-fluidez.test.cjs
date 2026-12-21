@@ -10,7 +10,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function start(execute) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nc-flu-')), commands = [];
-    let config = {settings: {defaultMode: 'banner'}};
+    let config = {settings: {defaultMode: 'banner', warmStart: true}};
     const ctx = {
         id: 'notification-center', dir: fs.mkdtempSync(path.join(os.tmpdir(), 'nc-flu-shard-')),
         config: {get: () => JSON.parse(JSON.stringify(config)), set: v => { config = JSON.parse(JSON.stringify(v)); }},
@@ -49,7 +49,7 @@ test('without ctx.execute there is no helper and no measurements', async () => {
     try { assert.equal((await get(shard, 'status')).helper, null); } finally { shard.stop(); }
 });
 
-test('the helper is started with the Shard (idle job), with priority and without diagnostics', async () => {
+test('with warmStart on, the helper is started with the Shard (idle job), with priority and without diagnostics', async () => {
     const {shard, dir, commands} = start(true);
     try {
         await wait(4400);

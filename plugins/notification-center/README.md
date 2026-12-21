@@ -57,13 +57,29 @@ themselves, the styles in `app/service/dashboard.js`.
 
 ## Commands it runs
 
-Two fixed commands: the sound below, and the scene helper after it.
+Two fixed commands: the sound, and the start of the screen helper. Both run as **root**, as Vetro runs its Shards.
 
 | Command | Why |
 | --- | --- |
 | `paplay --volume=<integer> /usr/share/feedback/sound/operation/<file>.wav` | plays one of the TV's own system sounds when a notification asks for one (`sound`). `<file>` is one of 8 fixed names, the integer is 65536 times the volume you set (10-100 %) times the request's `volume` times 3 (the system sounds are quiet), and nothing else is ever run |
+| a shell line: `command -v dotnet`, `grep` on `/proc/<pid>/cmdline`, `kill`, `sleep 1`, `nice -n -10`, `DOTNET_EnableDiagnostics=0 dotnet <dir>/ncoverlay.dll --scenes <dir>/job.json` | starts the screen helper, or leaves the running one; `<dir>` is `/home/owner/share/tmp/ncoverlay`. No text from a request is in it |
 
 It runs only when a request has a `sound` (or calls `POST play`), at most once every 0.8 s, with an 8 second timeout. The tests check the exact shape of every command.
+
+**What the helper reads and writes.** It reads the Wayland socket under `/run/user/5001` (to draw over the picture) and `job.json`. In
+`/home/owner/share/tmp` the Shard and the helper write `ncoverlay/` (the unpacked DLL, `job.json`, `state.txt`, `video.txt`, `perf.log`,
+the pid and the downloaded pictures), `nc-symbols/` (your symbols) and `nc-sounds/` (your sounds). **Remove does not delete these folders.**
+
+**SHA-256 of `ncoverlay.dll`:** `0d6b734322c9e28bcef55bd7c0dc0742a5bfcf048fcadc88f0f2e3fe4e28f4b0`. The folder is writable by others and the DLL runs as root, so before every
+start the Shard checks the copy it carries against this value and rewrites the file on the TV if it differs.
+
+**When it starts.** Only when something has to be drawn. The setting `warmStart` (**off** by default; `POST settings` with
+`{"warmStart": true}`) also starts it 4 s after the Shard and looks again every 30 minutes, so the first notice is not slow.
+
+**If it does not come up** (no `dotnet`, it ends at once, or no sign of life within 15 s), the notification goes out as a native banner,
+and so do the next ones for 5 minutes.
+
+**Default look.** A request without `mode` is the ticker on a new install and the banner on an updated one (setting `defaultMode`).
 
 ### The scene helper (overlay bar, panel and scenes)
 
@@ -77,7 +93,8 @@ A scene in the `corner` lane may hold one `video` element (see `API.md`, "Scenes
 
 - **Incoming:** HTTP routes under `/plugins/notification-center/api/` (`notify`, `notify-status`, `ntfy`, `notifications`, `recent`, `img`, `status`,
   `service-report`, `lang`, `profiles`, `settings`, `hooks`, `hook/<name>`, `play`, `sounds`, `sound-upload`, `sound-delete`, `action`, `themes`, `apps`,
-  `export`, `import`, `emoji`, `api`, `ui`, `nt.js`), open to every device that can reach Vetro (with pairing on, devices other than the TV need a Vetro key).
+  `export`, `import`, `emoji`, `api`, `ui`, `nt.js`, `show`, `validate`, `dismiss`, `examples`, `symbols`, `symbol`, `symbol-upload`,
+  `symbol-delete`, `rules/preview`, `caps`, `dnd`, `queue`), open to every device that can reach Vetro (with pairing on, devices other than the TV need a Vetro key).
 - **Outgoing, Vetro:** `POST 127.0.0.1:8099/apps/launch` with `{"appId": "..."}` to start the companion app or its service. The app id is fixed in the
   code, so no route can point the Shard at another app. Launches of the app screen are limited to one every 2 seconds; the banner service is launched for every notification in banner mode (limit a noisy sender with its per-minute rate in "Sources").
 - **Outgoing, video:** only when a scene carries a `video` element, the screen helper opens that one `rtsp://`, `http://` or `https://` address for as long as the scene is on screen.

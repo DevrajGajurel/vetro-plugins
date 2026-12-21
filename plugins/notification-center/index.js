@@ -101,6 +101,10 @@ var LEVEL_SYMBOL = { info: 'symbol:alert-info', ok: 'symbol:alert-ok', warn: 'sy
 var OVERLAY_DIR = '/home/owner/share/tmp/ncoverlay';
 var OVERLAY_COLORS = { info: '00beff', ok: '34c78f', warn: 'ffb020', alert: 'ee5a74' };
 var OVERLAY_RUNTIMECONFIG = '{"runtimeOptions":{"tfm":"netcoreapp3.1","framework":{"name":"Microsoft.NETCore.App","version":"3.1.0"},"configProperties":{"System.GC.Concurrent":false,"System.Globalization.Invariant":true}}}';
+// SHA-256 of the helper carried in overlay/ncoverlay.dll.b64 (also in README.md); it is checked before every start.
+var OVERLAY_SHA256 = '0d6b734322c9e28bcef55bd7c0dc0742a5bfcf048fcadc88f0f2e3fe4e28f4b0';
+// The helper writes state.txt every 5 s. Without a fresh one it did not come up: banners are used for a while.
+var HELPER_CHECK_MS = 15000, HELPER_STALE_MS = 12000, HELPER_RETRY_MS = 300000;
 var LANE_SET = { bar: 1, corner: 1, panel: 1 }, HELPER_LIFE_S = 10800, MAX_SHOWN = 12;
 // The source name the panel's own test buttons (examples, camera tests, remove from screen) use. It is reserved:
 // those sends go through the internal notify-self / dismiss-self routes and never need a key, so testing the
@@ -518,7 +522,32 @@ module.exports = function (ctx) {
     }
 
     function overlayDir() { var d = ctx.overlay && ctx.overlay.dir; return typeof d === 'string' && /^[A-Za-z0-9_:\\\/.-]+$/.test(d) && d.charAt(0) !== '-' ? d : OVERLAY_DIR; }
-    function overlayAvailable() { return typeof ctx.execute === 'function'; }
+    // helperPending: what was handed to the helper and not yet confirmed by a fresh state.txt (a short notice may be gone from its lane by then).
+    var helperDownUntil = 0, helperTimer = null, helperPending = [];
+    function overlayAvailable() { return typeof ctx.execute === 'function' && Date.now() >= helperDownUntil; }
+    // The helper did not come up: what waits for it goes out as banners, and so do new requests for a while.
+    function helperFailed() {
+        var waiting = helperPending.splice(0);
+        helperDownUntil = Date.now() + HELPER_RETRY_MS;
+        sceneLib.LANES.forEach(function (name) {
+            var l = lanes.lanes[name] || { cur: null, queue: [] };
+            [lanes.shown[name] || l.cur].concat(l.queue).forEach(function (it) { if (it && it.data.note && waiting.indexOf(it.data.note) === -1) { waiting.push(it.data.note); } });
+        });
+        laneStop();
+        waiting.forEach(function (note) {
+            note.mode = 'banner';
+            enqueue(note);
+            writeQueueFile();
+            openApp(true, note.id);
+            setStatus(note.id, 'queued', 'the bar did not start, shown as a banner');
+        });
+    }
+    function helperCheck() {
+        var age;
+        helperTimer = null;
+        try { age = Date.now() - fs.statSync(overlayDir() + '/state.txt').mtime.getTime(); } catch (e) { age = -1; }
+        if (age < 0 || age > HELPER_STALE_MS) { helperFailed(); } else { helperPending = []; }
+    }
     function putFile(file, data) {
         var tmp = file + '.' + process.pid + '.' + Date.now().toString(36) + '.tmp';
         try { fs.writeFileSync(tmp, data, { mode: 420, flag: 'wx' }); fs.renameSync(tmp, file); return true; } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { } return false; }
@@ -528,6 +557,7 @@ module.exports = function (ctx) {
         try {
             try { fs.mkdirSync(dir); } catch (e) { }
             buf = require('zlib').gunzipSync(new Buffer(fs.readFileSync(path.join(__dirname, 'overlay', 'ncoverlay.dll.b64'), 'ascii'), 'base64'));
+            if (require('crypto').createHash('sha256').update(buf).digest('hex') !== OVERLAY_SHA256) { return ''; }
             try { same = fs.readFileSync(dll).toString('base64') === buf.toString('base64'); } catch (e) { same = false; }
             if (!same) { if (!putFile(dll, buf)) { return ''; } }
             try { size = fs.statSync(rc).size; } catch (e) { size = -1; }
@@ -550,18 +580,29 @@ module.exports = function (ctx) {
     function laneEnsure(dir) {
         if (laneBusy || Date.now() < laneQuiet) { return; }
         // A helper that is running but was started before the file ncoverlay.dll was last written (an update) is replaced: it would not know the new scene elements.
-        var cmd = 'P=' + dir + '/pid; if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null && ! [ $P -ot ' + dir + '/ncoverlay.dll ]; then echo running; else ' +
+        // The file that runs as root is compared with the reviewed one again, and written anew if it differs.
+        if (!overlayInstall()) { helperFailed(); return; }
+        var cmd = 'command -v dotnet >/dev/null 2>&1 || { echo missing; exit 0; }; P=' + dir + '/pid; if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null && ! [ $P -ot ' + dir + '/ncoverlay.dll ]; then echo running; else ' +
             'if [ -f $P ] && grep -q scenes /proc/$(cat $P)/cmdline 2>/dev/null; then kill $(cat $P); sleep 1; fi; ' +
-            '( N=; nice -n -10 true >/dev/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 $N dotnet ' + dir + '/ncoverlay.dll --scenes ' + dir + '/job.json >/dev/null 2>&1 & echo $! > $P ); echo started; fi';
+            '( N=; nice -n -10 true >/dev/null 2>&1 && N="nice -n -10"; DOTNET_EnableDiagnostics=0 $N dotnet ' + dir + '/ncoverlay.dll --scenes ' + dir + '/job.json >/dev/null 2>&1 & echo $! > $P ); sleep 1; if kill -0 $(cat $P) 2>/dev/null; then echo started; else echo failed; fi; fi';
         function done(started) { laneBusy = false; if (started) { laneQuiet = Date.now() + 6000; } }
         laneBusy = true;
-        try { ctx.execute(cmd, 8000).then(function (r) { done(/started/.test(str(r && r.stdout))); }, function () { done(false); sceneLib.LANES.forEach(function (n) { if (lanes.shown[n]) { setStatus(lanes.shown[n].id, 'failed', 'the bar did not start'); } }); }); } catch (e) { done(false); }
+        function answer(r) {
+            var out = str(r && r.stdout);
+            done(/started/.test(out));
+            if (/missing|failed/.test(out)) { helperFailed(); return; }
+            if (/started|running/.test(out) && !helperTimer) {
+                helperTimer = setTimeout(helperCheck, ctx.overlay && ctx.overlay.checkMs || HELPER_CHECK_MS);
+                if (helperTimer.unref) { helperTimer.unref(); }
+            }
+        }
+        try { ctx.execute(cmd, 8000).then(answer, function () { done(false); helperFailed(); }); } catch (e) { done(false); helperFailed(); }
     }
     // Warm start: the helper (the .NET start is slow, seconds on the TV) runs idle from the moment the Shard starts, so the first notice does not wait for it. Every 30 min it is looked at again (it ends after HELPER_LIFE_S).
     var warmTimer = null, warmFirst = null;
     function warmEnsure() {
         var dir;
-        if (!overlayAvailable() || cfgGet().warmStart === false || sceneLib.active(lanes)) { return; }
+        if (!overlayAvailable() || settingsNow().warmStart !== true || sceneLib.active(lanes)) { return; }
         dir = overlayInstall();
         if (!dir) { return; }
         /* an old 'stop' job (written when the Shard stopped) would end the helper at once: always put the idle job */ if (!putFile(dir + '/job.json', JSON.stringify({ cmd: 'show', seconds: HELPER_LIFE_S, lanes: {} }) + '\n')) { return; }
@@ -640,6 +681,7 @@ module.exports = function (ctx) {
     }
     function laneStop() {
         clearInterval(laneTimer); laneTimer = null;
+        clearTimeout(helperTimer); helperTimer = null;
         lanes = sceneLib.create(); laneObj = {};
         try { fs.writeFileSync(overlayDir() + '/job.json', JSON.stringify({ cmd: 'stop' }) + '\n'); } catch (e) { }
     }
@@ -647,7 +689,8 @@ module.exports = function (ctx) {
         if (!overlayAvailable()) { return 'unavailable'; }
         if (!overlayInstall()) { return 'error'; }
         // a high one waits for the high ones before it, so it must not expire after the usual 30 s in the queue (unless the sender set a ttl)
-        var item = { id: note.id, key: note.replace ? note.source + '/' + note.replace : '', priority: note.priority, show: spec.show, ttl: Math.max(note.priority === 'high' && !note.ownTtl ? 180 : 1, (note.expires - Date.now()) / 1000 * (barSecondMs > 0 ? 1000 / barSecondMs : 1)), scene: spec.scene, data: { urls: spec.urls, darkBar: spec.darkBar, build: spec.build, lane: spec.lane, source: note.source, video: !!sceneLib.videoOf(spec.scene) } };
+        var item = { id: note.id, key: note.replace ? note.source + '/' + note.replace : '', priority: note.priority, show: spec.show, ttl: Math.max(note.priority === 'high' && !note.ownTtl ? 180 : 1, (note.expires - Date.now()) / 1000 * (barSecondMs > 0 ? 1000 / barSecondMs : 1)), scene: spec.scene, data: { note: note, urls: spec.urls, darkBar: spec.darkBar, build: spec.build, lane: spec.lane, source: note.source, video: !!sceneLib.videoOf(spec.scene) } };
+        helperPending = helperPending.concat(note).slice(-MAX_QUEUE);
         if (barSecondMs <= 0) { sceneLib.remove(lanes, function (it) { return it.data.lane === spec.lane; }); }
         sceneLib.offer(lanes, spec.lane, item, laneClock()).forEach(function (id) { setStatus(id, 'replaced'); });
         laneStep();
@@ -842,7 +885,7 @@ module.exports = function (ctx) {
                 message: { type: 'string', required: true, max: MAX_MESSAGE, maxTicker: MAX_TICKER_MESSAGE, note: 'The text of the notification. A ticker (features longticker, limits.tickerMessage) takes up to maxTicker characters and keeps no-break spaces as written.' },
                 title: { type: 'string', max: MAX_TITLE },
                 level: { type: 'string', enum: Object.keys(LEVELS), default: 'info', note: 'Colours the card and the panel; the native banner shows the level emoji.' },
-                mode: { type: 'string', enum: Object.keys(MODES), default: 'setting defaultMode (ticker)', note: 'ticker (the default) = a strip with one line that runs across the screen; banner = native Samsung banner over the running app (no app switch); full = full-screen card; both = card and banner; overlay = the same bar as glass, kept for older senders, over the running picture, drawn by the Shard\'s own helper; glass = the same bar in glass style, sliding and fading (setting overlayMotion); panel = dark panel almost the size of the screen with large logos, over the picture, no buttons (with action it is shown as full). In overlay, glass and panel `level` colours the stripe, a PNG `image` is the left icon and a PNG `image2` the right one; overlayPosition moves the two bars. See settings bannerAsOverlay and bannerImageAsBar.' },
+                mode: { type: 'string', enum: Object.keys(MODES), default: 'setting defaultMode (ticker on a new install, banner on an updated one)', note: 'ticker = a strip with one line that runs across the screen; banner = native Samsung banner over the running app (no app switch); full = full-screen card; both = card and banner; overlay = the same bar as glass, kept for older senders, over the running picture, drawn by the Shard\'s own helper; glass = the same bar in glass style, sliding and fading (setting overlayMotion); panel = dark panel almost the size of the screen with large logos, over the picture, no buttons (with action it is shown as full). In overlay, glass and panel `level` colours the stripe, a PNG `image` is the left icon and a PNG `image2` the right one; overlayPosition moves the two bars. See settings bannerAsOverlay and bannerImageAsBar.' },
                 duration: { type: 'integer', min: MIN_DURATION, max: MAX_DURATION, default: DEFAULT_DURATION, note: 'Seconds on screen. overlay, glass and panel without it use the setting overlayDuration (default 8).' },
                 icon: { type: 'string', max: MAX_ICON, note: 'One emoji (or an emoji sequence) in front of the title; default by level. Cut at whole emoji, never in the middle of one.' },
                 image: { type: 'url', note: 'http/https picture under the message on the full-screen card, or the left icon of the overlay bar (PNG), for example the logo of the home club. The Shard fetches it.' },
@@ -1475,6 +1518,14 @@ module.exports = function (ctx) {
         }
     }
 
+    // Decided once: an install that already has data keeps the banner as its default look, a new one gets the ticker.
+    function keepOldDefault() {
+        var c = cfgGet(), s = c.settings || {};
+        if (Object.prototype.hasOwnProperty.call(MODES, s.defaultMode)) { return; }
+        s.defaultMode = Object.keys(c).length ? 'banner' : 'ticker';
+        c.settings = s;
+        try { ctx.config.set(c); } catch (e) { }
+    }
     function saveCfg(mut) { var c = cfgGet(); mut(c); ctx.config.set(c); }
     function handleProfiles(req, res) {
         if (req.method === 'GET') {
@@ -1589,7 +1640,7 @@ module.exports = function (ctx) {
     }
 
     return {
-        start: function () { loadCustom(); loadThemes(); pruneSeenMaybe(true); warmStart(); },
+        start: function () { keepOldDefault(); loadCustom(); loadThemes(); pruneSeenMaybe(true); warmStart(); },
         stop: function () { clearInterval(warmTimer); clearTimeout(warmFirst); warmTimer = warmFirst = null; abortFetches(); cancelSounds(); laneStop(); queue = []; writeQueueFile(); },
         status: function () { prune(); return { queued: queue.length, appId: appId() }; },
         route: function (req, res, sub) {
