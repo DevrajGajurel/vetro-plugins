@@ -1,6 +1,6 @@
 'use strict';
 // The real IL patcher on Samsung's real files. They cannot be in this repository: set ART_APP_DLL_DIR to a folder
-// holding the original ArtApp.dll and ArtDataManagement.dll of Art App 3.61.72 (from
+// holding the original ArtApp.dll and ArtDataManagement.dll of Art App 3.21.72 (from
 // /opt/usr/apps/org.tizen.art-app/bin before any change, or the Shard's backup folder).
 // Without it, only the parts that need no Samsung file run.
 const test = require('node:test');
@@ -27,7 +27,7 @@ test('the validated hashes in the Shard are the ones this test checks', () => {
 });
 
 const dir = process.env.ART_APP_DLL_DIR;
-test('IL patches on the real Art App 3.61.72 DLLs', { skip: !dir && 'set ART_APP_DLL_DIR' }, () => {
+test('IL patches on the real Art App 3.21.72 DLLs', { skip: !dir && 'set ART_APP_DLL_DIR' }, () => {
   const app = fs.readFileSync(path.join(dir, 'ArtApp.dll'));
   const data = fs.readFileSync(path.join(dir, 'ArtDataManagement.dll'));
   assert.equal(sha(app), VALIDATED.app);

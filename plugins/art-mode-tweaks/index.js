@@ -2,7 +2,7 @@
 // Art mode tweaks: hides the date or the info card of personal photos in Samsung Art App, sets the slideshow interval
 // and sends Left/Right to Art Mode, which can keep the slideshow going. Plain ES5 for the TV's Node 4.4. Nothing changes until Apply.
 // The DLL patches are computed on the TV from the installed Samsung files (ilpatch.js).
-// Optionally, the Vetro launcher is closed when it opens by itself as Art Mode comes on screen.
+// Once applied with that option, the Vetro launcher is closed when it opens by itself as Art Mode comes on screen.
 
 var fs = require('fs');
 var path = require('path');
@@ -12,7 +12,7 @@ var il = require('./ilpatch.js');
 var APP_ID = 'org.tizen.art-app';
 var BIN = '/opt/usr/apps/org.tizen.art-app/bin';
 var NATIVE = BIN + '/.native_image';
-// Outside ctx.dir, which a Shard update replaces.
+// The one place the Shard keeps data outside ctx.dir, which a Shard update replaces. Restore deletes it.
 var BACKUP = '/opt/usr/home/owner/share/art-mode-tweaks-backup';
 var INTERVAL_KEY = 'db/art-app/slideshow_test_interval';
 // The interval key's value before the first change: a number, or "none" when the key was absent. Kept while a custom
@@ -27,7 +27,7 @@ var FILES = {
 };
 // Original pairs whose patches were checked on screen, with the hashes the patches give.
 var VALIDATED = [{
-    version: '3.61.72',
+    version: '3.21.72',
     app: 'b88343fb0d64b28bf2ade8be585c0131d67a431526e8d2af54914352c0f7787e',
     data: 'c7eee5f16aa37fd23706591d28e25ebaaf2573f642e628b2564e9ac5542835ca',
     card: 'de7a7696b9946f8d85f2a4114ceb1d8642389204a5c1be299e01192507846eef',
@@ -62,12 +62,15 @@ function isInteger(value) { return typeof value === 'number' && isFinite(value) 
 function failure(status, message, code) { var e = new Error(message); e.status = status; if (code) e.code = code; return e; }
 function message(error) { return String(error && error.message || error); }
 function originalPath(role, sha) { return BACKUP + '/originals/' + FILES[role].stem + '-' + sha + '.dll'; }
+// The Art App version a kept original came with.
+function versionPath(role, sha) { return BACKUP + '/originals/' + FILES[role].stem + '-' + sha + '.version'; }
 function patchRecord(role, patched) { return BACKUP + '/patches/' + FILES[role].stem + '-' + patched; }
 function nativePath(app, data) { return BACKUP + '/native/' + app.slice(0, 16) + '-' + data.slice(0, 16); }
 function validatedFor(app, data) {
     for (var i = 0; i < VALIDATED.length; i++) if (VALIDATED[i].app === app && VALIDATED[i].data === data) return VALIDATED[i];
     return null;
 }
+function samePatches(a, b) { return a.slice().sort().join('+') === b.slice().sort().join('+'); }
 
 function validSettings(body) {
     body = body || {};
@@ -135,6 +138,14 @@ module.exports = function (ctx) {
         });
     }
 
+    // Art App's package version, as the package manager lists it; null when not found.
+    function artVersion() {
+        return run('pkgcmd -l 2>/dev/null | grep -F ' + sh('[' + APP_ID + ']'), 20000, true).then(function (result) {
+            var match = /version \[([0-9A-Za-z.\-]+)\]/.exec(out(result));
+            return match ? match[1] : null;
+        });
+    }
+
     function writeInterval(value) {
         return run('vconftool set -t int -f ' + sh(INTERVAL_KEY) + ' ' + value, 10000).then(getInterval).then(function (actual) {
             if (actual !== value) throw new Error('Slideshow interval verification failed');
@@ -185,8 +196,20 @@ module.exports = function (ctx) {
 
     // ---------------------------------------------------------------- state
 
+    // The originals of one file kept in BACKUP: [{ sha, version }], version null when not recorded.
+    function keptOriginals(role) {
+        var prefix = BACKUP + '/originals/' + FILES[role].stem + '-';
+        return run('for f in ' + sh(prefix) + '*.dll; do [ -f "$f" ] && echo "$f $(cat "${f%.dll}.version" 2>/dev/null)"; done; true', 10000).then(function (result) {
+            return out(result).split('\n').map(function (line) {
+                var match = /-([0-9a-f]{64})\.dll ?(\S*)$/.exec(line);
+                return match && { sha: match[1], version: match[2] || null };
+            }).filter(Boolean);
+        });
+    }
+
     // The original behind an installed hash, and the patches it carries ([] for an original). A record holds
-    // "<original> <patch>+<patch>".
+    // "<original> <patch>+<patch>". An unknown hash is a new original, as after a Samsung update, unless BACKUP keeps an
+    // original of the same Art App version: then it may be a patched file whose record was lost, and `conflict` says so.
     function identify(role, installed) {
         for (var i = 0; i < VALIDATED.length; i++) {
             for (var key in KNOWN[role]) {
@@ -196,8 +219,19 @@ module.exports = function (ctx) {
         var record = patchRecord(role, installed);
         return run('[ -f ' + sh(record) + ' ] && cat ' + sh(record) + ' || true', 10000).then(function (result) {
             var known = /^([0-9a-f]{64}) ([a-z]+(?:\+[a-z]+)*)$/.exec(out(result));
-            if (!known) return { original: installed, patches: [] };
-            return { original: known[1], patches: known[2].split('+') };
+            if (known) return { original: known[1], patches: known[2].split('+') };
+            return keptOriginals(role).then(function (kept) {
+                var others = kept.filter(function (k) { return k.sha !== installed; });
+                // A kept original is never a lost patch.
+                if (!others.length || others.length < kept.length) return { original: installed, patches: [] };
+                return artVersion().then(function (version) {
+                    var updated = version && others.every(function (k) { return k.version && k.version !== version; });
+                    return updated ? { original: installed, patches: [] } : { original: installed, patches: [],
+                        conflict: 'The installed ' + FILES[role].stem + '.dll is neither a kept original nor a patch this Shard made, ' +
+                            'and ' + BACKUP + ' keeps another original of the same Art App version. Nothing is changed: if Samsung ' +
+                            'reinstalled Art App, delete that folder and try again.' };
+                });
+            });
         });
     }
 
@@ -214,7 +248,7 @@ module.exports = function (ctx) {
                     keepSlideshow: app.patches.indexOf('slideshow') >= 0, appPatches: app.patches, dataPatches: data.patches,
                     appSha: v[0], dataSha: v[1], appOriginal: app.original, dataOriginal: data.original,
                     validatedVersion: validated ? validated.version : null,
-                    nativePresent: v[2], nativeAside: aside, interval: v[3]
+                    nativePresent: v[2], nativeAside: aside, interval: v[3], conflict: app.conflict || data.conflict || null
                 };
             });
         });
@@ -222,14 +256,26 @@ module.exports = function (ctx) {
 
     // ---------------------------------------------------------------- files
 
-    // Keeps a verified copy of each original, once.
+    // The Art App version of an installed original, written once it is known: without it, a later Samsung update could
+    // not be told from a lost patch.
+    function recordVersion(role, original) {
+        return exists(versionPath(role, original)).then(function (known) {
+            return known ? null : artVersion().then(function (version) {
+                if (version) return run('printf %s ' + sh(version) + ' > ' + sh(versionPath(role, original)), 10000);
+            });
+        });
+    }
+
+    // Keeps a verified copy of each original, once, with the Art App version it came with.
     function backupOriginal(role, original, installed) {
         var target = originalPath(role, original);
         return sha(target).then(function (kept) {
-            if (kept === original) return null;
+            // The installed file is this original or a patch of it, so the Art App version is the original's.
+            if (kept === original) return recordVersion(role, original);
             if (installed !== original) throw new Error('The original of the installed ' + FILES[role].stem + '.dll is not in ' + BACKUP);
             return run('cp -a ' + sh(FILES[role].file) + ' ' + sh(target), 15000).then(function () { return sha(target); }).then(function (hash) {
                 if (hash !== original) throw new Error('Backup of ' + FILES[role].stem + '.dll changed while it was copied');
+                return recordVersion(role, original);
             });
         });
     }
@@ -273,6 +319,12 @@ module.exports = function (ctx) {
                 }
             });
             var hash = hashBuffer(buffer), from = role === 'app' ? s.appOriginal : s.dataOriginal;
+            var validated = validatedFor(s.appOriginal, s.dataOriginal);
+            for (var key in KNOWN[role]) {
+                if (validated && samePatches(KNOWN[role][key], patches) && validated[key] !== hash) {
+                    throw failure(409, 'The ' + patches.join('+') + ' patch of ' + FILES[role].stem + '.dll is not the one tested on Art App ' + validated.version);
+                }
+            }
             // Recorded before the patch is installed, so an installed patch is always recognised.
             return run('printf %s ' + sh(from + ' ' + patches.join('+')) + ' > ' + sh(patchRecord(role, hash)), 10000).then(function () {
                 return { hash: hash, buffer: buffer };
@@ -295,9 +347,9 @@ module.exports = function (ctx) {
     function setFiles(mode, keepSlideshow, allowUntested) {
         var appPatches = (mode === 'card' ? ['card'] : []).concat(keepSlideshow ? ['slideshow'] : []);
         var dataPatches = mode === 'date' ? ['date'] : [], patched = appPatches.length + dataPatches.length > 0;
-        function same(a, b) { return a.slice().sort().join('+') === b.slice().sort().join('+'); }
         return run('mkdir -p ' + sh(BACKUP + '/originals') + ' ' + sh(BACKUP + '/native') + ' ' + sh(BACKUP + '/patches') + ' && chmod 700 ' + sh(BACKUP), 10000).then(probe).then(function (s) {
-            if (same(appPatches, s.appPatches) && same(dataPatches, s.dataPatches) && (patched || !s.nativeAside)) return null;
+            if (s.conflict) throw failure(409, s.conflict, 'conflict');
+            if (samePatches(appPatches, s.appPatches) && samePatches(dataPatches, s.dataPatches) && (patched || !s.nativeAside)) return null;
             if (patched && !s.validatedVersion && !allowUntested) {
                 throw failure(409, 'This Art App version was never tested with the patch', 'untested');
             }
@@ -338,9 +390,15 @@ module.exports = function (ctx) {
             }
             if (original === undefined) return null;
             // A key that is already gone is what unset wants: only a key still there is an error, so Restore can go on.
-            var back = original === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(getInterval).then(function (left) {
-                if (left !== null) throw new Error('Slideshow interval could not be removed');
-            }) : writeInterval(original);
+            // The key can still be read for a moment after unset, so it is read again for a few seconds.
+            function gone(unset, tries) {
+                return getInterval().then(function (left) {
+                    if (left === null) return null;
+                    if (!tries) throw new Error('Slideshow interval could not be removed: ' + (String(unset.stderr || unset.stdout || '').trim() || 'exit ' + unset.exit_code));
+                    return delay(500).then(function () { return gone(unset, tries - 1); });
+                });
+            }
+            var back = original === null ? run('vconftool unset ' + sh(INTERVAL_KEY), 10000, true).then(function (unset) { return gone(unset, 10); }) : writeInterval(original);
             return back.then(function () { return run('rm -f ' + sh(INTERVAL_ORIGINAL), 10000); });
         });
     }
@@ -369,11 +427,19 @@ module.exports = function (ctx) {
         });
     }
 
-    // The interval first: it needs no file.
+    // The files are put back even when the interval fails, whose error then comes last. Once everything is back, nothing
+    // in BACKUP is needed any more; until then it is kept, so Restore can be tried again.
     function restore() {
         return exclusive(function () {
-            return setIntervalSeconds(0).then(function () { return setFiles('off', false, true); })
-                .then(function () { save({ mode: 'off', intervalSeconds: 0, keepSlideshow: false }); });
+            var intervalError = null;
+            return setIntervalSeconds(0).then(null, function (error) { intervalError = error; })
+                .then(function () { return setFiles('off', false, true); })
+                .then(function () {
+                    save({ mode: 'off', keepSlideshow: false });
+                    if (intervalError) throw intervalError;
+                    return run('rm -rf ' + sh(BACKUP), 15000);
+                })
+                .then(function () { save({ intervalSeconds: 0 }); });
         });
     }
 
@@ -423,7 +489,7 @@ module.exports = function (ctx) {
         var key = direction === 'next' ? 'Right' : 'Left';
         return artOnScreen().then(function (shown) {
             if (!shown) throw failure(409, 'Art Mode is not on screen');
-            if (ctx.keys && ctx.keys.names.indexOf(key) >= 0) return ctx.keys.send(key, 'press');
+            if (ctx.keys && Array.isArray(ctx.keys.names) && ctx.keys.names.indexOf(key) >= 0) return ctx.keys.send(key, 'press');
             return run('/usr/bin/input_keyevent ' + key, 5000);
         }).then(function () { return { ok: true, key: key }; });
     }
@@ -431,17 +497,18 @@ module.exports = function (ctx) {
     // ---------------------------------------------------------------- launcher over Art Mode
 
     // The launcher opens by itself at wake and after a cold start. When that happens as Art Mode comes on screen, it is
-    // closed through its FIFO. A launcher opened later (the Home key) is left alone.
+    // closed through its FIFO. A launcher opened later (the Home key) is left alone. Off until an Apply turns it on.
     function watchLauncher() {
-        if (watching || cfg().hideLauncher === false) return;
+        if (watching || cfg().hideLauncher !== true) return;
         watching = true;
         run('enlightenment_info -topvwins 2>/dev/null | awk \'' + WINDOWS_AWK + '\'', 5000, true).then(function (result) {
             var seen = out(result).split(/\s+/), art = seen[0] === '1', dock = seen[1] === '1', now = Date.now();
             if (!art) { artSince = null; return null; }
             if (artSince === null) artSince = now;
             if (!dock || now - artSince > LAUNCHER_GRACE_MS) return null;
-            launcherHides++;
-            return run('[ -p ' + sh(LAUNCHER_FIFO) + ' ] && ( exec 3<>' + sh(LAUNCHER_FIFO) + ' && echo hide >&3 ) || true', 5000, true);
+            return run('[ -p ' + sh(LAUNCHER_FIFO) + ' ] && ( exec 3<>' + sh(LAUNCHER_FIFO) + ' && echo hide >&3 ) && echo sent', 5000, true).then(function (sent) {
+                if (out(sent) === 'sent') launcherHides++;
+            });
         }).then(function () { watching = false; }, function () { watching = false; });
     }
 
@@ -471,8 +538,10 @@ module.exports = function (ctx) {
         return Promise.all([probe(), slideshowState()]).then(function (v) {
             var actual = v[0];
             return { busy: busy, lastError: lastError, launcherHides: launcherHides, actual: actual, slideshow: v[1],
-                config: { mode: MODES[c.mode] ? c.mode : 'off', intervalSeconds: c.intervalSeconds || 0, hideLauncher: c.hideLauncher !== false,
-                    keepSlideshow: c.keepSlideshow !== false } };
+                // null for what was never applied: a reinstall deletes the config, and the page then shows what is installed.
+                config: { mode: MODES[c.mode] ? c.mode : null, intervalSeconds: isInteger(c.intervalSeconds) ? c.intervalSeconds : null,
+                    hideLauncher: typeof c.hideLauncher === 'boolean' ? c.hideLauncher : null,
+                    keepSlideshow: typeof c.keepSlideshow === 'boolean' ? c.keepSlideshow : null } };
         });
     }
 

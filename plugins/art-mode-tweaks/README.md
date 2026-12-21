@@ -15,11 +15,13 @@ The patches are computed on the TV from the installed Samsung files by `ilpatch.
 
 Apply backs up each original DLL once, moves Art App's native image (`.native_image`, precompiled original code) aside so the patched IL runs, installs the patched file by an atomic rename after checking its SHA-256, and restarts Art App if Art Mode is on screen. Art App running behind another app is only stopped, so Apply never brings Art Mode over what you are watching; the new files load the next time Art Mode starts. Changing only the interval touches no file.
 
-Versions tested on screen are listed in `VALIDATED` in `index.js`, today Art App 3.61.72. On any other version, Apply asks for a confirmation.
+An installed DLL that is neither a kept original nor a patch the Shard recorded is taken as a new original, as after a Samsung update, only when the kept originals came with another Art App version (read from `pkgcmd -l`). Otherwise it may be a patched file whose record was lost, and Apply and Restore refuse to touch it rather than back it up as an original. Each patch computed for a version in `VALIDATED` must also match the hash tested on screen before it is installed.
+
+Versions tested on screen are listed in `VALIDATED` in `index.js`, today Art App 3.21.72. On any other version, Apply asks for a confirmation.
 
 ## Vetro launcher over Art Mode
 
-On by default. The Vetro launcher opens by itself when the TV wakes and after a cold start, which can put it over Art Mode as Art Mode comes on screen. Every 1.5 s the Shard reads the window list; when the launcher's window appears within 8 s of Art Mode coming on screen, it sends `hide` to the launcher's FIFO. A launcher opened later, with the Home key, is left alone.
+Off until **Apply**: the option is checked in the page, and the first Apply turns it on. Before that, the Shard runs no command in the background. The Vetro launcher opens by itself when the TV wakes and after a cold start, which can put it over Art Mode as Art Mode comes on screen. Every 1.5 s the Shard reads the window list; when the launcher's window appears within 8 s of Art Mode coming on screen, it sends `hide` to the launcher's FIFO. A launcher opened later, with the Home key, is left alone.
 
 **Private integration:** `/home/owner/tvlauncher.fifo` is a Vetro launcher implementation detail, not Shard API. It is not supported and a Vetro update can break it; the rest of the Shard does not depend on it.
 
@@ -40,6 +42,8 @@ The dashboard shows whether a slideshow runs, of which category, and its interva
 | Command | Why |
 | --- | --- |
 | `sha256sum`, `[ -f … ]`, `[ -e … ]`, `cat <backup>/patches/…` | identify the installed DLLs and the files kept |
+| `for f in <backup>/originals/<stem>-*.dll …`, `pkgcmd -l \| grep -F '[org.tizen.art-app]'` | for an unknown DLL, compare the Art App version of the kept originals with the installed one |
+| `printf %s <version> > <backup>/originals/<stem>-<sha256>.version` | record the Art App version a kept original came with |
 | `mkdir -p <backup>`, `chmod 700 <backup>` | create the backup folder |
 | `cp <dll> <ctx.dir>/… && chmod 644 …` | let the Shard read a kept original to compute a patch |
 | `printf %s '<sha256> <patches>' > <backup>/patches/…` | record which original a patched file came from, and its patches |
@@ -53,6 +57,7 @@ The dashboard shows whether a slideshow runs, of which category, and its interva
 | `tr … < <Art App data>/.pref/<sha1>` | read Art App's saved state and slideshow interval for the dashboard |
 | `launch_app org.tizen.art-app mode slideshow categoryid <id> interval <s>` | start the slideshow of the category on screen |
 | `printf %s <value> > <backup>/interval-original`, `rm -f` | keep the interval found before the first change, until it is put back |
+| `rm -rf <backup>` | delete the backup once Restore has put everything back |
 
 ## Network
 
@@ -61,7 +66,7 @@ None.
 ## Data it keeps
 
 - `config.json`: the applied mode, interval, launcher and slideshow options.
-- `/opt/usr/home/owner/share/art-mode-tweaks-backup`: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`). While a custom interval is applied, `interval-original` holds the value found before the first change (`none`: no key). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall.
+- `/opt/usr/home/owner/share/art-mode-tweaks-backup`, the one place it keeps data outside its own folder: the original DLLs (`originals/ArtApp-<sha256>.dll`, `originals/ArtDataManagement-<sha256>.dll`) with the Art App version each came with (`.version`), the native image moved aside (`native/`), and for each patched file computed, the SHA-256 of the original it came from and its patches (`patches/<stem>-<patched sha256>`). While a custom interval is applied, `interval-original` holds the value found before the first change (`none`: no key). It is outside `ctx.dir`, which a Shard update replaces, and Remove leaves it, so Restore still works after a reinstall. A successful Restore deletes it.
 
 ## Supporting another Art App version
 
@@ -71,4 +76,4 @@ None.
 
 ## Tested
 
-The Frame, Tizen 6.5, Art App 3.61.72, Vetro 0.7.7, from cold starts: Art Mode shows on the first power press, without the date (Hide the date) or the card (Hide the whole card); the interval applies, Previous/Next work right after a photo appears, and Restore puts the originals back. With Keep the slideshow going and a 1 min interval: the slideshow advances on its own, Next moves on and keeps it going, and the next step comes 1 min after Next. Off-device: `tests/art-mode-tweaks.test.cjs` (fake TV) and `tests/art-mode-tweaks-ilpatch.test.cjs` (real DLLs, with `ART_APP_DLL_DIR`).
+The Frame 2022, 65" (TQ65LS03BGUXXC), Tizen 6.5, Art App 3.21.72, Vetro 0.7.7, from cold starts: Art Mode shows on the first power press, without the date (Hide the date) or the card (Hide the whole card); the interval applies, Previous/Next work right after a photo appears, and Restore puts the originals back. With Keep the slideshow going and a 1 min interval: the slideshow advances on its own, Next moves on and keeps it going, and the next step comes 1 min after Next. Off-device: `tests/art-mode-tweaks.test.cjs` (fake TV) and `tests/art-mode-tweaks-ilpatch.test.cjs` (real DLLs, with `ART_APP_DLL_DIR`).

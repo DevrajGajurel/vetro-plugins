@@ -53,7 +53,7 @@ function fakeTv(options) {
   fsx.set(DATA_DLL, file(options.data || 'DATA-1'));
   fsx.set(NATIVE, { type: 'dir', tree: 'aot-1' });
   let config = {};
-  const state = Object.assign({ interval: null, running: true, catFails: null, commands: [] }, options.state || {});
+  const state = Object.assign({ interval: null, running: true, catFails: null, version: '3.21.72', commands: [] }, options.state || {});
 
   function step(part, result) {
     let m;
@@ -73,7 +73,7 @@ function fakeTv(options) {
       fsx.set(m[2], file(fs.readFileSync(m[1])));
       return true;
     }
-    if ((m = /^printf %s '([0-9a-f]{64} [a-z+]+|-?\d+|none)' > '([^']+)'$/.exec(part))) {
+    if ((m = /^printf %s '([0-9a-f]{64} [a-z+]+|-?\d+|none|\d+\.[\d.]+)' > '([^']+)'$/.exec(part))) {
       assert.ok(m[2].startsWith(BACKUP + '/'), 'records only in the backup');
       fsx.set(m[2], file(m[1]));
       return true;
@@ -93,7 +93,10 @@ function fakeTv(options) {
     else if (command.startsWith('vconftool get')) {
       if (state.interval === null) return fail('No such key');
       result.stdout = KEY + ', value = ' + state.interval + ' (Int32)';
-    } else if (command.startsWith('vconftool set')) state.interval = Number(/ (-?\d+)$/.exec(command)[1]);
+    } else if (command.startsWith('vconftool set')) {
+      if (state.setFails) return fail('vconftool: write error');
+      state.interval = Number(/ (-?\d+)$/.exec(command)[1]);
+    }
     else if (command.startsWith('vconftool unset')) state.interval = null;
     else if ((m = /^\[ -f '([^']+)' \] && sha256sum '[^']+' \|\| true$/.exec(command))) {
       const entry = fsx.get(m[1]);
@@ -103,6 +106,14 @@ function fakeTv(options) {
       result.stdout = entry && entry.type === 'file' ? entry.content.toString() : '';
     } else if ((m = /^\[ -e '([^']+)' \] && echo yes \|\| echo no$/.exec(command))) result.stdout = fsx.has(m[1]) ? 'yes\n' : 'no\n';
     else if (/^\[ -f '[^']+' \] && tr /.test(command)) result.stdout = '';   // Art App's preferences: not set
+    else if (command.startsWith('pkgcmd -l')) result.stdout = 'user\tpkg_type [tpk]\tpkgid [org.tizen.art-app]\tversion [' + state.version + ']\n';
+    else if ((m = /^for f in '([^']+)'\*\.dll; /.exec(command))) {
+      for (const [p, entry] of fsx) {
+        if (!p.startsWith(m[1]) || !p.endsWith('.dll')) continue;
+        const version = fsx.get(p.slice(0, -4) + '.version');
+        result.stdout += p + ' ' + (version ? version.content.toString() : '') + '\n';
+      }
+    }
     else for (const part of command.split(' && ')) if (!step(part, result)) return fail('write error');
     return Promise.resolve(result);
   }
@@ -157,7 +168,7 @@ test('interval only: no file, no restart; Restore removes a key that did not exi
   assert.equal(tv.state.interval, 600);
   assert.equal((await call(api, 'restore')).body.ok, true);
   assert.equal(tv.state.interval, null);
-  assert.deepEqual(writes(tv.state.commands).filter(c => !c.includes('/interval-original')), [], 'no DLL, no restart');
+  assert.deepEqual(writes(tv.state.commands).filter(c => !c.includes('/interval-original') && c !== "rm -rf '" + BACKUP + "'"), [], 'no DLL, no restart');
   const kept = setup({ state: { interval: 30 } });
   await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 120, keepSlideshow: false });
   await call(kept.api, 'apply', { mode: 'off', intervalSeconds: 240, keepSlideshow: false });
@@ -210,6 +221,7 @@ test('card, an interval change, date, then Restore', async () => {
   assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
   assert.equal(tv.fsx.has(aside('APP-1', 'DATA-1')), false);
   assert.equal(tv.state.interval, null);
+  assert.deepEqual([...tv.fsx.keys()].filter(p => p.startsWith(BACKUP)), [], 'Restore deletes the backup');
 });
 
 test('a patch that cannot be computed or written installs nothing and leaves the Shard free', async () => {
@@ -227,12 +239,31 @@ test('a patch that cannot be computed or written installs nothing and leaves the
   assert.equal(failed.api.status().busy, false);
 });
 
-test('Art App updated while patched: the new files are new originals, with their own backup and native image', async () => {
+test('an unknown file is a new original only after an Art App update, never beside a kept original of the same version', async () => {
   const { tv, api } = setup();
   assert.equal((await call(api, 'apply', card)).body.ok, true);
+  const version = original('ArtApp', 'APP-1').replace(/\.dll$/, '.version');
+  assert.equal(tv.text(version), '3.21.72');
+  // An original kept without its version (pkgcmd silent, or an earlier build) gets it at the next Apply.
+  tv.fsx.delete(version);
+  assert.equal((await call(api, 'apply', Object.assign({}, card, { keepSlideshow: true }))).body.ok, true);
+  assert.equal(tv.text(version), '3.21.72');
   tv.fsx.set(APP_DLL, { type: 'file', content: Buffer.from('APP-2') });
   tv.fsx.set(DATA_DLL, { type: 'file', content: Buffer.from('DATA-2') });
   tv.fsx.set(NATIVE, { type: 'dir', tree: 'aot-2' });
+
+  // Same version: APP-2 could be a patch whose record was lost, so it is never backed up as an original.
+  const count = tv.state.commands.length;
+  for (const sub of ['apply', 'restore']) {
+    const refused = await call(api, sub, card);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'conflict');
+  }
+  assert.deepEqual(writes(tv.state.commands.slice(count)), []);
+  assert.equal(tv.text(original('ArtApp', 'APP-1')), 'APP-1', 'the backup is kept');
+
+  // Samsung updated Art App: the new files are new originals, with their own backup and native image.
+  tv.state.version = '3.62.0';
   assert.equal((await call(api, 'status', null, 'GET')).body.actual.mode, 'off');
   assert.equal((await call(api, 'apply', card)).body.ok, true);
   assert.equal(tv.text(APP_DLL), 'APP-2+card');
@@ -270,4 +301,19 @@ test('keep the slideshow: alone, with the card patch in the same file, then with
   assert.equal((await call(api, 'restore')).body.ok, true);
   assert.equal(tv.text(APP_DLL), 'APP-1');
   assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
+});
+
+test('Restore puts the files back even when the interval cannot be, and keeps the backup to try again', async () => {
+  const { tv, api } = setup({ state: { interval: 30 } });
+  assert.equal((await call(api, 'apply', Object.assign({}, card, { intervalSeconds: 120 }))).body.ok, true);
+  tv.state.setFails = true;
+  const failed = await call(api, 'restore');
+  assert.match(failed.body.error, /write error/);
+  assert.equal(tv.text(APP_DLL), 'APP-1');
+  assert.equal(tv.fsx.get(NATIVE).tree, 'aot-1');
+  assert.equal(tv.text(BACKUP + '/interval-original'), '30', 'the backup is kept');
+  tv.state.setFails = false;
+  assert.equal((await call(api, 'restore')).body.ok, true);
+  assert.equal(tv.state.interval, 30);
+  assert.deepEqual([...tv.fsx.keys()].filter(p => p.startsWith(BACKUP)), []);
 });

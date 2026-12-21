@@ -70,10 +70,13 @@ function show(d){
   say(s.lastError||"",!!s.lastError);
   var installed=document.querySelector('input[name="mode"][value="'+a.mode+'"]');
   $("state").textContent="Installed: "+(installed?installed.parentNode.textContent.trim():"?")+(a.keepSlideshow?" · slideshow kept on Previous/Next":"")+" · interval: "+(a.interval==null?"Samsung":a.interval+" s")+" · Art App "+(a.validatedVersion||"version not tested");
-  var radio=document.querySelector('input[name="mode"][value="'+c.mode+'"]');if(radio)radio.checked=true;
+  // Nothing applied since the install (a reinstall deletes the config): the form shows what is installed.
+  var mode=c.mode||a.mode,keep=typeof c.keepSlideshow==="boolean"?c.keepSlideshow:a.keepSlideshow;
+  var seconds=typeof c.intervalSeconds==="number"?c.intervalSeconds:a.interval>0?a.interval:null;
+  var radio=document.querySelector('input[name="mode"][value="'+mode+'"]');if(radio)radio.checked=true;
   if(typeof c.hideLauncher==="boolean")$("hideLauncher").checked=c.hideLauncher;
-  if(typeof c.keepSlideshow==="boolean")$("keepSlideshow").checked=c.keepSlideshow;
-  if(typeof c.intervalSeconds==="number")$("interval").value=Math.round(c.intervalSeconds/60);
+  if(typeof keep==="boolean")$("keepSlideshow").checked=keep;
+  if(typeof seconds==="number")$("interval").value=Math.round(seconds/60);
   showSlideshow(s.slideshow);
   return d;
 }
