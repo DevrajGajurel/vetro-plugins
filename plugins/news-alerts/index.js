@@ -9,7 +9,7 @@
 var fs = require('fs');
 var path = require('path');
 
-var WX_LAYOUTS = ['text', 'square', 'horizontal', 'vertical'];   // text = the plain banner; the others draw the weather widget scene
+var WX_LAYOUTS = ['samsung', 'ticker', 'lateral', 'rodape'];   // samsung = the TV banner; ticker = now; lateral = next hours (right); rodape = extended forecast (bottom)
 var MAX_FEEDS = 12, MAX_PLACES = 10, MAX_WEATHER = 2;
 var E = {
     no: String.fromCharCode(0xD83D, 0xDEAB),
@@ -68,6 +68,7 @@ var FEEDS = [
     { id: 'rtp', name: 'RTP Noticias (PT)', url: 'https://www.rtp.pt/noticias/rss' },
     { id: 'publico', name: 'Publico (PT)', url: 'https://feeds.feedburner.com/PublicoRSS' },
     { id: 'observador', name: 'Observador (PT)', url: 'https://observador.pt/feed/' },
+    { id: 'nam', name: 'Not\u00EDcias ao Minuto (PT)', url: 'https://www.noticiasaominuto.com/rss/ultima-hora' },
     { id: 'record', name: 'Record (PT, desporto)', url: 'https://www.record.pt/rss' },
     { id: 'maisfutebol', name: 'Maisfutebol (PT, desporto)', url: 'https://maisfutebol.iol.pt/rss' },
     { id: 'cmtv', name: 'CMTV (PT)', url: 'https://www.cmjornal.pt/rss' },
@@ -79,36 +80,52 @@ var FEEDS = [
     { id: 'espn', name: 'ESPN (EN, desporto)', url: 'https://www.espn.com/espn/rss/news' },
     { id: 'reuters', name: 'Reuters (via Google News)', url: GN + 'site:reuters.com&hl=en-US&gl=US&ceid=US:en' },
     { id: 'ap', name: 'AP (via Google News)', url: GN + 'site:apnews.com&hl=en-US&gl=US&ceid=US:en' },
-    { id: 'gnewspt', name: 'Google News (PT)', url: 'https://news.google.com/rss?hl=pt-PT&gl=PT&ceid=PT:pt-150' }
+    { id: 'gnewspt', name: 'Google News (PT)', url: 'https://news.google.com/rss?hl=pt-PT&gl=PT&ceid=PT:pt-150' },
+    { id: 'gnewscaldas', name: 'Caldas da Rainha', url: GN + '%22Caldas%20da%20Rainha%22%20when%3A2d&hl=pt-PT&gl=PT&ceid=PT:pt-150', ticker: true, maxAge: 86400000, must: 'caldas' }
 ];
+var ALERT_FIELDS = ['mode', 'seconds', 'sound', 'volume'];
 var DEFAULTS = {
     modules: { weather: false, news: false },
     civ: {
         enabled: false, district: 'LRA', concelho: '', fires: true, alertapt: true,
         levels: { yellow: false, orange: true, red: true },
-        anepc: true,
+        anepc: true, endNotice: true, style: 'pill',   // style: 'pill' (neutral card, coloured pill) or 'color' (card all in the level colour)
         interval: 10, seconds: 0, sound: '', mode: '', volume: 0
     },
     weather: { places: [{ id: 'lisbon', name: 'Lisboa', lat: 38.7223, lon: -9.1393, when: 'always' }], provider: 'openmeteo', interval: 60, seconds: 0, sound: '', mode: '', volume: 0,
         layout: 'square', show: { now: true, tomorrow: true, hours: true, days: true },
+        // By default the normal weather sends (the existing slots/windows) go out as a ticker
+        // (mode 'ticker', category 'weather'); the banner replaces the ticker only in the hour
+        // beginning at bannerMorning and in the hour beginning at bannerEvening. With style
+        // 'banner' every normal send is the banner, exactly as before. `layout`/`mode` apply to
+        // the banner sends; the proactive advance warnings keep their own thresholds and always
+        // go out as a banner. An old saved config without these fields reads exactly these
+        // defaults: cfg() normalises on read and writes nothing back, so what is stored stays
+        // untouched until the user saves something in the panel.
+        morning: 'lateral', day: 'ticker', evening: 'rodape', bannerMorning: '08:00', bannerEvening: '20:00',
         proactive: { enabled: true, minutes: 120, rain: true, wind: true, heat: true, storm: true,
             rainPct: 60, windKmh: 50, heatC: 35, stormCode: 95 } },
     news: { feeds: ['gnewspt'], interval: 30, seconds: 0, count: 1, sound: '', mode: '', volume: 0, textSize: 'normal',
-        logo: true, filter: true, breaking: true,
-        // filter drops summaries/opinion headlines (the ignore list); breaking announces urgent
-        // or cross-confirmed stories. The ignore entries are already folded (no accents).
-        ignore: ['as noticias das', 'noticias das', 'resumo', 'opiniao', 'comentario', 'editorial', 'cronica', 'podcast', 'horoscopo', 'agenda'] },
+        logo: true, filter: true, breaking: true, sequence: true,
+        // filter drops summaries/opinion headlines (the ignore list) and, when `keep` has
+        // entries, headlines matching none of them; breaking announces urgent or
+        // cross-confirmed stories. Both lists hold folded entries (no accents); an empty
+        // keep list passes everything through, exactly as a config without the field does.
+        ignore: ['as noticias das', 'noticias das', 'resumo', 'opiniao', 'comentario', 'editorial', 'cronica', 'podcast', 'horoscopo', 'agenda'],
+        keep: [] },
     lang: 'en'
 };
 var TXT = {
     en: {
         test: 'Test', weather: 'Weather', news: 'News', rain: 'Rain',
+        wxNow: 'Now', wxFcToday: 'Forecast today', wxFcTomorrow: 'Forecast tomorrow',
         today: 'today', tomorrow: 'tomorrow', weatherSoon: 'Weather ahead',
         wRain: 'Rain', wWind: 'Wind', wHeat: 'Heat', wStorm: 'Thunderstorm'
     },
     pt: {
         test: 'Teste', weather: 'Tempo', news: 'Not\u00EDcias',
         rain: 'Chuva',
+        wxNow: 'Agora', wxFcToday: 'Previs\u00E3o hoje', wxFcTomorrow: 'Previs\u00E3o amanh\u00E3',
         today: 'hoje', tomorrow: 'amanh\u00E3', weatherSoon: 'Tempo a caminho',
         wRain: 'Chuva', wWind: 'Vento', wHeat: 'Calor', wStorm: 'Trovoada'
     }
@@ -124,10 +141,20 @@ module.exports = function (ctx) {
         news: { at: 0, error: '', line: '', state: '', next: 0, source: '' }
     };
     var civAlerts = [];
-    // Civil protection memory, kept in ctx.config: when each notice was first seen, and which sources were read at least once.
-    var civSeen = {}, civBase = {}, civQuiet = false;
-    // Anything older than this is out of date: not sent, not shown.
-    var STALE_MS = 3600000, CIV_SEEN_MAX = 200;
+    // Civil protection memory, kept in ctx.config: when each notice was first seen, when an
+    // Alerta Portugal notice was last announced, and which sources were read at least once.
+    var civSeen = {}, civAnnounced = {}, civBase = {}, civQuiet = false;
+    // End of an IPMA warning (feature 2.5): `civLive` holds every orange/red IPMA warning that was
+    // actually announced and has not ended yet (key -> {at, type, area, level, startsAt}); when such
+    // a warning leaves the list (or its end time passes) its scene is dismissed and one short end
+    // notice is sent. `civEnded` (key -> when) is the once-only guard for that notice. Both live in
+    // the same persisted civMemory as seen/announced/base, with the same entry limit, and an old
+    // config without them simply starts with empty maps.
+    var civEnded = {}, civLive = {};
+    // Anything older than this is out of date: not sent, not shown. Alerta Portugal occurrences
+    // carry no date, so the same one counts as new again this long after its last announcement
+    // instead of dropping out of the list after the stale hour.
+    var STALE_MS = 3600000, CIV_SEEN_MAX = 200, AP_REPEAT_MS = 6 * 3600000;
     var weatherAt = 0;
     var historyAt = 0, historySnapshot = null;   // news history (newsSeen baseline) persistence
 
@@ -156,10 +183,16 @@ module.exports = function (ctx) {
         sameValue = core.sameValue, configChanged = core.configChanged, withoutAt = core.withoutAt,
         getJson = core.getJson, getRaw = core.getRaw, getUrl = core.getUrl,
         banner = core.banner, schedule = core.schedule, poll = core.poll, kick = core.kick,
-        refreshApi = core.refreshApi, clearSceneDismiss = core.clearSceneDismiss, sendFile = core.sendFile;
+        refreshApi = core.refreshApi, clearSceneDismiss = core.clearSceneDismiss, scheduleDismiss = core.scheduleDismiss, sendFile = core.sendFile;
 
     var newsscene = require('./newsscene');
     var logos = require('./logos');
+    // A logo kept as an own symbol only exists on a TV where it was uploaded; elsewhere the public address is used.
+    function logoUrl(id) {
+        var u = logos.logoUrl(id);
+        if (u === 'symbol:nam' && !core.hasOwnSymbol('nam')) { return 'https://noticiasaominuto-img.com/meta/apple-touch-icon.png'; }
+        return u;
+    }
     var newsApi = require('./news')({
         getUrl: getUrl, clean: clean, cutWord: cutWord, stripTags: stripTags, byId: byId,
         FEEDS: FEEDS, MAX_FEEDS: MAX_FEEDS,
@@ -167,16 +200,19 @@ module.exports = function (ctx) {
         cfg: cfg, status: status, schedule: schedule, persistHistory: persistHistory,
         isRunning: core.isRunning,
         hasScene: core.hasScene,
+        hasImage2: core.hasImage2,
+        tickerMax: core.tickerMax,
         newsscene: newsscene,
-        logoUrl: logos.logoUrl,
-        logoRatio: logos.logoRatio
+        logoUrl: logoUrl,
+        logoRatio: logos.logoRatio,
+        logoPlate: logos.logoPlate
     });
     // Pure ES5 scene builder: it never sends anything and holds no state. Only used when the hub
     // advertises the feature; an invalid scene is dropped and the normal banner goes out instead.
     var scenes = require('./shared/scenes');
     var wxscene = require('./wxscene');
     var civscene = require('./civscene');
-    function pollNews(manual) { return newsApi.pollNews(manual); }
+    function pollNews(manual, burst) { return newsApi.pollNews(manual, burst); }
 
     // ---- config ----------------------------------------------------------------------------------------------------------------
     function rawCfg() { return ctx.config.get() || {}; }
@@ -225,8 +261,18 @@ module.exports = function (ctx) {
         }
         return out;
     }
-    // The ignore list: at most 30 entries of at most 40 characters, trimmed, no empties, no dupes.
-    function normIgnore(list, def) {
+    // Temas escondidos: tal como vem no feed (maiusculas e acentos contam).
+    function normTopics(list) {
+        var out = [], i, t;
+        for (i = 0; Array.isArray(list) && i < list.length && out.length < 40; i++) {
+            t = String(list[i]).trim().slice(0, 40);
+            if (t && out.indexOf(t) < 0) { out.push(t); }
+        }
+        return out;
+    }
+    // The ignore/keep word lists: at most 30 entries of at most 40 characters, trimmed, no
+    // empties, no dupes. One normaliser for both lists, so they can never drift apart.
+    function normWordList(list, def) {
         var out = [], i, raw, s;
         if (!Array.isArray(list)) { list = def; }
         for (i = 0; i < list.length && out.length < 30; i++) {
@@ -236,7 +282,18 @@ module.exports = function (ctx) {
         }
         return out;
     }
-    function cfg() {
+    // A HH:MM clock time, the same strict shape everywhere it is read: anything else falls back to
+    // the default on read and is refused by applyConfig when the panel posts it.
+    function normHour(v, def) {
+        var m = /^([01]\d|2[0-3]):[0-5]\d$/.exec(String(v == null ? '' : v));
+        return m ? m[0] : def;
+    }
+    function hourMins(s) {
+        var p = String(s || '').split(':');
+        return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+    }
+    // The settings as stored. cfg() below is what a send uses.
+    function baseCfg() {
         var r = rawCfg(), d = DEFAULTS, o = {
             lang: r.lang === 'pt' ? 'pt' : 'en',
             modules: {}, weather: {}, news: {}
@@ -254,6 +311,8 @@ module.exports = function (ctx) {
             concelho: clean(cv.concelho == null ? d.civ.concelho : cv.concelho, 60),
             fires: cv.fires == null ? d.civ.fires : cv.fires === true, alertapt: cv.alertapt == null ? d.civ.alertapt : cv.alertapt === true,
             levels: {}, anepc: !(cv.anepc === false),
+            endNotice: typeof cv.endNotice === 'boolean' ? cv.endNotice : d.civ.endNotice,
+            style: cv.style === 'color' ? 'color' : 'pill',
             interval: clamp(cv.interval, 5, 240, d.civ.interval),
             seconds: clamp(cv.seconds, 0, 60, d.civ.seconds),
             sound: normSound(cv.sound),
@@ -291,9 +350,12 @@ module.exports = function (ctx) {
         o.weather.mode = normMode(w.mode, d.weather.mode);
         o.weather.volume = clamp(w.volume, 0, 100, d.weather.volume);
         o.weather.provider = byId(WEATHER_PROVIDERS, w.provider) ? w.provider : d.weather.provider;
-        o.weather.layout = WX_LAYOUTS.indexOf(w.layout) >= 0 ? w.layout : d.weather.layout;
+        ['morning', 'day', 'evening'].forEach(function (k) { o.weather[k] = WX_LAYOUTS.indexOf(w[k]) >= 0 ? w[k] : d.weather[k]; });
+        o.weather.mode = '';   // the form decides; an old saved mode is ignored
         var wsh = w.show || {};
         o.weather.show = { now: wsh.now !== false, tomorrow: wsh.tomorrow !== false, hours: wsh.hours !== false, days: wsh.days !== false };
+        o.weather.bannerMorning = normHour(w.bannerMorning, d.weather.bannerMorning);
+        o.weather.bannerEvening = normHour(w.bannerEvening, d.weather.bannerEvening);
         var wp = w.proactive || {}, dwp = d.weather.proactive;
         o.weather.proactive = {
             enabled: !(wp.enabled === false),
@@ -324,11 +386,33 @@ module.exports = function (ctx) {
         o.news.logo = typeof n.logo === 'boolean' ? n.logo : d.news.logo;
         o.news.filter = typeof n.filter === 'boolean' ? n.filter : d.news.filter;
         o.news.breaking = typeof n.breaking === 'boolean' ? n.breaking : d.news.breaking;
-        o.news.ignore = normIgnore(n.ignore, d.news.ignore);
+        o.news.sequence = typeof n.sequence === 'boolean' ? n.sequence : d.news.sequence;
+        o.news.ignore = normWordList(n.ignore, d.news.ignore);
+        o.news.hidden = normTopics(n.hidden);
+        o.news.keep = normWordList(n.keep, d.news.keep);
+        // Only present once saved: an older configuration keeps its per-module values untouched.
+        if (r.common && typeof r.common === 'object') { o.common = normCommon(r.common); }
+        return o;
+    }
+    function normCommon(x) {
+        return { on: x.on === true, mode: normMode(x.mode, ''), seconds: clamp(x.seconds, 0, 30, 0),
+            sound: normSound(x.sound), volume: clamp(x.volume, 0, 100, 0) };
+    }
+    // With "same for all three" on, the common block replaces mode/seconds/sound/volume of every
+    // module for sending; the per-module values stay stored and come back when it is switched off.
+    function useCommon(o) {
+        ['civ', 'weather', 'news'].forEach(function (k) {
+            ALERT_FIELDS.forEach(function (x) { o[k][x] = o.common[x]; });
+        });
+    }
+    function cfg() {
+        var o = baseCfg();
+        if (o.common && o.common.on) { useCommon(o); }
         return o;
     }
     function publicCfg() {
-        var o = cfg();
+        var o = baseCfg();
+        o.topics = newsApi.topics();
         o.version = VERSION;
         o.places = allPlaces(o);
         o.civAreas = CIV_AREAS;
@@ -339,9 +423,37 @@ module.exports = function (ctx) {
         o.modes = core.modes();
         o.sounds = core.sounds();         // for the Sound selects in the panel
         o.weatherLayouts = WX_LAYOUTS.slice(0);
+        
         o.scene = core.hasScene();        // the panel hides the layout card on an old hub
         return o;
     }
+    // The clean, copyable configuration for the panel's Backup card (GET /api/config): only the
+    // settings themselves, from the normalised cfg() - no version, catalogues (feeds/places/modes/
+    // sounds), scene flag or derived weather views (place/custom/when), and never a key or token
+    // (cfg() reads no secret). defaultCfg() is the same clean shape with the initial values, so the
+    // card's Reset can POST it through the validated POST /api/config route, as the EPG shard does.
+    function exportCfg() {
+        var o = baseCfg(), w = o.weather;
+        var out = {
+            lang: o.lang, modules: o.modules, civ: o.civ,
+            weather: {
+                places: w.places, provider: w.provider, morning: w.morning, day: w.day, evening: w.evening,
+                bannerMorning: w.bannerMorning, bannerEvening: w.bannerEvening,
+                show: w.show, interval: w.interval, seconds: w.seconds, sound: w.sound, mode: w.mode, volume: w.volume,
+                proactive: w.proactive
+            },
+            news: o.news
+        };
+        if (o.common) { out.common = o.common; }
+        return out;
+    }
+    function defaultCfg() {
+        var d = JSON.parse(JSON.stringify(DEFAULTS));
+        return { lang: d.lang, modules: d.modules, common: { on: true, mode: '', seconds: 0, sound: '', volume: 0 },
+            civ: d.civ, weather: d.weather, news: d.news };
+    }
+
+    function setsAlert(m) { return ALERT_FIELDS.some(function (x) { return m[x] !== undefined; }); }
 
     // Validate and apply a panel config body onto the normalised `c`. This is the single place both
     // POST /api/config and POST /api/migrate go through, so the migration can never drift from the
@@ -353,8 +465,10 @@ module.exports = function (ctx) {
             ['weather', 'interval'], ['weather', 'seconds'], ['weather', 'volume'],
             ['weather', 'proactive', 'minutes'], ['weather', 'proactive', 'rainPct'],
             ['weather', 'proactive', 'windKmh'], ['weather', 'proactive', 'heatC'], ['weather', 'proactive', 'stormCode'],
+            ['weather', 'alert', 'windKmh'], ['weather', 'alert', 'rainPct'],
+            ['weather', 'alert', 'heatC'], ['weather', 'alert', 'coldC'], ['weather', 'alert', 'stormCode'],
             ['news', 'interval'], ['news', 'seconds'], ['news', 'count'], ['news', 'volume'],
-            ['civ', 'interval'], ['civ', 'seconds'], ['civ', 'volume']
+            ['civ', 'interval'], ['civ', 'seconds'], ['civ', 'volume'], ['common', 'seconds'], ['common', 'volume']
         ];
         for (var np = 0; np < numeric.length; np++) {
             var node = b, ni;
@@ -364,6 +478,17 @@ module.exports = function (ctx) {
             }
         }
         var we = b.weather || {}, ne = b.news || {}, mo = b.modules || {}, cv = b.civ || {};
+        if (b.common !== undefined) {
+            if (!b.common || typeof b.common !== 'object' || Array.isArray(b.common)) { return 'common must be an object'; }
+            var cm = c.common || { on: false, mode: '', seconds: 0, sound: '', volume: 0 }, merged = {};
+            Object.keys(cm).forEach(function (k) { merged[k] = b.common[k] === undefined ? cm[k] : b.common[k]; });
+            c.common = normCommon(merged);
+        } else if (c.common && c.common.on && [we, ne, cv].some(setsAlert)) {
+            // A body from before the common block (old export, other client) sets per-module values:
+            // keep what is in force for the rest and let these apply.
+            useCommon(c);
+            delete c.common;
+        }
         if (b.lang === 'en' || b.lang === 'pt') { c.lang = b.lang; }
         Object.keys(c.modules).forEach(function (k) { if (typeof mo[k] === 'boolean') { c.modules[k] = mo[k]; } });
 
@@ -403,6 +528,11 @@ module.exports = function (ctx) {
             });
         }
         if (typeof cv.anepc === 'boolean') { c.civ.anepc = cv.anepc; }
+        if (typeof cv.endNotice === 'boolean') { c.civ.endNotice = cv.endNotice; }
+        if (cv.style !== undefined) {
+            if (cv.style !== 'pill' && cv.style !== 'color') { return 'civ.style must be pill or color'; }
+            c.civ.style = cv.style;
+        }
         if (typeof cv.fires === 'boolean') { c.civ.fires = cv.fires; }
         if (typeof cv.alertapt === 'boolean') { c.civ.alertapt = cv.alertapt; }
         if (cv.concelho !== undefined) { c.civ.concelho = clean(cv.concelho, 60); }
@@ -431,9 +561,16 @@ module.exports = function (ctx) {
             if (!byId(WEATHER_WHEN, we.when)) { return 'unknown weather schedule'; }
             for (var wj = 0; wj < c.weather.places.length; wj++) { c.weather.places[wj].when = we.when; }
         }
-        if (we.layout !== undefined) {
-            if (WX_LAYOUTS.indexOf(we.layout) < 0) { return 'unknown weather layout'; }
-            c.weather.layout = we.layout;
+        var badForm = ['morning', 'day', 'evening'].filter(function (k) { return we[k] !== undefined && WX_LAYOUTS.indexOf(we[k]) < 0; })[0];
+        if (badForm) { return 'unknown weather form'; }
+        ['morning', 'day', 'evening'].forEach(function (k) { if (we[k] !== undefined) { c.weather[k] = we[k]; } });
+        if (we.bannerMorning !== undefined) {
+            if (normHour(we.bannerMorning, '') !== we.bannerMorning) { return 'bad bannerMorning time'; }
+            c.weather.bannerMorning = we.bannerMorning;
+        }
+        if (we.bannerEvening !== undefined) {
+            if (normHour(we.bannerEvening, '') !== we.bannerEvening) { return 'bad bannerEvening time'; }
+            c.weather.bannerEvening = we.bannerEvening;
         }
         if (we.show && typeof we.show === 'object') {
             Object.keys(c.weather.show).forEach(function (k) { if (typeof we.show[k] === 'boolean') { c.weather.show[k] = we.show[k]; } });
@@ -477,9 +614,18 @@ module.exports = function (ctx) {
         if (typeof ne.logo === 'boolean') { c.news.logo = ne.logo; }
         if (typeof ne.filter === 'boolean') { c.news.filter = ne.filter; }
         if (typeof ne.breaking === 'boolean') { c.news.breaking = ne.breaking; }
+        if (typeof ne.sequence === 'boolean') { c.news.sequence = ne.sequence; }
+        if (ne.hidden !== undefined) {
+            if (!Array.isArray(ne.hidden)) { return 'hidden must be a list'; }
+            c.news.hidden = normTopics(ne.hidden);
+        }
         if (ne.ignore !== undefined) {
             if (!Array.isArray(ne.ignore)) { return 'ignore must be a list'; }
-            c.news.ignore = normIgnore(ne.ignore, c.news.ignore);
+            c.news.ignore = normWordList(ne.ignore, c.news.ignore);
+        }
+        if (ne.keep !== undefined) {
+            if (!Array.isArray(ne.keep)) { return 'keep must be a list'; }
+            c.news.keep = normWordList(ne.keep, c.news.keep);
         }
         return null;
     }
@@ -576,6 +722,26 @@ module.exports = function (ctx) {
             return i >= 0 ? to.charAt(i) : ch;
         }).replace(/[^a-z0-9]+/g, ' ').trim();
     }
+    // The place on the card: the chosen municipality in capitals ('caldas da rainha' -> 'Caldas da Rainha'), else the district.
+    function civPlaceName(c) {
+        var n = String(c.civ.concelho || '').trim();
+        if (!n) { return civDistrictName(c) || ''; }
+        return n.split(/\s+/).map(function (w, i) {
+            return (i && /^(da|de|do|das|dos|e)$/i.test(w)) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+        }).join(' ');
+    }
+    // 'sab 19, 09:00' style stamp; the IPMA times are UTC, often without the Z.
+    function civWhen(a) {
+        var DAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 's\u00E1b'];
+        function ms(v) { var x = String(v || ''); return x ? Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(x) ? x : x + 'Z') : NaN; }
+        function fmt(t) {
+            var d = new Date(t);
+            return DAYS[d.getDay()] + ' ' + d.getDate() + ', ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+        }
+        var st = ms(a.startsAt), en = ms(a.endsAt);
+        if (isNaN(en)) { return ''; }
+        return (isNaN(st) || st <= Date.now()) ? 'at\u00E9 ' + fmt(en) : fmt(st) + ' \u2192 ' + fmt(en);
+    }
     function civDistrictName(c) {
         var a = byId(CIV_AREAS, c.civ.district);
         return a ? a.name : '';
@@ -596,7 +762,11 @@ module.exports = function (ctx) {
             getJson('api.fogos.pt', '/v2/incidents/active?all=1', { 'User-Agent': 'Mozilla/5.0 (compatible; vetro-tv-alerts)' }, done);
         }, function (err, json) {
             if (err) { addLog('civ', 'error', 'Fogos.pt: ' + err); return cb([], true); }
-            var list = (json && json.data) || [], out = [], i, f, dist = fold(civDistrictName(c)), conc = fold(c.civ.concelho), where;
+            var list = (json && json.data) || [], out = [], i, f, dist = fold(civDistrictName(c)), conc = fold(c.civ.concelho), where, total = 0;
+            for (i = 0; i < list.length; i++) {
+                f = list[i] || {};
+                if (f.isFire !== false && f.active !== false && fold(f.district) === dist && (!conc || fold(f.concelho) === conc)) { total += 1; }
+            }
             for (i = 0; i < list.length && out.length < 6; i++) {
                 f = list[i] || {};
                 if (f.isFire === false || f.active === false) { continue; }
@@ -607,7 +777,8 @@ module.exports = function (ctx) {
                     id: '', source: 'Fogos.pt', area: '', type: String(f.id || ''),
                     level: 'warn', title: clean('Inc\u00EAndio \u00B7 ' + String(f.natureza || '') + ' \u00B7 ' + where, 140),
                     message: clean(String(f.status || ''), 40) + (f.hour ? ' \u00B7 ' + f.hour : ''),
-                    startsAt: '', endsAt: '', url: 'https://fogos.pt/'
+                    startsAt: '', endsAt: '', url: 'https://fogos.pt/',
+                    fire: { count: total, man: f.man, terrain: f.terrain, aerial: f.aerial, place: clean(String(f.concelho || f.localidade || ''), 30) }
                 });
             }
             cb(out);
@@ -647,24 +818,40 @@ module.exports = function (ctx) {
             cb(out);
         });
     }
-    // IPMA: while in force. ANEPC and the other sources: one hour from the first sight.
+    // IPMA: while in force. Alerta Portugal: while the source still lists it (it gives no date).
+    // ANEPC and the other sources: one hour from the first sight.
     function civCurrent(a) {
         var end;
         if (a.source === 'IPMA') { end = Date.parse(a.endsAt || ''); return !end || end > Date.now(); }
+        if (a.source === 'Alerta Portugal') { return true; }
         return !civSeen[a.id] || Date.now() - civSeen[a.id] <= STALE_MS;
     }
     function loadCivSeen() {
         var m = rawCfg().civMemory || {};
         civSeen = m.seen && typeof m.seen === 'object' ? m.seen : {};
+        civAnnounced = m.announced && typeof m.announced === 'object' ? m.announced : {};
         civBase = m.base && typeof m.base === 'object' ? m.base : {};
+        civEnded = m.ended && typeof m.ended === 'object' ? m.ended : {};
+        civLive = m.live && typeof m.live === 'object' ? m.live : {};
+    }
+    // Timestamp of a civMemory entry: a plain number (seen/announced/ended) or a live snapshot ({at}).
+    function civMemoryAt(v) {
+        return typeof v === 'number' ? v : (v && typeof v.at === 'number' ? v.at : 0);
+    }
+    function pruneCivMemory(map) {
+        var keys = Object.keys(map), i;
+        if (keys.length > CIV_SEEN_MAX) {
+            keys.sort(function (a, b) { return civMemoryAt(map[b]) - civMemoryAt(map[a]); });   // only the oldest go
+            for (i = CIV_SEEN_MAX; i < keys.length; i++) { delete map[keys[i]]; }
+        }
     }
     function persistCivSeen() {
-        var store = rawCfg(), keys = Object.keys(civSeen), i;
-        if (keys.length > CIV_SEEN_MAX) {
-            keys.sort(function (a, b) { return civSeen[b] - civSeen[a]; });   // only the oldest go
-            for (i = CIV_SEEN_MAX; i < keys.length; i++) { delete civSeen[keys[i]]; }
-        }
-        var newCivMemory = { seen: civSeen, base: civBase };
+        var store = rawCfg();
+        pruneCivMemory(civSeen);
+        pruneCivMemory(civAnnounced);
+        pruneCivMemory(civEnded);
+        pruneCivMemory(civLive);
+        var newCivMemory = { seen: civSeen, announced: civAnnounced, base: civBase, ended: civEnded, live: civLive };
         if (configChanged(store, 'civMemory', newCivMemory)) {
             store.civMemory = newCivMemory;
             try { ctx.config.set(store); }
@@ -707,6 +894,43 @@ module.exports = function (ctx) {
         var m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(a.startsAt || ''));
         return a.source === 'ANEPC' && m ? m[3] + '-' + m[2] + '-' + m[1] : 0;
     }
+    // One replace key per warning, so a warning does not cover another one from the same source.
+    function civKey(a) {
+        var t = String(a.id || a.key || (a.title + '|' + a.message + '|' + a.type)), h = 0, i;
+        for (i = 0; i < t.length; i++) { h = (h * 31 + t.charCodeAt(i)) | 0; }
+        return String(a.source || '').slice(0, 10) + '-' + (h >>> 0).toString(36);
+    }
+    // The scene replace key of a warning ('civ-<chave>'), exactly as civAnnounce builds it: the plain
+    // banner carries it too, civscene turns it into the scene's own 'civ-<chave>', and the end of the
+    // warning dismisses it by this same key. An explicit key (the test sequence) wins over civKey(a).
+    function civReplaceFor(a, key) {
+        var k = String(key || civKey(a)).replace(/[^A-Za-z0-9:_-]/g, '').slice(0, 24) || 'civ';
+        return 'civ-' + k;
+    }
+    function civAlertBase(a) {
+        return String(a.source || '') + '|' + String(a.area || '') + '|' + String(a.type || '') + '|' + String(a.startsAt || '');
+    }
+    // The warning has ended: take its scene off the screen and send one short, silent text notice.
+    // scheduleDismiss(replace, 0) is the shared core's dismiss (POST .../api/dismiss with this replace
+    // key, just after the usual 1 s grace); it also cancels the scene's own pending auto-dismiss, so
+    // the scene is removed exactly once. The notice carries no sound and no high priority, and its own
+    // replace key 'civ-end-<chave>' keeps it apart from the warning's scene. Called at most once per
+    // warning: the caller records civEnded before calling.
+    // Time a civil-protection notice stays on screen: about 10 characters a second (read from the sofa)
+    // plus 5 s to notice it, between 12 and 45 s. A longer time chosen by the user still wins.
+    function civSeconds(c, text) {
+        return Math.max(c.civ.seconds || 0, Math.min(45, Math.max(12, Math.ceil(String(text).length / 10) + 5)));
+    }
+
+    function civAnnounceEnd(a, c) {
+        var replace = civReplaceFor(a);
+        var msg = clean('Aviso terminado: ' + clean(a.type || '', 60) + (a.area ? ' ' + clean(a.area, 20) : ''), 200);
+        scheduleDismiss(replace, 0);
+        banner('Prote\u00E7\u00E3o Civil', msg, 'info', '', civSeconds(c, msg),
+            { category: 'civil', replace: 'civ-end-' + replace.slice(4), ttl: 600, sound: '', group: false });
+        addLog('civ', 'end', msg);
+    }
+
     function civAnnounce(a, c, test, opts) {
         opts = opts || {};
         var lv = a.level, icon = (lv === 'red') ? E.no : E.warn;
@@ -716,24 +940,39 @@ module.exports = function (ctx) {
         var title, msg, tail, hold;
         // The title is only the source (it is cut at 40 characters, so a long warning title was cut in the middle);
         // the headline goes first in the message, followed by the detail and the end time, cut at a word.
-        title = icon + ' ' + (a.source === 'IPMA' ? 'Prote\u00E7\u00E3o Civil' : a.source);
+        // A drawn warning triangle in the colour of the level replaces the emoji when the hub has it.
+        var symbol = core.hasSymbol() ? 'symbol:' + (a.source === 'IPMA' ? civscene.iconFor(a.type, lv) : 'wx-warning-' + (lv === 'red' || a.source === 'Fogos.pt' ? 'red' : (lv === 'yellow' ? 'yellow' : 'orange'))) : '';
+        if (symbol) { icon = ''; }
+        title = (symbol ? '' : icon + ' ') + (a.source === 'IPMA' ? 'Prote\u00E7\u00E3o Civil' : a.source);
         tail = ((a.message || a.type) ? ' \u00B7 ' + (a.message || a.type) : '') + (a.endsAt ? ' \u00B7 at\u00E9 ' + clean(String(a.endsAt).slice(0, 16), 16) : '');
         msg = cutWord(a.title, 200 - tail.length) + tail;
         // Like the weather: a square widget in the corner (the text banner stays as the fallback), unless the user
         // chose the Samsung banner or full screen on purpose. A test can force the scene (opts.scene) and set its
         // hold and replace key (opts.hold, opts.key) so several test scenes do not replace one another.
-        hold = (typeof opts.hold === 'number' && opts.hold % 1 === 0 && opts.hold >= 3 && opts.hold <= 300) ? opts.hold : (c.civ.seconds > 0 ? c.civ.seconds : 10);
+        var secs = civSeconds(c, title + ' ' + msg);
+        if (a.source === 'IPMA') { secs = Math.max(secs, 30); }   // an IPMA warning stays 30 s on the screen
+        hold = (typeof opts.hold === 'number' && opts.hold % 1 === 0 && opts.hold >= 3 && opts.hold <= 300) ? opts.hold : secs;
+        // One key per warning: civscene.build() turns this key into 'civ-<key>' (cleaned, at
+        // most 24 chars); the plain text banner carries that same final key as its replace.
+        var civSceneKey = String(opts.key || civKey(a));
+        var civReplace = civReplaceFor(a, civSceneKey);
         var seq = null, sc;
         if (core.hasScene() && c.civ.mode !== 'ticker' && (opts.scene || !c.civ.mode || c.civ.mode === 'glass' || c.civ.mode === 'overlay')) {
             sc = civscene.build({
                 level: lv === 'warn' ? 'warn' : lv, head: (a.source === 'IPMA' ? 'Prote\u00E7\u00E3o Civil' : a.source),
-                title: a.title, text: (a.message || a.type || ''), where: (a.source + ' \u00B7 ' + (civDistrictName(c) || ''))
-            }, { hold: hold, key: String(opts.key || a.source || '') });
+                symbol: !!symbol, title: a.title, text: (a.message || a.type || ''), where: (a.source + ' \u00B7 ' + (civDistrictName(c) || '')),
+                card: (a.source === 'IPMA' || a.source === 'Fogos.pt') && !!symbol, fire: a.fire, pill: c.civ.style !== 'color', when: civWhen(a), type: a.type, place: civPlaceName(c)
+            }, { hold: hold, key: civSceneKey });
+            // 'prociv' and 'fogo-icons' are symbols the owner uploads himself; without them the scene goes without that picture.
+            if (sc.ok && sc.body.image3 && !core.hasOwnSymbol(sc.body.image3.slice(7))) {
+                delete sc.body.image3;
+                sc.body.scene.els = sc.body.scene.els.filter(function (el) { return el.src !== 'image3'; });
+            }
             if (sc.ok) { seq = sc; } else { addLog('civ', 'scene', 'scene not sent: ' + sc.error); }
         }
         // Civil-protection warnings are not routine: NC 0.13+ shows high priority even in quiet hours.
-        banner(title, msg, level, icon, c.civ.seconds,
-            { scene: seq ? { ok: true, body: seq.body } : null, ttl: seq ? seq.body.ttl : 3600, category: 'civil', sound: snd, group: false, mode: mode, priority: (lv === 'yellow') ? '' : 'high', volume: c.civ.volume,
+        banner(title, msg, level, icon, secs,
+            { image: symbol, scene: seq ? { ok: true, body: seq.body } : null, replace: civReplace, ttl: seq ? seq.body.ttl : 3600, category: 'civil', sound: snd, group: false, mode: mode, priority: (lv === 'yellow') ? '' : 'high', volume: c.civ.volume,
               // The scene keeps the next notice back until it has finished its time on the screen.
               // The test sequence has its own 8 s spacing between notices, so it is left as it is.
               spacing: (seq && !test) ? (hold + 1) * 1000 : 0,
@@ -798,7 +1037,14 @@ module.exports = function (ctx) {
                         if (order[a.level] == null) { order[a.level] = 3; }
                     }
                     all.sort(function (x, y) { return (order[x.level] - order[y.level]); });
-                    civAlerts = all.filter(civCurrent).slice(0, 8);
+                    // The warnings in force at the previous poll, by id: what was announced then and
+                    // is gone now has ended (see the civLive check after the announce loop).
+                    var prevById = {}, pi;
+                    for (pi = 0; pi < civAlerts.length; pi++) {
+                        if (civAlerts[pi] && civAlerts[pi].id) { prevById[civAlerts[pi].id] = civAlerts[pi]; }
+                    }
+                    var current = all.filter(civCurrent);
+                    civAlerts = current.slice(0, 8);
                     status.civ.line = civAlerts.length ? clean(civAlerts[0].title, 140) : '';
                     status.civ.state = civAlerts.length + (c.lang === 'pt' ? ' avisos' : ' alerts');
                     var sent = 0, src;
@@ -808,8 +1054,69 @@ module.exports = function (ctx) {
                         if (!civSeen[a.id]) {
                             civSeen[a.id] = Date.now();
                             src = a.source;
-                            // The first successful read of a source is only a baseline.
-                            if (civBase[src] && !civQuiet) { civAnnounce(a, c, manual); sent++; }
+                            // The first successful read of a source is only a baseline. An Alerta
+                            // Portugal notice announced less than 6 h ago (its seen entry was
+                            // pruned) is not announced again yet.
+                            if (src === 'Alerta Portugal' && civAnnounced[a.id] && Date.now() - civAnnounced[a.id] < AP_REPEAT_MS) { continue; }
+                            if (civBase[src] && !civQuiet) {
+                                civAnnounce(a, c, manual); sent++;
+                                if (src === 'Alerta Portugal') { civAnnounced[a.id] = civSeen[a.id]; }
+                                // Only an IPMA warning that was really announced (not a baseline
+                                // sighting) can later produce an end notice; keep its snapshot so the
+                                // end message still has type/area after a restart.
+                                if (src === 'IPMA' && (a.level === 'orange' || a.level === 'red')) {
+                                    civLive[a.id] = { at: Date.now(), type: a.type || '', area: a.area || '', level: a.level || '', startsAt: a.startsAt || '' };
+                                }
+                            }
+                        } else if (a.source === 'Alerta Portugal' && civBase[a.source] && !civQuiet &&
+                            Date.now() - (civAnnounced[a.id] || civSeen[a.id]) >= AP_REPEAT_MS) {
+                            // Alerta Portugal gives no date for an occurrence, so the same notice
+                            // counts as new again 6 h after its last announcement. Configs saved
+                            // before civAnnounced existed fall back to the first-sight time. The
+                            // other sources are announced only on their first sight, as before.
+                            civAnnounce(a, c, manual); sent++;
+                            civAnnounced[a.id] = Date.now();
+                            civSeen[a.id] = civAnnounced[a.id];
+                        }
+                    }
+                    // End of a warning (2.5): an announced orange/red IPMA warning that is no longer
+                    // in force (gone from the list, or its end time has passed, so civCurrent left it
+                    // out) loses its scene and gets one silent end notice. A failed IPMA read proves
+                    // nothing, a poll right after a civ config change (civQuiet) drops the old entries
+                    // silently, and a successor with the same type/area/start (an escalation) is still
+                    // in force under a new level, so it is dropped silently too. Yellow warnings and
+                    // the other sources are never in civLive, so they never reach this. civEnded makes
+                    // the notice once-only, also across restarts; with endNotice off the warning is
+                    // still recorded as ended, just without dismiss or notice.
+                    if (!ipmaFailed) {
+                        var currentIds = {}, successor = {}, ci, cur;
+                        for (ci = 0; ci < current.length; ci++) {
+                            cur = current[ci];
+                            currentIds[cur.id] = true;
+                            if (cur.source === 'IPMA') { successor[civAlertBase(cur)] = true; }
+                        }
+                        var liveKeys = Object.keys(civLive), lk, liveKey, info, old, endedAlert;
+                        for (lk = 0; lk < liveKeys.length; lk++) {
+                            liveKey = liveKeys[lk];
+                            if (currentIds[liveKey]) { continue; }
+                            info = civLive[liveKey];
+                            old = prevById[liveKey];
+                            endedAlert = {
+                                id: liveKey,
+                                source: (old && old.source) || 'IPMA',
+                                type: (old && old.type) || (info && info.type) || '',
+                                area: (old && old.area) || (info && info.area) || '',
+                                level: (old && old.level) || (info && info.level) || '',
+                                startsAt: (old && old.startsAt) || (info && info.startsAt) || '',
+                                title: (old && old.title) || '', message: (old && old.message) || ''
+                            };
+                            var wasEnded = !!civEnded[liveKey];
+                            delete civLive[liveKey];
+                            if (endedAlert.source !== 'IPMA' || (endedAlert.level !== 'orange' && endedAlert.level !== 'red')) { continue; }
+                            if (civQuiet || wasEnded) { continue; }
+                            if (successor[civAlertBase(endedAlert)]) { continue; }
+                            civEnded[liveKey] = Date.now();
+                            if (c.civ.endNotice) { civAnnounceEnd(endedAlert, c); }
                         }
                     }
                     if (!ipmaFailed) { civBase.IPMA = true; }
@@ -874,9 +1181,9 @@ module.exports = function (ctx) {
     function openMeteoWeather(place, tomorrow, lang, cb) {
         var idx = tomorrow ? 1 : 0;
         var q = '/v1/forecast?latitude=' + place.lat + '&longitude=' + place.lon +
-            '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m' +
-            '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code' +
-            '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m' +
+            '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m' +
+            '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunrise,sunset' +
+            '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m' +
             '&timezone=auto&forecast_days=5';
         getJson('api.open-meteo.com', q, {}, function (err, d) {
             if (err) { return cb(String(err)); }
@@ -889,8 +1196,26 @@ module.exports = function (ctx) {
             var line = place.name + ': ' + (tomorrow ? t.tomorrow + ' ' : temp + '\u00B0C, ') + wxText(code, lang) +
                 '. Max ' + hi + '\u00B0 / Min ' + lo + '\u00B0. ' + t.rain + ' ' + rain + '%';
             var icon = (code >= 51) ? E.rain : ((code || 0) <= 1 ? E.sun : E.cloud);
+            // The same readings, kept apart from the display values (which show 0 when absent): a
+            // field the provider did not send stays null here, so the warning check below skips it
+            // instead of inventing a value. The current temperature/wind only describe today, so a
+            // tomorrow line carries neither.
+            var hiV = parseFloat((daily.temperature_2m_max || [])[idx]), loV = parseFloat((daily.temperature_2m_min || [])[idx]);
+            var tempV = tomorrow ? NaN : parseFloat(cur.temperature_2m), windV = tomorrow ? NaN : parseFloat(cur.wind_speed_10m);
+            // The whole day's forecast (no current reading): what the morning ticker shows.
+            var dayCode = parseInt((daily.weather_code || [])[0], 10);
+            var day = tomorrow || dayCode !== dayCode ? null : { sym: wxSymbol(dayCode),
+                icon: (dayCode >= 51) ? E.rain : (dayCode <= 1 ? E.sun : E.cloud),
+                line: place.name + ': ' + wxText(dayCode, lang) + '. Max ' + hi + '\u00B0 / Min ' + lo + '\u00B0. ' + t.rain + ' ' + rain + '%' };
             // Tomorrow's forecast carries no reading or issue time.
-            cb(null, { line: line, state: wxText(code, lang), icon: icon, rain: rain,
+            cb(null, { day: day, line: line, state: wxText(code, lang), icon: icon, sym: wxSymbol(code), rain: rain,
+                hi: hiV === hiV ? Math.round(hiV) : null, lo: loV === loV ? Math.round(loV) : null,
+                temp: tempV === tempV ? Math.round(tempV) : null, wind: windV === windV ? Math.round(windV) : null,
+                storm: code >= 95,
+                next: wxNext((daily.time || []).map(function (date, n) {
+                    return n <= idx ? null : { date: date, tomorrow: n === 1, desc: wxText(parseInt((daily.weather_code || [])[n], 10), lang),
+                        hi: (daily.temperature_2m_max || [])[n], lo: (daily.temperature_2m_min || [])[n], rain: (daily.precipitation_probability_max || [])[n] };
+                }), lang),
                 at: tomorrow ? 0 : readingStamp(cur.time, d.utc_offset_seconds) }, d);
         });
     }
@@ -915,7 +1240,15 @@ module.exports = function (ctx) {
                     Math.round(parseFloat(row.tMax) || 0) + '\u00B0 / Min ' + Math.round(parseFloat(row.tMin) || 0) +
                     '\u00B0. ' + desc + '. ' + TXT[lang].rain + ' ' + rain + '%';
                 var icon = (rain >= 60) ? E.rain : E.cloud;
-                cb(null, { line: line, state: desc, icon: icon, rain: rain, at: sourceStamp(d.dataUpdate) }, d);
+                var hiV2 = parseFloat(row.tMax), loV2 = parseFloat(row.tMin);
+                // IPMA's daily feed has no current temperature or wind: those stay null (skipped
+                // by the warning check); a thunderstorm is its own weather-type class (wxscene).
+                cb(null, { line: line, state: desc, icon: icon, sym: rain >= 60 ? 'wx-rain' : 'wx-cloud', rain: rain,
+                    hi: hiV2 === hiV2 ? Math.round(hiV2) : null, lo: loV2 === loV2 ? Math.round(loV2) : null,
+                    temp: null, wind: null, storm: wxscene.kindIpma(row.idWeatherType) === 'storm',
+                    next: wxNext(data.slice(data.indexOf(row) + 1).map(function (r) {
+                        return !r ? null : { date: r.forecastDate, tomorrow: data.indexOf(r) === 1, desc: ipmaTypes[String(r.idWeatherType)] || '', hi: r.tMax, lo: r.tMin, rain: r.precipitaProb };
+                    }), lang), at: sourceStamp(d.dataUpdate) }, d);
             });
         });
     }
@@ -963,25 +1296,71 @@ module.exports = function (ctx) {
             if (weatherWarned[key]) { continue; }
             weatherWarned[key] = true;
             persistWeatherWarned();
-            banner(E.warn + ' ' + TXT[c.lang].weatherSoon + ' \u00B7 ' + a.label, a.msg, 'warn', a.icon, w.seconds,
-                { category: 'weather', sound: '', mode: w.mode, volume: w.volume, group: false });
+            var soonSym = core.hasSymbol() ? 'symbol:wx-' + ({ rain: 'rain', wind: 'wind', heat: 'thermometer', storm: 'storm' }[a.kind] || 'warning-orange') : '';
+            // An advance warning is never a ticker, whatever the normal style/mode is: the
+            // saved mode stands, except that a saved 'ticker' becomes the plain banner.
+            banner((soonSym ? '' : E.warn + ' ') + TXT[c.lang].weatherSoon + ' \u00B7 ' + a.label, a.msg, 'warn', soonSym ? '' : a.icon, w.seconds,
+                { image: soonSym, category: 'weather', sound: '', mode: 'banner', volume: w.volume, group: false });
             addLog('weather', 'ahead', a.msg);
         }
+    }
+    // WMO weather code to the hub's built-in weather drawing.
+    function wxSymbol(code) {
+        var c = Number(code);
+        if (c === 0) { return 'wx-sun'; }
+        if (c === 1 || c === 2) { return 'wx-partly-cloudy'; }
+        if (c === 45 || c === 48) { return 'wx-fog'; }
+        if (c >= 51 && c <= 57) { return 'wx-drizzle'; }
+        if (c === 65 || c === 67) { return 'wx-heavy-rain'; }
+        if (c >= 61 && c <= 67) { return 'wx-rain'; }
+        if ((c >= 71 && c <= 77) || c === 85 || c === 86) { return 'wx-snow'; }
+        if (c >= 80 && c <= 82) { return 'wx-showers'; }
+        if (c >= 95) { return 'wx-storm'; }
+        return 'wx-cloud';
+    }
+    // "amanh\u00E3: Chuva 18/12\u00B0 60%" for each of the next days, after the day already in the line.
+    function wxNext(days, lang) {
+        var out = [], i, d, label;
+        for (i = 0; i < days.length && out.length < 2; i++) {
+            d = days[i];
+            if (!d || !d.date) { continue; }
+            label = d.tomorrow ? TXT[lang].tomorrow : String(d.date).slice(8, 10) + '/' + String(d.date).slice(5, 7);
+            out.push(label + ': ' + d.desc + ' ' + Math.round(parseFloat(d.hi) || 0) + '/' + Math.round(parseFloat(d.lo) || 0) + '\u00B0 ' + (parseInt(d.rain, 10) || 0) + '%');
+        }
+        return out.join(' \u00B7 ');
+    }
+    // The day in three parts: the morning layout from 05:00 to 10:30, the day layout (ticker) until
+    // the night start (bannerEvening), then the night: a ticker every hour and the evening layout
+    // as well every two hours.
+    var WX_MORNING_FROM = 300, WX_MORNING_TO = 630;
+    function minsOf(d) { return d.getHours() * 60 + d.getMinutes(); }
+    function isNight(w, mins) { return mins >= hourMins(w.bannerEvening) || mins < WX_MORNING_FROM; }
+    function wxForm(w, nowD) {
+        var mins = minsOf(nowD);
+        if (isNight(w, mins)) { return 'night'; }
+        return mins < WX_MORNING_TO ? w.morning : w.day;
+    }
+    // Night polls land on the full hour; a day poll never runs past the night start.
+    function wxDelay(w, nowD) {
+        var mins = minsOf(nowD), secs = nowD.getSeconds();
+        if (isNight(w, mins)) { return ((60 - nowD.getMinutes()) * 60 - secs + 60) * 1000; }
+        var toNight = ((hourMins(w.bannerEvening) - mins) * 60 - secs + 60) * 1000;
+        return Math.min(w.interval * 60000, toNight);
     }
     var wxForce = '';
     var wxBlockTimers = [];
     function clearWxBlocks() { while (wxBlockTimers.length) { clearTimeout(wxBlockTimers.pop()); } }
     function pollWeather(manual) {
         var c = cfg(), w = c.weather;
-        var layout = wxForce || w.layout;
+        var forced = wxForce;
         wxForce = '';
         status.weather.source = w.provider === 'ipma' ? 'IPMA' : 'Open-Meteo';
         status.weather.at = Date.now();
         clearWxBlocks();
-        var places = (w.places || []).slice(0, MAX_WEATHER), idx = 0, sawLine = false;
+        var places = (w.places || []).slice(0, MAX_WEATHER), idx = 0, sawLine = false, failed = false;
         function next() {
             idx++;
-            if (idx >= places.length) { schedule('weather', w.interval * 60000); }
+            if (idx >= places.length) { schedule('weather', failed ? 300000 : wxDelay(w, new Date(Date.now()))); }
             else { pollOne(places[idx], idx); }
         }
         function pollOne(slot, slotIdx) {
@@ -989,40 +1368,48 @@ module.exports = function (ctx) {
             var place = resolvePlace(slot.id, customPlaces(c));
             if (!place) { return next(); }
             var nowD = new Date(Date.now()), hour = nowD.getHours(), mins = hour * 60 + nowD.getMinutes();
+            var form = forced || wxForm(w, nowD);
             var when = slot.when || 'always';
-            var tomorrow = (when === 'night') || (when === 'both' && hour >= 12);
+            // From 20:00 every slot reports tomorrow's forecast (today is over), whatever its window.
+            var tomorrow = (when === 'night') || hour >= 20 || (when === 'both' && hour >= 12);
             // " morning": only up to 10h, today's forecast. "night": only after 18h, tomorrow's forecast.
             var skip = !manual && ((when === 'morning' && hour >= 10) || (when === 'night' && hour < 18) ||
                 (when === 'both' && mins > 570 && mins < 1200));   // 'both': until 9:30 and from 20:00
             function done(err, wx, raw) {
                 if (err) {
                     status.weather.error = String(err); addLog('weather', 'error', String(err));
-                    return schedule('weather', 300000);
+                    failed = true;   // go on with the other places; everything is read again in 5 minutes
+                    return next();
                 }
-                status.weather.error = '';
+                if (!failed) { status.weather.error = ''; }
                 if (!sawLine) { status.weather.line = wx.line; status.weather.state = wx.state; sawLine = true; }
                 weatherAt = Date.now();
                 checkProactive(raw, slot.id, c, w, manual, skip);
-                if (skip) { addLog('weather', 'skip', when + ': ' + wx.line); }
-                else {
-                    // NC limits the title to 40 characters: drop the region a custom place carries in
-                    // its name, keep the full name in the message line.
-                    var short = place.name.replace(/\s*\([^)]*\)$/, '');
+                // NC limits the title to 40 characters: drop the region a custom place carries in
+                // its name, keep the full name in the message line.
+                var short = place.name.replace(/\s*\([^)]*\)$/, '');
+                var sym = core.hasSymbol() && wx.sym ? 'symbol:' + wx.sym : '';
+                var hdr = (sym ? '' : wx.icon + ' ') + TXT[c.lang].weather + ' \u00B7 ' + short;
+                // The banner/scene send, exactly as before this style existed: the widget blocks go
+                // out one by one, each when the previous one is ending, and the text banner stays the
+                // fallback for an old hub or a refused scene.
+                function sendBanner() {
                     // The widget is the square (a sequence of scenes, one block at a time) or a whole bar (one scene, horizontal or vertical):
-                    // extra data on the same notification. The text banner stays the fallback for an old hub or a refused scene.
-                    var seq = null, k, hdr = wx.icon + ' ' + TXT[c.lang].weather + ' \u00B7 ' + short;
-                    if (core.hasScene() && layout !== 'text' && w.mode !== 'ticker') {
-                        seq = wxscene.build(w.provider === 'ipma' ? wxscene.viewIpma(raw && raw.data, short, c.lang, wx.state) :
-                            wxscene.viewOpenMeteo(raw, short, c.lang, wx.state),
-                            { layout: layout, show: w.show, hold: w.seconds > 0 ? w.seconds : (layout === 'square' ? 8 : 20), key: slot.id });
+                    // extra data on the same notification.
+                    var seq = null, k;
+                    if (core.hasScene() && (form === 'lateral' || form === 'rodape')) {
+                        var view = w.provider === 'ipma' ? wxscene.viewIpma(raw && raw.data, short, c.lang, wx.state) : wxscene.viewOpenMeteo(raw, short, c.lang, wx.state);
+                        var hasHours = !!(view && view.hours && view.hours.length >= 2);
+                        var show = form === 'rodape' ? { now: true, tomorrow: true, hours: true, days: true } :
+                            { now: true, tomorrow: !hasHours, hours: hasHours, days: false };
+                        seq = wxscene.build(view, { layout: form === 'rodape' ? 'horizontal' : 'vertical', show: show, hold: w.seconds > 0 ? w.seconds : 20, key: slot.id });
                         if (!seq.ok) { addLog('weather', 'scene', 'scene not sent: ' + seq.error); seq = null; }
                     }
-                    // The blocks of the square go out one by one, each when the previous one is ending (two lanes take turns).
                     // Only the first block carries the sound and the text fallback; the others are scenes only.
                     var sendBlock = function (n) {
                         var blk = seq ? seq.list[n] : null;
-                        banner(hdr, wx.line, (wx.rain >= 60 ? 'warn' : 'info'), wx.icon, w.seconds,
-                            { category: 'weather', sound: n ? '' : (w.sound || ''), mode: w.mode, volume: w.volume, sourceTime: manual ? 0 : wx.at,
+                        banner(hdr, wx.line, wx.rain >= 60 ? 'warn' : 'info', sym ? '' : wx.icon, w.seconds,
+                            { image: sym, category: 'weather', sound: n ? '' : (w.sound || ''), mode: form === 'samsung' ? 'banner' : '', volume: w.volume, sourceTime: manual ? 0 : wx.at,
                                 scene: blk ? { ok: true, body: blk.body } : null, ttl: blk ? blk.body.ttl : 0, sceneOnly: n > 0,
                                 // Each block of the widget keeps the next one back until its own hold is over.
                                 spacing: blk ? (blk.hold + 1) * 1000 : 0 });
@@ -1033,6 +1420,38 @@ module.exports = function (ctx) {
                     }
                     addLog('weather', 'weather', wx.line);
                 }
+                // The ticker: the summary line the panel shows (status.weather.line, wx.line here),
+                // as plain text in the hub's ticker mode, like the news, with the weather icon/logo
+                // the banner already uses (the hub weather symbol, or the emoji when there is none).
+                function sendTicker() {
+                    // The ticker draws 'title - message': the place must show once, so the title is only the word for
+                    // weather and the line starts with the short place name (no district or country).
+                    // Before noon the ticker gives the day's forecast, not the current reading.
+                    var day = !tomorrow && mins < 720 ? wx.day : null;
+                    var from = day ? day.line : wx.line;
+                    var tline = from.indexOf(place.name) === 0 ? short + from.slice(place.name.length) : from;
+                    var tsym = day ? (core.hasSymbol() && day.sym ? 'symbol:' + day.sym : '') : sym;
+                    var ticon = day ? day.icon : wx.icon;
+                    // Say what the line is: the current reading, or a forecast (today's IPMA feed has no reading).
+                    var kindTxt = tomorrow ? TXT[c.lang].wxFcTomorrow : (!day && wx.temp !== null && wx.temp !== undefined ? TXT[c.lang].wxNow : TXT[c.lang].wxFcToday);
+                    banner((tsym ? '' : ticon + ' ') + TXT[c.lang].weather + ' \u00B7 ' + kindTxt, tline, wx.rain >= 60 ? 'warn' : 'info', tsym ? '' : ticon, w.seconds,
+                        { image: tsym, category: 'weather', sound: w.sound || '', mode: 'ticker', volume: w.volume, sourceTime: manual || day ? 0 : wx.at });
+                    addLog('weather', 'ticker', tline);
+                }
+                // The existing slot windows decide whether this poll sends at all; the style
+                // then only chooses how: a ticker, except the banner in the bannerMorning /
+                // bannerEvening hours (or in the banner style, or on a layout test button),
+                // never both. The advance warnings above keep their own banner send.
+                if (skip) { addLog('weather', 'skip', when + ': ' + wx.line); }
+                else if (form === 'night') {
+                    sendTicker();
+                    // Every second hour counted from the night start, a minute later so the two do not collide.
+                    if (w.evening !== 'ticker' && (hour - Math.floor(hourMins(w.bannerEvening) / 60) + 24) % 2 === 0) {
+                        wxBlockTimers.push(setTimeout(function () { form = w.evening; sendBanner(); }, 60000));
+                    }
+                }
+                else if (form === 'ticker') { sendTicker(); }
+                else { sendBanner(); }
                 next();
             }
             if (w.provider === 'ipma') { ipmaWeather(place, tomorrow, c.lang, done); }
@@ -1077,7 +1496,7 @@ module.exports = function (ctx) {
             core.stop();
             clearWxBlocks(); clearCivTest();
             persistHistory(true);
-            newsApi.clear(); civSeen = {}; civBase = {}; civAlerts = [];
+            newsApi.clear(); civSeen = {}; civAnnounced = {}; civBase = {}; civEnded = {}; civLive = {}; civAlerts = [];
         },
         status: function () {
             expireLines();
@@ -1118,7 +1537,7 @@ module.exports = function (ctx) {
             if (sub === 'state' && req.method === 'GET') {
                 expireLines();
                 sendJson(res, 200, { config: publicCfg(), status: status, civ: civAlerts,
-                    lastSent: core.lastSent(),
+                    lastSent: core.lastSent(), lastNotify: core.lastNotify(),
                     notify: { queued: core.queued(), sentMinute: core.sentMinute() }, health: core.health(), log: core.log() });
                 return true;
             }
@@ -1186,9 +1605,13 @@ module.exports = function (ctx) {
                 });
                 return true;
             }
+            if (sub === 'config' && req.method === 'GET') {
+                sendJson(res, 200, { config: exportCfg(), defaults: defaultCfg() });
+                return true;
+            }
             if (sub === 'config' && req.method === 'POST') {
                 readBody(req, function (raw) {
-                    var b = {}, store = rawCfg(), c = cfg();
+                    var b = {}, store = rawCfg(), c = baseCfg();
                     var rawBefore = JSON.parse(JSON.stringify(store));
                     var before = {
                         feeds: c.news.feeds.join(','), place: c.weather.place,
@@ -1198,7 +1621,7 @@ module.exports = function (ctx) {
                         mods: { weather: c.modules.weather, news: c.modules.news }
                     };
                     try { b = JSON.parse(raw); } catch (e) { return sendJson(res, 400, { error: 'invalid JSON' }); }
-                    b = b || {};
+                    if (!b || typeof b !== 'object' || Array.isArray(b)) { return sendJson(res, 400, { error: 'expected an object' }); }
                     var err = applyConfig(b, c);
                     if (err) { return sendJson(res, 400, { error: err }); }
 
@@ -1206,6 +1629,7 @@ module.exports = function (ctx) {
                     // Keep the backward-compatible views in sync with the two place slots.
                     syncWeatherViews(c);
                     store.weather = c.weather; store.news = c.news; store.civ = c.civ;
+                    if (c.common) { store.common = c.common; } else { delete store.common; }
                     ctx.config.set(store);
                     // Only restart what actually changed: saving anything used to reset the news
                     // baseline and re-poll every module, repeating the same banner.
@@ -1245,13 +1669,14 @@ module.exports = function (ctx) {
                         k = keys[mi];
                         if (src[k] !== undefined) { body[k] = src[k]; migrated.push(k); }
                     }
-                    var c = cfg();
+                    var c = baseCfg();
                     var err = applyConfig(body, c);
                     if (err) { return sendJson(res, 400, { error: err }); }
                     var store = rawCfg();
                     store.lang = c.lang; store.modules = c.modules;
                     syncWeatherViews(c);
                     store.weather = c.weather; store.news = c.news; store.civ = c.civ;
+                    if (c.common) { store.common = c.common; } else { delete store.common; }
                     store.migrated = true;
                     try { ctx.config.set(store); }
                     catch (e) { return sendJson(res, 500, { error: 'could not save' }); }
@@ -1265,7 +1690,10 @@ module.exports = function (ctx) {
                     var b = {}, c = cfg();
                     try { b = JSON.parse(raw) || {}; } catch (e) { b = {}; }
                     var kind = b.kind || 'test';
-                    if (kind === 'weather' && WX_LAYOUTS.indexOf(b.layout) > 0) { wxForce = b.layout; }   // test button of one layout
+                    var wxl = b.layout === 'vertical' ? 'lateral' : (b.layout === 'horizontal' ? 'rodape' : b.layout);
+                    if (kind === 'weather' && WX_LAYOUTS.indexOf(wxl) >= 0) { wxForce = wxl; }   // test button of one form
+                    if (kind === 'sequence-real') { sendJson(res, 200, { ok: true }); pollNews(true, true); return; }
+                    if (kind === 'sequence') { sendJson(res, 200, { ok: true }); newsApi.sequenceTest(); return; }
                     if (kind === 'weather' || kind === 'news' || kind === 'civ') {
                         sendJson(res, 200, { ok: true });
                         // The civil test sends only its made-up sequence, at once: it must not read the real

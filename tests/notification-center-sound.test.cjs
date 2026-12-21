@@ -15,7 +15,8 @@ const SHAPE = /^paplay --volume=\d{1,6} \/usr\/share\/feedback\/sound\/operation
 const DIR = '/usr/share/feedback/sound/operation/';
 
 function start(options = {}) {
-    let config = options.seed || {};
+    let config = Object.assign({}, options.seed);
+    config.settings = Object.assign({defaultMode: 'banner'}, config.settings);   // these tests exercise the banner queue
     const commands = [];
     const ctx = {
         id: 'notification-center', dir: fs.mkdtempSync(path.join(os.tmpdir(), 'nc-sound-')),
@@ -218,11 +219,12 @@ test('POST play plays a sound without a notification, and refuses unknown names'
     assert.deepEqual((await call(s, 'GET', 'notifications')).json.notifications, [], 'no notification was queued');
 }));
 
-test('the Shard has no other use of exec: the only command string in the source is the paplay one', () => {
+test('the Shard has no other use of exec: two call sites only, the paplay one and the fixed overlay command', () => {
     const source = fs.readFileSync(path.join(folder, 'index.js'), 'utf8');
     const calls = source.match(/ctx\.execute\(/g) || [];
-    assert.equal(calls.length, 1);
-    assert.match(source, /ctx\.execute\('paplay --volume=' \+ v \+ ' ' \+ SOUND_DIR \+ SOUND_FILES\[name\]/);
+    assert.equal(calls.length, 2);
+    assert.match(source, /ctx\.execute\('paplay --volume=' \+ v \+ ' ' \+ \(has\(SOUND_FILES, name\) \? SOUND_DIR \+ SOUND_FILES\[name\] : customDir\(\) \+ '\/' \+ name \+ '\.wav'\), 8000\)/);   // a system file, or a file of the own-sounds folder named by a validated name
+    assert.match(source, /ctx\.execute\(cmd, 8000\)/);   // the overlay command, built only from the constant directory (see notification-center-overlay.test.cjs)
     assert.deepEqual(Object.keys(rules.SOUNDS), ['chime', 'soft', 'reward', 'success', 'alert', 'rotation', 'open', 'poweron']);
     assert.ok(!fs.readFileSync(path.join(folder, 'rules.js'), 'utf8').includes('execute'));
 });
@@ -308,46 +310,9 @@ test('the delay (soundDelayMs) is a setting, 0-10000 ms, default 3000', () => wi
     assert.equal((await call(s, 'POST', 'settings', {soundDelayMs: 'x'})).json.settings.soundDelayMs, 10000, 'an invalid value keeps the current one');
 }));
 
-test('goodie: a 10-second tune made only of the notification sounds', () => withShard(async (s, commands) => {
-    const list = (await call(s, 'GET', 'sounds')).json.songs;
-    assert.deepEqual(list.map(x => x.name), ['rock', 'fate']);
-    const r = await call(s, 'POST', 'play', {song: 'rock'});
-    assert.equal(r.code, 200);
-    assert.equal(r.json.song, 'playing');
-    await wait(300);   // the tune is played 100 times faster in the test (10 s -> 0.1 s)
-    assert.equal(commands.length, 12, 'stomp, stomp, clap, four times');
-    assert.deepEqual(commands.map(c => /operation\/(.+)\.wav/.exec(c)[1]), ['select', 'select', 'vi_success', 'select', 'select', 'vi_success', 'select', 'select', 'vi_success', 'select', 'select', 'vi_success']);
-    for (const c of commands) assert.match(c, SHAPE);
-    const fate = await call(s, 'POST', 'play', {song: 'fate'});
-    assert.equal(fate.json.song, 'playing', 'the next one can start once the first has ended');
-    await wait(300);
-    assert.equal(commands.length, 24);
-    for (const c of commands) assert.match(c, SHAPE);
+test('the surprise tunes are gone: POST play takes only a sound', () => withShard(async (s, commands) => {
+    assert.equal((await call(s, 'GET', 'sounds')).json.songs, undefined);
+    for (const body of [{song: 'rock'}, {song: 'stop'}, {}]) assert.equal((await call(s, 'POST', 'play', body)).code, 400, JSON.stringify(body));
+    assert.equal(commands.length, 0);
+    assert.equal((await call(s, 'POST', 'play', {sound: 'chime'})).json.sound, 'requested');
 }));
-
-test('goodie: one song at a time, stop cancels it, and only the fixed names are accepted', () => withShard(async (s, commands) => {
-    await call(s, 'POST', 'play', {song: 'rock'});
-    assert.equal((await call(s, 'POST', 'play', {song: 'fate'})).code, 409, 'busy');
-    await wait(20);
-    assert.equal((await call(s, 'POST', 'play', {song: 'stop'})).json.song, 'stopped');
-    const played = commands.length;
-    await wait(250);
-    assert.equal(commands.length, played, 'nothing is played after stop');
-    assert.ok(played < 12);
-    for (const bad of ['nope', '../x', '__proto__', 'constructor', {toString: 1}, ['rock'], 5, null]) {
-        assert.equal((await call(s, 'POST', 'play', {song: bad})).code, 400, JSON.stringify(bad));
-    }
-    assert.equal((await call(s, 'POST', 'play', {song: 'rock'})).code, 200, 'stop freed the player');
-    await wait(300);
-    for (const c of commands) assert.match(c, SHAPE);
-}));
-
-test('goodie: stop() of the Shard cancels a song that is playing', async () => {
-    const s = start({songScale: 0.1});
-    await call(s.shard, 'POST', 'play', {song: 'rock'});
-    await wait(200);
-    const before = s.commands.length;
-    s.shard.stop();
-    await wait(1200);
-    assert.equal(s.commands.length, before);
-});

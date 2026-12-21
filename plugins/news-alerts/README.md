@@ -1,6 +1,6 @@
 # News (Vetro Shard)
 
-**Version 1.0.0.** This Shard sends **news**, **weather** and **civil-protection** alerts through
+**Version 1.0.54.** This Shard sends **news**, **weather** and **civil-protection** alerts through
 [Notification Center](https://github.com/mclaudiopt/tv-notification-center). Everything runs on the TV; no PC is needed
 at runtime.
 
@@ -19,6 +19,19 @@ Shard** below copies the user's choices over in one step.
   and municipality and by level. Civil-protection warnings are sent with high priority, so the Notification Center can
   show them even during quiet hours.
 
+With urgent headlines on, the feeds are read every 5 minutes (`URGENT_MINUTES`), or sooner if `news.interval` is
+shorter; other headlines still go out only every `news.interval` minutes.
+
+## Changes since 1.0.0
+
+- Weather through the day: a side bar in the morning (today, sunrise, sunset, wind, rain chance, felt temperature, next hours, animated icons), a ticker during the day and, in the evening, a ticker plus a bottom bar.
+- Civil protection: new colour-card look for IPMA warnings, four-card fire notice, a notice when an orange or red warning ends, longer time on screen for longer texts.
+- News: Noticias ao Minuto and New York Times sources and logos, whole headlines in the long ticker, up to three headlines of one source per send, an optional list of words that matter.
+- A notice is retried while the Notification Center is stopped or busy, only while it is still current.
+- The pictures named `prociv` and `fogo-icons` are optional: upload your own with the Notification Center's `api/symbol-upload`, otherwise the scene goes without them.
+
+Needs Notification Center 0.37 or later for the drawn layouts; with an older one they show as plain banners.
+
 ## Network and permissions
 
 No permissions (`permissions: []`), no `exec`, no downloaded code. The Shard talks to Notification Center on the TV
@@ -26,9 +39,9 @@ No permissions (`permissions: []`), no `exec`, no downloaded code. The Shard tal
 
 - Weather: `api.open-meteo.com`, `geocoding-api.open-meteo.com`, `api.ipma.pt`
 - Civil protection: `api.ipma.pt`, `prociv.gov.pt`, `api.fogos.pt`, `alertaportugal.pt`
-- News feeds (only the ones you switch on): `www.rtp.pt`, `feeds.feedburner.com`, `observador.pt`, `www.record.pt`, `maisfutebol.iol.pt`, `www.cmjornal.pt`, `feeds.bbci.co.uk`, `rss.cnn.com`, `feeds.skynews.com`, `rss.nytimes.com`, `feeds.a.dj.com`, `www.espn.com`, `news.google.com`
+- News feeds (only the ones you switch on): `www.rtp.pt`, `feeds.feedburner.com`, `observador.pt`, `www.record.pt`, `maisfutebol.iol.pt`, `www.cmjornal.pt`, `feeds.bbci.co.uk`, `rss.cnn.com`, `feeds.skynews.com`, `rss.nytimes.com`, `feeds.a.dj.com`, `www.espn.com`, `news.google.com`, `www.noticiasaominuto.com`
 - Source logos (image addresses only, fetched by Notification Center): `raw.githubusercontent.com`,
-  `upload.wikimedia.org`, `thumb.wikimedia.org`
+  `upload.wikimedia.org`, `thumb.wikimedia.org`, `noticiasaominuto-img.com`
 
 ## What civil protection counts as current
 
