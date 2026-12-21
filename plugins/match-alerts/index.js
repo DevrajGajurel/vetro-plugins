@@ -8,11 +8,17 @@
 // ../shared/scenes. A Shard never imports the other.
 var fs = require('fs');
 var path = require('path');
+var scenes = require('./shared/scenes');
 
 var TITLE_PRE = 'PRE-MATCH';   // exact title for the kick-off warning, real or tested
 var GOAL_LAYOUTS = ['bar', 'corner', 'bottom'];   // bar = today's normal banner; the others draw a scene
-var SCENE_HOLD = 12;           // scene stays 12 s, the event line goes at 10 s (hold - 2)
+var SCENE_HOLD = 19;           // scene stays 19 s, the event line goes at 17 s (hold - 2)
+var DEFAULT_SOUND = 'soft';    // every football notice has a sound unless another one is chosen
 var SCENE_KINDS = { goal: 1, against: 1, varNo: 1, var: 1, cardY: 1, cardR: 1, penalty: 1, penMiss: 1, sub: 1, start: 1, half: 1, end: 1, score: 1 };
+// With a drawn layout these show the scoreboard; every other event shows the card of one player or club, in the same box.
+var BOARD_KINDS = { goal: 1, against: 1, half: 1, end: 1, score: 1 };
+// Sports this Shard supports: football only (every watch, provider path and crest URL is soccer).
+var SPORTS = { soccer: 1 };
 var MAX_CLUBS = 3, MAX_COMPS = 8;
 var E = {
     ball: String.fromCharCode(0x26BD),
@@ -83,14 +89,14 @@ var DEFAULTS = {
 };
 var TXT = {
     en: {
-        goal: 'GOAL', against: 'Goal for ', cardY: 'Yellow card', cardR: 'Red card', sub: 'Substitution',
+        goal: 'GOAL', scored: 'Goal scored', conceded: 'Goal conceded', byPen: ' (penalty)', cardY: 'Yellow card', cardR: 'Red card', sub: 'Substitution',
         varNo: 'Goal disallowed', penalty: 'Penalty awarded', penMiss: 'Penalty missed', start: 'Kick-off', half: 'Half-time', end: 'Full time',
         test: 'Test', team: 'Team', soon: TITLE_PRE,
         today: 'today', tomorrow: 'tomorrow'
     },
     pt: {
-        goal: 'GOLO', against: 'Golo do ', cardY: 'Cart\u00E3o amarelo', cardR: 'Cart\u00E3o vermelho',
-        sub: 'Substitui\u00E7\u00E3o', varNo: 'Golo anulado', penalty: 'Penalty marcado', penMiss: 'Penalty falhado', start: 'Come\u00E7ou o jogo', half: 'Intervalo',
+        goal: 'GOLO', scored: 'Golo marcado', conceded: 'Golo sofrido', byPen: ' de pen\u00E1lti', cardY: 'Cart\u00E3o amarelo', cardR: 'Cart\u00E3o vermelho',
+        sub: 'Substitui\u00E7\u00E3o', varNo: 'Golo anulado', penalty: 'Pen\u00E1lti assinalado', penMiss: 'Pen\u00E1lti falhado', start: 'Come\u00E7ou o jogo', half: 'Intervalo',
         end: 'Fim do jogo', test: 'Teste', team: 'Equipa', soon: TITLE_PRE,
         today: 'hoje', tomorrow: 'amanh\u00E3'
     }
@@ -99,28 +105,108 @@ var TXT = {
 // What the match looks like for a layout: a pure function, nothing is sent. The Notification Center knows nothing of this;
 // the Shard turns the event into generic fields (two sides, a centre text, a label and its colour). ES5 only.
 var VIEW_EVENTS = {
-    goal: ['GOLO!', '16a34a'], against: ['GOLO SOFRIDO', 'c8102e'], varNo: ['GOLO ANULADO', 'c8102e'],
+    goal: ['GOLO', '16a34a'], against: ['GOLO', '16a34a'], varNo: ['GOLO ANULADO', 'c8102e'],
     cardY: ['CART\u00C3O AMARELO', 'f5c400'], cardR: ['CART\u00C3O VERMELHO', 'c8102e'],
     penalty: ['PENALTI', 'f5c400'], penMiss: ['PENALTI FALHADO', 'c8102e'], sub: ['SUBSTITUI\u00C7\u00C3O', '1b6dd8'],
     start: ['IN\u00CDCIO', '16a34a'], half: ['INTERVALO', '1b6dd8'], end: ['FIM', '6b7280'], score: ['RESULTADO', '1b6dd8']   // score = fallback label for an unknown event
 };
-var LEAGUE_LOGOS = { 'por.1': '14' };   // ESPN league slug -> id of its logo (loaded at run time, never stored)
+// The club colour that can be seen on the navy card: the main one, or the second when the main one is nearly black; '' = unknown.
+function clubColour(t) {
+    var list = [t.color, t.alt], i, c, n;
+    for (i = 0; i < list.length; i++) {
+        c = viewColour(list[i]); n = parseInt(c, 16);
+        if (c && Math.max((n >> 16) & 255, (n >> 8) & 255, n & 255) >= 80) { return c; }
+    }
+    return '';
+}
+var LEAGUE_LOGOS = { 'por.1': '14', 'eng.1': '23', 'eng.2': '24', 'eng.fa': '40', 'eng.league_cup': '41', 'esp.1': '15', 'esp.2': '107',
+    'esp.copa_del_rey': '80', 'ita.1': '12', 'ita.2': '99', 'ita.coppa_italia': '2192', 'ger.1': '10', 'ger.2': '97', 'ger.dfb_pokal': '2061', 'fra.1': '9',
+    'fra.2': '96', 'fra.coupe_de_france': '182', 'ned.1': '11', 'uefa.champions': '2', 'uefa.europa': '2310', 'uefa.europa.conf': '20296' };
+var INTRO_SECONDS = 2;         // the separator: the competition logo large, shrinking to its place, before the notice   // ESPN league slug -> id of its logo (loaded at run time, never stored)
 function viewColour(c) { c = String(c == null ? '' : c).replace(/^#/, '').toLowerCase(); return /^[0-9a-f]{6}$/.test(c) ? c : ''; }
 function viewShort(t) { var s = String(t.short || '').replace(/\s/g, '').slice(0, 4); return s || String(t.name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase(); }
 // `logoFor(id)` gives the address of a club emblem (or ''); `ex` is the event: { minute, side: 'home'|'away', league }.
 function matchView(m, kind, ex, logoFor) {
     ex = ex || {}; m = m || {};
     var ev = VIEW_EVENTS[kind] || VIEW_EVENTS.score, home = m.home || {}, away = m.away || {}, league = String(ex.league || m.league || '');
-    function side(t) { return { name: String(t.name || '').slice(0, 24), short: viewShort(t), value: String(t.score == null ? 0 : t.score).slice(0, 3), color: viewColour(t.color),
-        logo: typeof logoFor === 'function' ? String(logoFor(t.id) || '') : '' }; }
+    var stats = m.stats || { home: {}, away: {} };
+    function side(t, s) { return { name: String(t.name || '').slice(0, 24), short: viewShort(t), value: String(t.score == null ? 0 : t.score).slice(0, 3), color: clubColour(t),
+        logo: typeof logoFor === 'function' ? String(logoFor(t.id) || '') : '',
+        shots: s.shots, fouls: s.fouls, possession: s.possession }; }
+    // Every goal is just a goal, with the team that scored; which side it was is shown by the mark on that side.
+    var label = ev[0];
+    if (kind === 'goal' || kind === 'against') {
+        var scored = ex.side === 'away' ? away : (ex.side === 'home' ? home : null);
+        var who = String((scored && (scored.short || scored.name)) || ex.team || '').replace(/^\s+|\s+$/g, '');
+        if (who && who !== '?') { label = ('GOLO ' + who.toUpperCase()).slice(0, 32); }
+    }
     return {
-        left: side(home), right: side(away),
+        left: side(home, stats.home), right: side(away, stats.away),
         center: String(ex.minute != null && ex.minute !== '' ? ex.minute : (m.clock || '')).slice(0, 8),   // the time of the event, fixed: nobody counts it afterwards
-        label: ev[0], labelColor: ev[1], kind: kind,
+        label: label, labelColor: ev[1], kind: kind,
         highlight: ex.side === 'away' ? 'right' : (ex.side === 'home' ? 'left' : ''),
         competition: { name: String(m.competition || '').slice(0, 24), logo: LEAGUE_LOGOS.hasOwnProperty(league) ? 'https://a.espncdn.com/i/leaguelogos/soccer/500/' + LEAGUE_LOGOS[league] + '.png' : '' }
     };
 }
+// Replace groups for match events: events of the same group replace one another on the hub,
+// events of a different group do not (a card must not cover the goal scene).
+var EVENT_GROUPS = { goal: 'goal', against: 'goal', score: 'goal', cardY: 'card', cardR: 'card',
+    var: 'var', varNo: 'var', penalty: 'pen', penMiss: 'pen', sub: 'sub',
+    start: 'state', half: 'state', end: 'state' };
+function eventGroup(kind) { return EVENT_GROUPS[kind] || 'goal'; }
+// Key handed to scenes.build(): 'm-' is added by keyOf() there, which keeps at most 38
+// characters, so the club part is cut first and club + '-' + group always fits in those 38.
+function eventSceneKey(key, kind) {
+    var group = eventGroup(kind);
+    var club = String(key == null ? '' : key).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim() || 'match';
+    var room = 38 - group.length - 1;
+    if (room < 1) { room = 1; }
+    return club.slice(0, room) + '-' + group;
+}
+// Final replace key of an event: keyOf() in shared/scenes.js, so the plain path (no scene)
+// sends through opts.replace exactly the key the scene builder produces.
+function eventReplaceKey(key, kind) {
+    return scenes.keyOf(eventSceneKey(key, kind));
+}
+
+// Map internal kind to short English category name for fine-grained categories.
+var KIND_TO_CAT = {
+    goal: 'goal', against: 'goal', cardY: 'yellow', cardR: 'red',
+    sub: 'sub', var: 'var', varNo: 'var', penalty: 'penalty', penMiss: 'miss',
+    start: 'start', half: 'half', end: 'end'
+};
+// Build fine-grained category: <type>-<clubId> (max 24 chars, a-z 0-9 _ - only).
+function eventCategory(kind, clubId) {
+    var cat = KIND_TO_CAT[kind] || 'sport';
+    var cid = String(clubId || '').replace(/[^a-z0-9_-]/gi, '');
+    var out = cat + '-' + cid;
+    if (out.length > 24) { out = out.slice(0, 24); }
+    return out;
+}
+
+// Portuguese names for painel tipos.
+var KIND_TO_PT = {
+    goal: 'Golo', cardY: 'Cart\u00E3o amarelo', cardR: 'Cart\u00E3o vermelho',
+    sub: 'Substitui\u00E7\u00E3o', var: 'VAR (golo anulado)', varNo: 'Golo anulado', penalty: 'Pen\u00E1lti assinalado', penMiss: 'Pen\u00E1lti falhado',
+    start: 'In\u00EDcio', half: 'Intervalo', end: 'Fim', reminder: 'Pr\u00F3ximo jogo'
+};
+// Test kinds accepted by POST /api/test.
+var TEST_KINDS = { goal: 1, against: 1, cardY: 1, cardR: 1, sub: 1, var: 1, varNo: 1, penalty: 1, penMiss: 1, start: 1, half: 1, end: 1, next: 1, card: 1 };
+// Config fields accepted by POST /api/config (for painel definicoes).
+var CONFIG_FIELDS = {
+    lang: { tipo: 'escolha', valores: [['en', 'English'], ['pt', 'Portugu\u00EAs']] },
+    'football.provider': { tipo: 'escolha', valores: [['espn', 'ESPN (public scoreboard, no key)'], ['apifootball', 'API-Football (your key, 100 requests/day)']] },
+    'football.goalSeconds': { tipo: 'escolha', valores: [[0, 'Predefinido'], [5, '5 s'], [10, '10 s'], [15, '15 s'], [20, '20 s'], [30, '30 s'], [60, '60 s']] },
+    'football.goalLayout': { tipo: 'escolha', valores: [['bar', 'Banner (hoje)'], ['corner', 'Canto'], ['bottom', 'Barra em baixo']] },
+    'football.sound': { tipo: 'escolha', valores: [] }, // filled dynamically from core.sounds()
+    'football.mode': { tipo: 'escolha', valores: [] }, // filled dynamically from core.modes()
+    'football.volume': { tipo: 'escolha', valores: [[0, 'Predefinido'], [10, '10%'], [20, '20%'], [30, '30%'], [40, '40%'], [50, '50%'], [60, '60%'], [70, '70%'], [80, '80%'], [90, '90%'], [100, '100%']] },
+    'football.nextGame.enabled': { tipo: 'booleano' },
+    'football.nextGame.minutes': { tipo: 'escolha', valores: [[5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], [60, '60 min'], [90, '90 min'], [120, '120 min']] }
+};
+// Alert types per club (for painel assuntos tipos).
+var ALERT_TYPES = ['goal', 'cardY', 'cardR', 'sub', 'var', 'penalty', 'penMiss', 'start', 'half', 'end'];
+
 module.exports = function (ctx) {
     // Shown next to the panel title. Read once from the manifest so it cannot drift from the bundle.
     var VERSION = '';
@@ -173,9 +259,9 @@ module.exports = function (ctx) {
         getJson: getJson, clean: clean, byId: byId, COMPS: COMPS,
         getKey: function () { var k = rawCfg().keys || {}; return k.apifootball || ''; }
     });
-    // Pure ES5 scene builder: it never sends anything and holds no state. Only used when the hub
-    // advertises the feature; an invalid scene is dropped and the normal banner goes out instead.
-    var scenes = require('./shared/scenes');
+    // Pure ES5 scene builder (required at the top of the module): it never sends anything and
+    // holds no state. Only used when the hub advertises the feature; an invalid scene is
+    // dropped and the normal banner goes out instead.
     // Thin local names keep the polling code below readable and make the move behaviour-neutral.
     function espnTeams(s, l, cb) { return espn.espnTeams(s, l, cb); }
     function compEvents(p, cb) { return espn.compEvents(p, cb); }
@@ -191,6 +277,7 @@ module.exports = function (ctx) {
     function afTeams(l, cb) { return afApi.afTeams(l, cb); }
 
     // One banner per event, even when both clubs of the match are followed.
+    var ledger = {};               // per watch: goals told by the events before the score moved, and by the score before the events
     function once(key) {
         var now = Date.now();
         if (seenEvent[key] && now - seenEvent[key] < 600000) { return false; }
@@ -222,15 +309,13 @@ module.exports = function (ctx) {
         // The scorer is the most useful piece of a goal banner: put it in the message and, when
         // known, in the title too (the NC title limit is 40 characters).
         if (ex.player) { msg = ex.player + (ex.minute ? ' (' + ex.minute + ')' : '') + ' \u00B7 ' + line; }
-        if (kind === 'goal') {
-            title = E.ball + ' ' + t.goal + ' ' + w.name.toUpperCase() + '!';
+        if (kind === 'goal' || kind === 'against') {
+            // One kind of goal notice: the team that scored in the title; scored / conceded / penalty only in the text.
+            var scorerTeam = kind === 'goal' ? w.name : String(ex.team || '');
+            title = E.ball + ' ' + t.goal + (scorerTeam ? ' ' + scorerTeam.toUpperCase() : '') + '!';
             if (ex.player) { title += ' ' + clean(ex.player, 16); }
+            msg = (kind === 'goal' ? t.scored : t.conceded) + (ex.pen ? t.byPen : '') + ' \u00B7 ' + msg;
             level = 'ok';
-        }
-        else if (kind === 'against') {
-            title = t.against + (ex.team || '?');
-            if (ex.player) { title += ' ' + clean(ex.player, 16); }
-            level = 'warn'; icon = E.net;
         }
         else if (kind === 'cardY') { title = t.cardY + (ex.team ? ' \u00B7 ' + ex.team : ''); level = 'warn'; icon = E.yellow; }
         else if (kind === 'cardR') { title = t.cardR + (ex.team ? ' \u00B7 ' + ex.team : ''); level = 'alert'; icon = E.red; }
@@ -253,21 +338,35 @@ module.exports = function (ctx) {
         // A match event can be drawn as a scene when the hub offers it and the user picked a
         // layout. The Shard still builds the ordinary notification: it is the fallback if the hub
         // is old, refuses the scene, or the scene cannot be built from this match.
-        var sc = null;
-        if (core.hasScene() && w.goalLayout && w.goalLayout !== 'bar' && w.mode !== 'ticker' && SCENE_KINDS[kind]) {
+        // The replace key carries the event group ('m-<club>-<group>'), so only events of the
+        // same group replace one another; the plain path below sends the same key.
+        var evReplace = eventReplaceKey(w.key, kind), sc = null;
+        var layout = (w.layouts && w.layouts[kind]) || w.goalLayout;
+        var drawn = !!(layout && layout !== 'bar'), evMode = drawn && !BOARD_KINDS[kind] ? 'ticker' : w.mode;
+        if (core.hasScene() && drawn && w.mode !== 'ticker' && SCENE_KINDS[kind]) {
             var vw = matchView(m, kind === 'var' ? 'varNo' : kind, ex, function (id) {
                 return logoFor(w.kind, w.provider, w.sport, id);
             });
-            sc = scenes.build(vw, { layout: w.goalLayout, hold: SCENE_HOLD, key: w.key });
+            vw.scorer = (ex.player || '') + (ex.pen ? (ex.player ? ' (pen.)' : 'de pen\u00E1lti') : '');
+            if (!BOARD_KINDS[kind]) {
+                var own = ex.side === 'away' ? m.away : (ex.side === 'home' ? m.home : null);
+                vw.card = { player: ex.player || '', team: own ? own.name : (ex.team || ''), side: ex.side || '',
+                    mark: kind === 'cardY' ? 'f5c400' : (kind === 'cardR' ? 'c8102e' : '') };
+            }
+            sc = scenes.build(vw, { layout: layout, hold: SCENE_HOLD, key: eventSceneKey(w.key, kind), intro: core.hasIntro() ? INTRO_SECONDS : 0 });
             if (!sc.ok) { addLog('sport', 'scene', 'scene not sent: ' + sc.error); sc = null; }
         }
+        // category: fine-grained <type>-<clubId>
+        var cat = eventCategory(kind, w.teamId);
+        var modeToSend = w.mode || evMode;   // the user's choice wins; without one, drawn events keep the ticker
         sendAnnouncement(kind, w, title, msg, level, icon, s, {
-            category: (kind === 'goal' || kind === 'against') ? 'goal' : 'sport',
+            category: cat,
             // The chosen sound name (or '' = hub default). Legacy boolean true was migrated to 'soft'.
-            sound: w.sound || '',
+            sound: w.sound || DEFAULT_SOUND,
             group: false,
-            mode: w.mode,
+            mode: modeToSend,
             scene: sc,
+            replace: evReplace,
             ttl: sc ? sc.body.ttl : 0,
             image: img,
             image2: img2,
@@ -366,6 +465,8 @@ module.exports = function (ctx) {
         });
         o.football.goalSeconds = clamp(f.goalSeconds, 0, 60, d.football.goalSeconds);
         o.football.goalLayout = GOAL_LAYOUTS.indexOf(f.goalLayout) >= 0 ? f.goalLayout : d.football.goalLayout;
+        o.football.layouts = {};   // drawing chosen per kind of event; a kind without one uses goalLayout
+        Object.keys(SCENE_KINDS).forEach(function (k) { if (f.layouts && GOAL_LAYOUTS.indexOf(f.layouts[k]) >= 0) { o.football.layouts[k] = f.layouts[k]; } });
         o.football.sound = normSound(f.sound);
         o.football.mode = normMode(f.mode, d.football.mode);
         o.football.volume = clamp(f.volume, 0, 100, d.football.volume);
@@ -396,6 +497,20 @@ module.exports = function (ctx) {
         for (i = 0; i < keys.length; i++) { if (raw[keys[i]] !== undefined) { o[keys[i]] = raw[keys[i]]; } }
         return o;
     }
+    // The clean, copyable configuration for the panel's Backup card (GET /api/config): only the
+    // settings themselves, from the normalised cfg() - no version, providers/comps/leagues lists,
+    // modes/sounds, scene flag or hasKey flag, and never the API key itself (cfg() reads no secret;
+    // the stored key stays in rawCfg().keys, which this never touches). defaultCfg() is the same
+    // clean shape with the initial values, so Reset can POST it through the validated
+    // POST /api/config route, as the EPG shard does; a body without apiKey leaves the key saved.
+    function exportCfg() {
+        var o = cfg();
+        return { lang: o.lang, modules: o.modules, football: o.football, sim: o.sim };
+    }
+    function defaultCfg() {
+        var d = JSON.parse(JSON.stringify(DEFAULTS));
+        return { lang: d.lang, modules: d.modules, football: d.football, sim: d.sim };
+    }
     // Public, read-only view of the last known state. Only status lines and match baselines:
     // event dedupe keys, ctx.config, the API key and the saved history of other modules stay out.
     function publicLast() {
@@ -420,6 +535,7 @@ module.exports = function (ctx) {
                 sound: c.football.sound,
                 mode: c.football.mode, lang: c.lang, volume: c.football.volume,
                 goalLayout: c.football.goalLayout,
+                layouts: c.football.layouts,
                 logo: logoFor('club', c.football.provider, 'soccer', cl.id)
             });
         }
@@ -491,7 +607,7 @@ module.exports = function (ctx) {
         persistNextWarned();
         var msg = g.home + ' \u00D7 ' + g.away + ' \u00B7 ' + g.line;
         banner(TITLE_PRE, msg, 'info', E.whistle, w.goalSeconds,
-            { category: 'reminder', sound: w.sound || '', group: false, mode: w.mode, image: w.logo || '', volume: w.volume });
+            { category: 'reminder-' + w.teamId, sound: w.sound || DEFAULT_SOUND, group: false, mode: w.mode, image: w.logo || '', volume: w.volume });
         addLog('sport', 'next', msg);
     }
     function checkNext(ws) {
@@ -530,14 +646,14 @@ module.exports = function (ctx) {
     function evKey(ev) {
         return (ev.kind || '') + '|' + (ev.teamId || '') + '|' + (ev.minute || '') + '|' + clean(ev.player || '', 30).toLowerCase();
     }
-    function announceEvent(ev, w, m) {
+    function announceEvent(ev, w, m, quiet) {
         var side = ev.teamId === m.home.id ? m.home : m.away;
         var mine = ev.teamId === w.teamId;
         var team = mine ? w.name : side.short;
         // `side` is the side of the match that produced the event (home/away), used by the scene
         // to pulse that strip and crest; it is not the same as "my club".
-        var ex = { player: ev.player, minute: ev.minute, detail: ev.detail, team: team, at: ev.at,
-            side: ev.teamId === m.home.id ? 'home' : 'away', league: m.league };
+        var ex = { player: ev.player, pen: !!ev.pen, minute: ev.minute, detail: ev.detail, team: team, at: ev.at,
+            side: ev.teamId === m.home.id ? 'home' : 'away', league: m.league, quiet: !!quiet };
         if (ev.kind === 'goal') {
             if (!once('ev|' + m.id + '|' + evKey(ev))) { return; }
             announce(mine ? 'goal' : 'against', w, m, ex); return;
@@ -594,25 +710,29 @@ module.exports = function (ctx) {
         }
         // Two goals between polls: announce every new one, not just the first. The baseline is
         // already advanced above, so anything not announced here would be lost for good.
-        for (i = 0; i < goals.length; i++) {
-            ev = goals[i];
-            if (w.alerts.goal) { announceEvent(ev, w, m); }
+        // The score and the goal events arrive at different times: each goal is told once, by whichever comes first.
+        var led = ledger[w.key] || (ledger[w.key] = { byScore: 0, byEvent: 0 });
+        var late = Math.min(led.byScore, goals.length), ourUp = Math.max(0, us.score - prev.our), theirUp = Math.max(0, them.score - prev.opp);
+        led.byScore -= late;
+        led.byEvent += goals.length - late;
+        // A goal already told from the scoreboard: when its details bring the scorer, say it again.
+        for (i = 0; i < late; i++) {
+            if (w.alerts.goal && goals[i].player) { announceEvent(goals[i], w, m, true); }
         }
-        if (!goals.length && us.score > prev.our && w.alerts.goal && once('st|' + m.id + '|goal')) {
-            // The scoreboard changed before the event details arrived: reuse a goal with a scorer
-            // from the summary if one is already known, so the banner still says who scored.
-            var sg = null, si;
-            for (si = 0; si < m.events.length; si++) {
-                if (m.events[si].kind === 'goal' && m.events[si].player) { sg = m.events[si]; break; }
-            }
-            announce('goal', w, m, sg ? { player: sg.player, minute: sg.minute } : {});
-        } else if (!goals.length && them.score > prev.opp && w.alerts.goal && once('st|' + m.id + '|against')) {
-            var so = null, sj;
-            for (sj = 0; sj < m.events.length; sj++) {
-                if (m.events[sj].kind === 'goal' && m.events[sj].player) { so = m.events[sj]; break; }
-            }
-            announce('against', w, m, { team: them.short, player: so ? so.player : '', minute: so ? so.minute : '' });
+        for (i = late; i < goals.length; i++) {
+            if (w.alerts.goal) { announceEvent(goals[i], w, m); }
         }
+        var told = Math.min(led.byEvent, ourUp + theirUp), rest = ourUp + theirUp - told;
+        led.byEvent -= told;
+        if (rest > 0) {
+            // The scoreboard moved before the event details arrived: say the score, without guessing the scorer.
+            led.byScore += rest;
+            var scoreKey = 'st|' + m.id + '|goal|' + m.home.score + '-' + m.away.score;
+            var ourSide = us === m.home ? 'home' : 'away', theirSide = us === m.home ? 'away' : 'home';
+            if (w.alerts.goal && ourUp && once(scoreKey)) { announce('goal', w, m, { team: w.name, side: ourSide, league: m.league }); }
+            else if (w.alerts.goal && theirUp && once(scoreKey)) { announce('against', w, m, { team: them.short, side: theirSide, league: m.league }); }
+        }
+        if (us.score < prev.our || them.score < prev.opp) { led.byScore = 0; led.byEvent = 0; }
         if ((us.score < prev.our || them.score < prev.opp) && w.alerts.varNo && once('st|' + m.id + '|var')) {
             announce('var', w, m);
         }
@@ -671,6 +791,7 @@ module.exports = function (ctx) {
                     }
                     if (!found) { watchStatus[w.key] = { line: '', state: '', at: Date.now(), error: '' }; continue; }
                     m = found.m; raw = found.raw;
+                    if (usedComp) { m.league = usedComp; }      // for the competition logo
                     // Hard guard: only a match with one of my teams may ever reach the screen.
                     if (m.home.id !== w.teamId && m.away.id !== w.teamId) { continue; }
                     withSummary(sportPath(w, usedComp), raw, m, (function (mm, ww) {
@@ -706,16 +827,60 @@ module.exports = function (ctx) {
             return afGet('/fixtures?live=all', function (err, list) {
                 if (err) { return done(err, 0); }
                 var any = false;
+                var pending = 0;
                 for (i = 0; i < clubs.length; i++) {
                     var f = null, j;
                     for (j = 0; j < (list || []).length && !f; j++) {
                         if (String(list[j].teams.home.id) === clubs[i].teamId || String(list[j].teams.away.id) === clubs[i].teamId) { f = list[j]; }
                     }
-                    if (f) { any = true; analyse(afNorm(f), clubs[i]); }
-                    else { watchStatus[clubs[i].key] = { line: '', state: '', at: now, error: '' }; }
+                    if (f) {
+                        any = true;
+                        analyse(afNorm(f), clubs[i]);
+                    } else {
+                        // Match not in live list: check if we were tracking it and it was live.
+                        // If so, fetch the fixture directly to see if it ended (FT/AET/PEN/etc.).
+                        var w = clubs[i];
+                        var lastKey = null, lastMatch = null;
+                        for (var lk in last) {
+                            if (last.hasOwnProperty(lk) && lk.indexOf(w.key + '|') === 0) {
+                                lastKey = lk;
+                                lastMatch = last[lk];
+                                break;
+                            }
+                        }
+                        if (lastMatch && lastMatch.state === 'in') {
+                            // Extract fixture id from lastKey (format: "club:2250|af-12345")
+                            var fixtureId = lastKey.split('|')[1];
+                            if (fixtureId && fixtureId.indexOf('af-') === 0) {
+                                var numId = fixtureId.slice(3);
+                                pending++;
+                                afGet('/fixtures?id=' + numId, (function (ww) {
+                                    return function (err, flist) {
+                                        pending--;
+                                        if (!err && flist && flist[0]) {
+                                            var mm = afNorm(flist[0]);
+                                            if (mm.state === 'post') {
+                                                analyse(mm, ww);
+                                            }
+                                        }
+                                        // Always clear watch status for missing match
+                                        watchStatus[ww.key] = { line: '', state: '', at: now, error: '' };
+                                        if (pending === 0) {
+                                            af.live = any;
+                                            done(null, any ? 100000 : 120000);
+                                        }
+                                    };
+                                })(w));
+                                continue; // wait for async fetch
+                            }
+                        }
+                        watchStatus[w.key] = { line: '', state: '', at: now, error: '' };
+                    }
                 }
-                af.live = any;
-                done(null, any ? 100000 : 120000);
+                if (pending === 0) {
+                    af.live = any;
+                    done(null, any ? 100000 : 120000);
+                }
             });
         }
         // Nothing live: ask each club for its next fixture, at most once every two hours per club.
@@ -839,6 +1004,82 @@ module.exports = function (ctx) {
         });
     }
 
+    // ---- painel helper --------------------------------------------------------------------------------------------------------
+    function buildPainel(c, coreSounds, coreModes) {
+        var t = TXT[c.lang];
+        var assuntos = [];
+        for (var i = 0; i < c.football.clubs.length; i++) {
+            var cl = c.football.clubs[i];
+            var tipos = [];
+            var alerts = cl.alerts || c.football.alerts;
+            for (var j = 0; j < ALERT_TYPES.length; j++) {
+                var kind = ALERT_TYPES[j];
+                var ligado = false;
+                if (kind === 'against') {
+                    ligado = !!alerts.goal;   // opponent goals follow the goal switch
+                } else if (kind === 'cardY' || kind === 'cardR') {
+                    ligado = !!alerts.card;
+                } else if (kind === 'var') {
+                    ligado = !!alerts.varNo;
+                } else {
+                    ligado = !!alerts[kind];
+                }
+                tipos.push({
+                        categoria: eventCategory(kind, cl.id),
+                        nome: KIND_TO_PT[kind] || kind,
+                        teste: TEST_KINDS[kind] ? kind : 'goal',
+                        ligado: ligado
+                });
+            }
+            // reminder is global per club (nextGame), not in alerts
+            tipos.push({
+                    categoria: 'reminder-' + cl.id,
+                    nome: KIND_TO_PT.reminder,
+                    teste: 'next',
+                    ligado: !!c.football.nextGame.enabled
+            });
+            assuntos.push({
+                id: 'clube-' + cl.id,
+                nome: cl.name,
+                imagem: logoFor('club', c.football.provider, 'soccer', cl.id),
+                tipos: tipos
+            });
+        }
+        var definicoes = [];
+        // lang
+        var langField = CONFIG_FIELDS.lang;
+        definicoes.push({ id: 'lang', nome: 'Idioma', tipo: langField.tipo, valores: langField.valores, valor: c.lang });
+        // football.provider
+        var provField = CONFIG_FIELDS['football.provider'];
+        definicoes.push({ id: 'football.provider', nome: 'Fonte', tipo: provField.tipo, valores: provField.valores, valor: c.football.provider });
+        // football.goalSeconds
+        var gsField = CONFIG_FIELDS['football.goalSeconds'];
+        definicoes.push({ id: 'football.goalSeconds', nome: 'Dura\u00E7\u00E3o do golo', tipo: gsField.tipo, valores: gsField.valores, valor: c.football.goalSeconds });
+        // football.goalLayout
+        var glField = CONFIG_FIELDS['football.goalLayout'];
+        definicoes.push({ id: 'football.goalLayout', nome: 'Desenho do golo', tipo: glField.tipo, valores: glField.valores, valor: c.football.goalLayout });
+        // football.sound (dynamic from core)
+        var soundField = CONFIG_FIELDS['football.sound'];
+        var soundVals = [['', 'Predefinido (' + DEFAULT_SOUND + ')']].concat(coreSounds.map(function (s) { return [s, s]; }));
+        definicoes.push({ id: 'football.sound', nome: 'Som', tipo: 'escolha', valores: soundVals, valor: c.football.sound || '' });
+        // football.mode (dynamic from core)
+        var modeField = CONFIG_FIELDS['football.mode'];
+        var modeVals = [['', 'Predefinido']].concat(coreModes.map(function (m) { return [m, m]; }));
+        definicoes.push({ id: 'football.mode', nome: 'Forma', tipo: 'escolha', valores: modeVals, valor: c.football.mode || '' });
+        // football.volume
+        var volField = CONFIG_FIELDS['football.volume'];
+        definicoes.push({ id: 'football.volume', nome: 'Volume', tipo: volField.tipo, valores: volField.valores, valor: c.football.volume });
+        // football.nextGame.enabled
+        var ngEnField = CONFIG_FIELDS['football.nextGame.enabled'];
+        definicoes.push({ id: 'football.nextGame.enabled', nome: 'Aviso pr\u00F3ximo jogo', tipo: ngEnField.tipo, valores: [[true, 'Sim'], [false, 'N\u00E3o']], valor: c.football.nextGame.enabled });
+        // football.nextGame.minutes
+        var ngMinField = CONFIG_FIELDS['football.nextGame.minutes'];
+        definicoes.push({ id: 'football.nextGame.minutes', nome: 'Minutos antes', tipo: ngMinField.tipo, valores: ngMinField.valores, valor: c.football.nextGame.minutes });
+        // avancado
+        var avancado = '/plugins/match-alerts/ui.html';
+        return { assuntos: assuntos, definicoes: definicoes, avancado: avancado };
+    }
+
     return {
         start: function () {
             core.start();
@@ -891,7 +1132,7 @@ module.exports = function (ctx) {
             if (sub === 'state' && req.method === 'GET') {
                 expireLines();
                 sendJson(res, 200, { config: stateCfg(), status: status, watches: watchStatus, next: nextList(),
-                    lastSent: core.lastSent(),
+                    lastSent: core.lastSent(), lastNotify: core.lastNotify(),
                     notify: { queued: core.queued(), sentMinute: core.sentMinute() }, health: core.health(), log: core.log() });
                 return true;
             }
@@ -908,6 +1149,13 @@ module.exports = function (ctx) {
                 });
                 return true;
             }
+            // Painel endpoint (GET /api/painel): no keys/tokens, describes assuntos, definicoes, avancado.
+            if (sub === 'painel' && req.method === 'GET') {
+                var c = cfg();
+                var painel = buildPainel(c, core.sounds(), core.modes());
+                sendPublicJson(res, 200, painel);
+                return true;
+            }
             if (sub === 'teams' && (req.method === 'GET' || req.method === 'POST')) {
                 var p = {}, parts = qs.split('&'), i, kv;
                 for (i = 0; i < parts.length; i++) {
@@ -917,6 +1165,7 @@ module.exports = function (ctx) {
                 var answer = function () {
                     var sport = p.sport || 'soccer', league = p.league || 'por.1';
                     var prov = p.provider || cfg().football.provider;
+                    if (!SPORTS.hasOwnProperty(sport)) { sendJson(res, 400, { error: 'unknown sport' }); return; }
                     teams(sport, league, prov, function (err, list) {
                         sendJson(res, err ? 502 : 200, err ? { error: String(err) } : { teams: list });
                     });
@@ -952,6 +1201,10 @@ module.exports = function (ctx) {
                 });
                 return true;
             }
+            if (sub === 'config' && req.method === 'GET') {
+                sendJson(res, 200, { config: exportCfg(), defaults: defaultCfg() });
+                return true;
+            }
             if (sub === 'config' && req.method === 'POST') {
                 readBody(req, function (raw) {
                     var b = {}, store = rawCfg(), c = cfg();
@@ -960,7 +1213,7 @@ module.exports = function (ctx) {
                         clubs: JSON.stringify(c.football.clubs), prov: c.football.provider
                     };
                     try { b = JSON.parse(raw); } catch (e) { return sendJson(res, 400, { error: 'invalid JSON' }); }
-                    b = b || {};
+                    if (!b || typeof b !== 'object' || Array.isArray(b)) { return sendJson(res, 400, { error: 'expected an object' }); }
                     // Wrong types must be refused instead of silently clamped to a default.
                     var numeric = [
                         ['football', 'goalSeconds'], ['football', 'volume']
@@ -987,6 +1240,13 @@ module.exports = function (ctx) {
                         for (i = 0; i < f.clubs.length; i++) {
                             cl = normClub(f.clubs[i], c.lang);
                             if (!cl) { return sendJson(res, 400, { error: 'bad club' }); }
+                            // A club being added now, with no per-club alerts of its own, starts
+                            // with goals only. Clubs already saved keep their alerts exactly as
+                            // they are (explicit switches included); normClub validation is unchanged.
+                            if (!cl.alerts && !byId(c.football.clubs, cl.id)) {
+                                cl.alerts = {};
+                                Object.keys(DEFAULTS.football.alerts).forEach(function (k) { cl.alerts[k] = (k === 'goal'); });
+                            }
                             if (!byId(list, cl.id)) { list.push(cl); }
                         }
                         c.football.clubs = list;
@@ -998,6 +1258,12 @@ module.exports = function (ctx) {
                     if (f.goalLayout !== undefined) {
                         if (GOAL_LAYOUTS.indexOf(f.goalLayout) < 0) { return sendJson(res, 400, { error: 'unknown goal layout' }); }
                         c.football.goalLayout = f.goalLayout;
+                    }
+                    if (f.layouts !== undefined) {
+                        var lk = f.layouts && typeof f.layouts === 'object' ? Object.keys(f.layouts) : [];
+                        if (!f.layouts || typeof f.layouts !== 'object' || lk.some(function (k) { return !SCENE_KINDS[k] || GOAL_LAYOUTS.indexOf(f.layouts[k]) < 0; })) { return sendJson(res, 400, { error: 'unknown layout' }); }
+                        c.football.layouts = c.football.layouts || {};
+                        lk.forEach(function (k) { c.football.layouts[k] = f.layouts[k]; });
                     }
                     if (f.sound !== undefined) { c.football.sound = normSound(f.sound); }
                     if (f.mode !== undefined) { c.football.mode = normMode(f.mode, c.football.mode); }
@@ -1051,7 +1317,7 @@ module.exports = function (ctx) {
                     if (!cl) { return sendJson(res, 400, { error: 'unknown test club' }); }
                     var title = 'Golo! ' + cl.name, msg = cl.msg || ('Golo do ' + cl.name);
                     banner(title, msg, cl.level, '', 8, {
-                        category: 'goal', mode: c.football.mode, theme: 'sport', image: cl.logo, highlight: 'image', group: false
+                        category: 'goal-' + cl.id, sound: c.football.sound || DEFAULT_SOUND, mode: c.football.mode, theme: 'sport', image: cl.logo, highlight: 'image', group: false
                     });
                     addLog('test', 'goalSim', title + ' - ' + msg);
                     sendJson(res, 200, { ok: true, title: title, message: msg });
@@ -1071,7 +1337,7 @@ module.exports = function (ctx) {
                         var msg = ng ? (ng.home + ' \u00D7 ' + ng.away + ' \u00B7 ' + ng.line) :
                             (t.team + ' \u00D7 ' + t.test + ' \u00B7 ' + t.today + ' 20:30');
                         banner(title, msg, 'info', E.whistle, c.football.goalSeconds,
-                            { category: 'reminder', sound: c.football.sound || '', group: false, mode: c.football.mode,
+                            { category: 'reminder-' + (club ? club.id : ''), sound: c.football.sound || DEFAULT_SOUND, group: false, mode: c.football.mode,
                               image: logoFor('club', c.football.provider, 'soccer', club ? club.id : ''),
                               volume: c.football.volume });
                         addLog('test', 'next', msg);
@@ -1088,6 +1354,7 @@ module.exports = function (ctx) {
                         sound: c.football.sound,
                         mode: c.football.mode, lang: c.lang, volume: c.football.volume,
                         goalLayout: c.football.goalLayout,
+                        layouts: c.football.layouts,
                         logo: logoFor('club', c.football.provider, 'soccer', club ? club.id : '')
                     };
                     var known = { goal: 1, against: 1, cardY: 1, cardR: 1, sub: 1, var: 1, penalty: 1, penMiss: 1, start: 1, half: 1, end: 1 };
@@ -1112,3 +1379,7 @@ module.exports = function (ctx) {
 };
 
 module.exports.matchView = matchView;   // pure, used by the layouts and by the tests
+module.exports.eventGroup = eventGroup;
+module.exports.eventSceneKey = eventSceneKey;
+module.exports.eventReplaceKey = eventReplaceKey;
+module.exports.eventCategory = eventCategory;

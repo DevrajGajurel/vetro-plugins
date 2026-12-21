@@ -3,7 +3,8 @@
 //
 // cecspy prints:  HH:mm:ss.fff TX|RX <tid> [<len>] AA:BB:...   and the Shard adds  HH:mm:ss.fff SEND 0 [<len>] AA:...
 //  TX   bytes written by hdmicec-service to /dev/micom-cec: [frame length][frame]
-//  RX   bytes read by hdmicec-service: 0x80|n + a received frame of n bytes, or 0xE0|n + 0x99 <opcode> <status> = TX report
+//  RX   bytes read by hdmicec-service: 0x80+n + a received frame of n bytes (1-16, so 0x81-0x90), or 0xE0|n + a TX report:
+//       0x99 <opcode> <status> (01 = sent), or 0x9A <opcode> <status> when the frame's destination did not acknowledge it
 //  SEND a frame written by this Shard (same framing as TX)
 
 var LA = ['TV', 'Recorder 1', 'Recorder 2', 'Tuner 1', 'Playback 1', 'Audio system', 'Tuner 2', 'Tuner 3',
@@ -90,9 +91,10 @@ function parseLine(line) {
         if (bytes.length < 2 || bytes[0] !== bytes.length - 1) return { time: m[1], dir: kind === 'TX' ? 'out' : 'sent', raw: m[4], name: 'Raw' };
         e = frame(bytes.slice(1));
         e.dir = kind === 'TX' ? 'out' : 'sent';
-    } else if ((bytes[0] & 0xE0) === 0xE0 && bytes[1] === 0x99) {
-        e = { dir: 'status', op: bytes[2], name: 'TX report', info: (OPCODES[bytes[2]] || hex2(bytes[2])) + ': ' + (bytes[3] === 1 ? 'acked' : 'status ' + hex2(bytes[3])), hex: hexOf(bytes.slice(1)) };
-    } else if ((bytes[0] & 0xF0) === 0x80 && (bytes[0] & 0x0F) === bytes.length - 1) {
+    } else if ((bytes[0] & 0xE0) === 0xE0 && (bytes[1] === 0x99 || bytes[1] === 0x9A) && bytes.length >= 4) {
+        var result = bytes[1] === 0x9A ? 'not acknowledged' + (bytes[3] === 1 ? '' : ', status ' + hex2(bytes[3])) : bytes[3] === 1 ? 'acked' : 'status ' + hex2(bytes[3]);
+        e = { dir: 'status', op: bytes[2], name: 'TX report', info: (OPCODES[bytes[2]] || hex2(bytes[2])) + ': ' + result, hex: hexOf(bytes.slice(1)) };
+    } else if (bytes[0] >= 0x81 && bytes[0] <= 0x90 && bytes[0] - 0x80 === bytes.length - 1) {
         e = frame(bytes.slice(1));
         e.dir = 'in';
     } else {
