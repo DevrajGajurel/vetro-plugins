@@ -307,6 +307,14 @@ module.exports = function (ctx) {
             }, waitMs);
             retryTimers.push(timer);
         }
+        // The text banner takes the refused scene's place in the queue, so the rate limit and the ttl still apply.
+        function sendFallback(reason) {
+            done = true;
+            addLog('notify', 'error: ' + reason + ' (sending a text banner)');
+            item.text = item.fallback;
+            item.fallback = '';
+            requeueNotify(item);
+        }
         function answer(code, raw) {
             var j = null, wait, reason;
             try { j = JSON.parse(raw); } catch (e) { j = null; }
@@ -316,18 +324,13 @@ module.exports = function (ctx) {
                 reason = 'http ' + code + (j && j.error ? ': ' + j.error : (j && j.reason ? ': ' + j.reason : ''));
                 mark('error', reason, code);
                 // A refused scene (any 4xx but the rate limit) goes out once more as a text banner.
-                if (item.fallback && code >= 400 && code < 500 && code !== 429) {
-                    done = true;
-                    addLog('notify', 'error: ' + reason + ' (sending a text banner)');
-                    item.text = item.fallback;
-                    item.fallback = '';
-                    return bannerSend(item, tries);
-                }
+                if (item.fallback && code >= 400 && code < 500 && code !== 429) { return sendFallback(reason); }
                 return fail(reason, wait, code === 429);
             }
             if (j && j.status === 'failed') {
                 reason = j.reason || 'failed';
                 mark('failed', reason, code || 200);
+                if (item.fallback) { return sendFallback('Notification Center: ' + reason); }
                 return fail('Notification Center: ' + reason, NC_WAIT);
             }
             mark(j && j.status ? String(j.status) : 'shown', j && j.reason ? String(j.reason) : '', code || 200);
@@ -386,11 +389,14 @@ module.exports = function (ctx) {
     }
     // The only output of this Shard: one POST to the Notification Center.
     function enqueueNotify(body, lost, fallback) {
+        requeueNotify({ text: JSON.stringify(body), fallback: fallback ? JSON.stringify(fallback) : '', lost: lost, at: Date.now() });
+    }
+    function requeueNotify(item) {
         while (bannerQueue.length >= BANNER_QUEUE_MAX) {
             bannerQueue.shift();
             addLog('notify', 'queue full, oldest banner dropped');
         }
-        bannerQueue.push({ text: JSON.stringify(body), fallback: fallback ? JSON.stringify(fallback) : '', lost: lost, at: Date.now() });
+        bannerQueue.push(item);
         drain();
     }
     function bannerBody(title, message, opts) {
@@ -423,11 +429,11 @@ module.exports = function (ctx) {
         var m = cfg.alert.mode || '';
         return m === '' || m === 'glass' || m === 'overlay';
     }
-    function sceneTitle() { return lang() === 'en' ? 'Starting on TV' : 'A come\u00e7ar na TV'; }
+    function sceneTitle() { return lang() === 'en' ? 'Starting on TV' : 'A começar na TV'; }
     function sceneSummary(list) {
         var parts = [], i;
         for (i = 0; i < list.length; i++) {
-            parts.push(epgscene.cleanName(list[i].chName || list[i].ch) + ' \u00b7 ' + list[i].title);
+            parts.push(epgscene.cleanName(list[i].chName || list[i].ch) + ' · ' + list[i].title);
         }
         return parts.join(', ');
     }

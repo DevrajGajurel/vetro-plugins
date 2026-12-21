@@ -104,8 +104,8 @@
       "description": "TV guide reminders on Samsung TVs: pick programmes from an XMLTV guide and get a notice through Notification Center before they start.",
       "permissions": [],
       "url": "dist/epg-alerts-0.5.15.vplugin",
-      "sha256": "de99e2917000698f48e65979afdb7ab9f4dc9278ec91cd4b54dabd3b0745ed4c",
-      "size": 173603
+      "sha256": "7193cb1f464833d8377515ba42dd8418caf34c85315e8d72d97d06d610899c94",
+      "size": 173930
     },
     {
       "id": "home-assistant",

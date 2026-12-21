@@ -9,11 +9,11 @@
 No permissions (`permissions: []`), no `exec`, no downloaded code. The Shard talks to Notification Center on the TV
 (`127.0.0.1:8099`) and downloads one XMLTV guide from the source chosen in the panel: `open-epg.com`,
 `iptv-epg.org` or `epg.lat` (the guides used by default list Portuguese channels). Channel logos are image addresses
-from `raw.githubusercontent.com` (tv-logo/tv-logos) and, in the text banner, from the programme's
-`<icon src>` in the guide, which can point to any host; Notification Center fetches them. A custom
+from `raw.githubusercontent.com` (tv-logo/tv-logos) and, in the text banner, from the channel's
+`<icon src>` in the guide, an `http` or `https` address on any host; Notification Center fetches them. A custom
 `feed.url` may redirect only on its own host.
 
-The drawn scenes need Notification Center 0.37 or later. With an older one, or when it refuses a scene,
+The drawn scenes need Notification Center 0.37 or later. With an older one, or when it refuses a scene (a 4xx or `status: failed`),
 the reminder goes out as a text banner.
 
 ## 0.5.15 (2026-12-14)

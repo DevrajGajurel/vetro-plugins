@@ -34,7 +34,8 @@ test('/api/last is public and never carries config', async () => {
   assert.equal(last.config, undefined);
 });
 
-test('a scene the hub refuses goes out again as a text banner', async () => {
+for (const [name, status, body] of [['with a 400', 400, ''], ['with status failed', 200, '{"status":"failed"}']]) {
+test('a scene the hub refuses ' + name + ' goes out again as a text banner', async () => {
   const http = require('node:http');
   const { EventEmitter } = require('node:events');
   const original = http.request;
@@ -44,13 +45,15 @@ test('a scene the hub refuses goes out again as a text banner', async () => {
     req.setTimeout = () => {};
     req.destroy = () => {};
     req.write = text => sent.push(JSON.parse(text));
-    req.end = () => {
+    req.end = () => setImmediate(() => {
       const res = new EventEmitter();
-      res.statusCode = sent.length === 1 ? 400 : 200;
+      res.statusCode = sent.length === 1 ? status : 200;
       res.resume = () => {};
+      res.setEncoding = () => {};
       onResponse(res);
+      if (sent.length === 1 && body) res.emit('data', body);
       res.emit('end');
-    };
+    });
     return req;
   };
   try {
@@ -58,6 +61,9 @@ test('a scene the hub refuses goes out again as a text banner', async () => {
     await new Promise(resolve => {
       shard.route({ method: 'POST', url: '/plugins/epg-alerts/api/test', headers: {}, on() {} }, { writeHead() {}, end: resolve }, 'test');
     });
+    // Through the queue: not at once, but after the gap between two sends.
+    assert.equal(sent.length, 1);
+    for (let i = 0; i < 60 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 50));
     assert.equal(sent.length, 2);
     assert.ok(sent[0].scene);
     assert.equal(sent[1].scene, undefined);
@@ -67,3 +73,4 @@ test('a scene the hub refuses goes out again as a text banner', async () => {
     http.request = original;
   }
 });
+}
