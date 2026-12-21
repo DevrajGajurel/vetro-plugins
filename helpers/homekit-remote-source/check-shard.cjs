@@ -167,7 +167,8 @@ async function validate(helper) {
         const readPower = async () => (await client.getCharacteristics([activePath])).characteristics[0].value;
         assert.equal(active.value, 1);
         assert.equal(await readPower(), 1);
-        const powerObserver = new HttpClient(config.username, '127.0.0.1', first.port, auth);
+        const powerObserver = new HttpClient(config.username, '127.0.0.1', first.port, auth,
+            {usePersistentConnections: true, subscriptionsUseSameConnection: true});
         try {
             await powerObserver.subscribeCharacteristics([activePath]);
             for (const [nativeState, expected] of [[4, 0], [2, 1]]) {
@@ -176,6 +177,14 @@ async function validate(helper) {
                 const [notice] = await event;
                 assert(notice.characteristics.some(item => item.iid === active.iid && item.value === expected));
                 assert.equal(await readPower(), expected);
+                if (expected === 0) {
+                    const correction = once(powerObserver, 'event', {signal: AbortSignal.timeout(5000)});
+                    const controls = receivedControls.length;
+                    await powerObserver.setCharacteristics({[activePath]: 1});
+                    const [reported] = await correction;
+                    assert(reported.characteristics.some(item => item.iid === active.iid && item.value === 0));
+                    assert.equal(receivedControls.length, controls);
+                }
             }
         } finally {
             await powerObserver.close();

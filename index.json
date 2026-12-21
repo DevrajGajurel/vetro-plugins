@@ -120,8 +120,8 @@
         "exec"
       ],
       "url": "dist/homekit-tv-remote-0.2.4.vplugin",
-      "sha256": "517c0c14f6c00cf752fb16528cad2f37e936e46091ef4423bba8ebd1c38ed6fd",
-      "size": 22621
+      "sha256": "58e0cf5a597e042867be126dc23ed307efd7074dbb231574f9dbf277a6c02832",
+      "size": 23292
     },
     {
       "id": "keyboard",

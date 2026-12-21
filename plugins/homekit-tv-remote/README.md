@@ -5,8 +5,10 @@ HomeKit TV Remote is a community Shard for controlling a Samsung TV from Apple H
 ## Setup and compatibility
 
 1. Use Vetro **0.7.5 or later** with TV-side Node.js **18.18.2 or later**. Enable the Shard. The dashboard-wide **Require pairing** setting can stay off.
-2. Open **HomeKit TV Remote** in Vetro’s Shards panel. The QR appears on that screen. With **Require pairing** off, any browser that can open the dashboard can see the unpaired QR in the Shard panel. With **Require pairing** on, the panel requires an active Vetro sign-in.
+2. Open **HomeKit TV Remote** in Vetro’s Shards panel. The QR appears on that screen. With **Require pairing** off, anyone who can reach the dashboard can access the QR and the HomeKit PIN encoded in it until the accessory is paired. With **Require pairing** on, the panel requires an active Vetro sign-in.
 3. Scan the QR from Apple Home. The Shard generates a PIN per installation and stops serving the QR once paired.
+
+Whoever pairs first retains HomeKit control, even if you later turn on Vetro’s **Require pairing**. To reset HomeKit access, disable and remove the Shard in Vetro. Removal deletes its `config.json`, including the accessory identity, pairings, and saved settings. Reinstall it, enable it, and pair the new accessory from Apple Home.
 
 Use the pencil next to **Accessory name** at the top of the panel to change the name advertised to Apple Home. The default is **Samsung TV**. Leave the field blank to restore it. The setting accepts up to 48 UTF-8 bytes. Switch the Shard off and back on to apply the name. Pairing data and the model label **Samsung TV Remote (community Shard)** are preserved. Apple Home may continue to show a name set in the Home app.
 
@@ -17,7 +19,7 @@ The wrapper loads Vetro’s internal `auth.js` from the directory of the Shard h
 - The helper runs inside the Vetro process without a sandbox, with whatever privileges Vetro has, potentially including root. The Shard also requests `exec` permission for TV commands.
 - Anyone with control access in the Apple Home where the TV is paired can turn the TV off and change its input.
 - The helper listens on a TCP port bound to `0.0.0.0` and announces the accessory over IPv4 mDNS. On first start it downloads the versioned helper over HTTPS from `raw.githubusercontent.com`. It verifies the pinned SHA-256 before caching or loading the file. There is no telemetry.
-- Fixed allowlisted `/usr/bin/input_keyevent` commands send navigation and playback keys. Read-only mute and audio-output checks use `buxton2ctl`, `vconftool`, `sed`, and `head`. Power status reads the Tizen deviced key memory/pm/state through buxton2ctl and sends changes to subscribed Apple Home clients while the Shard can run. The helper uses Vetro’s loopback control and input routes for Home, audio, source selection, and power off.
+- Fixed allowlisted `/usr/bin/input_keyevent` commands send navigation and playback keys. While at least one Apple Home client or hub subscribes to power status, the Shard polls once per second by running `/usr/bin/buxton2ctl get memory memory/pm/state` as root through Vetro. Mute subscriptions poll every two seconds using root reads with `buxton2ctl`, `vconftool`, `sed`, and `head`. Polling continues while a subscribed hub stays connected. The helper uses Vetro’s loopback control and input routes for Home, audio, source selection, and power off.
 - Optional Sonos Arc mute control uses the receiver’s local RenderingControl service when a `sonosAddress` is set in the Shard configuration. There is no UI for setting that address. The Sonos control path has simulated test coverage and has yet to be tested with real Sonos hardware.
 
 ## Hardware validation
@@ -28,10 +30,10 @@ The 0.2.3 local build was tested on the same QN80F with **Require pairing** off.
 
 ## Storage and build
 
-Vetro’s private Shard config stores the per-installation PIN, accessory identity, and Apple Home pairing data. The cached helper is stored in the Shard directory. Disabling the Shard stops the HomeKit server and mDNS responder.
+Vetro’s private Shard config stores the per-installation PIN, accessory identity, and Apple Home pairing data. Writable HomeKit settings are stored under `homekitSettings`. These settings cover input names, configured state and visibility, and the TV speaker’s Active setting. The cached helper is stored in the Shard directory. Disabling the Shard stops the HomeKit server and mDNS responder.
 
 The helper source and locked dependencies live in `helpers/homekit-remote-source/`. The downloaded file and executable are the same uncompressed file, `homekit-remote-0.2.4.cjs`. Download and executable SHA-256:
 
-    5b3d4ce75b1ee15fed453b17ec9f3fcc0e07971153e0459238371ba7d46def27
+    cce272896c333f7cb72c6e688f65b2ad8e4090d8a2716f092c6da7782961121b
 
 The catalog’s `scripts/check-helpers.sh` rebuilds it byte for byte on Node.js 18.18.2 using the locked toolchain and verifies the digest.

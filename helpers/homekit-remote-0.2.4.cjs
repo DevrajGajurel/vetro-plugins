@@ -18193,6 +18193,7 @@ module.exports = function(ctx, {
         const response = { aid, iid, status: HAPStatus.SUCCESS };
         const item = aid === 1 && characteristics.get(iid);
         if (!item) return { ...response, status: HAPStatus.RESOURCE_DOES_NOT_EXIST };
+        let confirmedPower;
         if (ev !== void 0 && (typeof ev !== "boolean" || !item.perms.includes("ev"))) {
           return { ...response, status: HAPStatus.NOTIFICATION_NOT_SUPPORTED };
         }
@@ -18216,7 +18217,6 @@ module.exports = function(ctx, {
             if (r === true) response.value = value;
           } else {
             if (iid === 2 && value === true) return response;
-            if (iid === powerKey && value === 1) return response;
             const isVolume = iid === volumeSelector;
             const isMute = iid === muteKey;
             const isSource = iid === 13;
@@ -18225,7 +18225,7 @@ module.exports = function(ctx, {
               return { ...response, status: HAPStatus.NOT_ALLOWED_IN_CURRENT_STATE };
             }
             const key = (isVolume ? volumeKeys : keys).get(value);
-            const valid = isMute ? [true, false, 0, 1].includes(value) : isSource ? sourceTypes.has(value) : isPower ? value === 0 : Boolean(key);
+            const valid = isMute ? [true, false, 0, 1].includes(value) : isSource ? sourceTypes.has(value) : isPower ? value === 0 || value === 1 : Boolean(key);
             if (!valid) {
               return { ...response, status: HAPStatus.INVALID_VALUE_IN_REQUEST };
             }
@@ -18238,6 +18238,8 @@ module.exports = function(ctx, {
               } else if (isSource) {
                 writes2.source++;
                 await setSource(value);
+              } else if (isPower && value === 1) {
+                confirmedPower = await readPower();
               } else if (isPower) {
                 writes2.powerOff++;
                 await sendVetroKey("XF86PowerOff");
@@ -18257,13 +18259,14 @@ module.exports = function(ctx, {
             } finally {
               sending = false;
             }
-            if (r === true) response.value = isMute ? Boolean(value) : value;
+            if (r === true) response.value = confirmedPower ?? (isMute ? Boolean(value) : value);
           }
         }
         if (ev === true) connection.enableEventNotifications(aid, iid);
         if (ev === false) connection.disableEventNotifications(aid, iid);
         if (iid === muteKey && ev !== void 0) muteSubscription(connection, ev);
         if (iid === powerKey && ev !== void 0) powerSubscription(connection, ev);
+        if (confirmedPower !== void 0) server?.sendEventNotifications(aid, iid, confirmedPower);
         return response;
       })).then((results) => callback(void 0, { characteristics: results }), () => callback(invalidRequest));
     });

@@ -280,6 +280,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                 const response = {aid, iid, status: HAPStatus.SUCCESS};
                 const item = aid === 1 && characteristics.get(iid);
                 if (!item) return {...response, status: HAPStatus.RESOURCE_DOES_NOT_EXIST};
+                let confirmedPower;
                 if (ev !== undefined && (typeof ev !== 'boolean' || !item.perms.includes('ev'))) {
                     return {...response, status: HAPStatus.NOTIFICATION_NOT_SUPPORTED};
                 }
@@ -303,7 +304,6 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                         if (r === true) response.value = value;
                     } else {
                         if (iid === 2 && value === true) return response;
-                        if (iid === powerKey && value === 1) return response;
                         const isVolume = iid === volumeSelector;
                         const isMute = iid === muteKey;
                         const isSource = iid === 13;
@@ -313,7 +313,7 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                         }
                         const key = (isVolume ? volumeKeys : keys).get(value);
                         const valid = isMute ? [true, false, 0, 1].includes(value) :
-                            isSource ? sourceTypes.has(value) : isPower ? value === 0 : Boolean(key);
+                            isSource ? sourceTypes.has(value) : isPower ? value === 0 || value === 1 : Boolean(key);
                         if (!valid) {
                             return {...response, status: HAPStatus.INVALID_VALUE_IN_REQUEST};
                         }
@@ -326,6 +326,8 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                             } else if (isSource) {
                                 writes.source++;
                                 await setSource(value);
+                            } else if (isPower && value === 1) {
+                                confirmedPower = await readPower();
                             } else if (isPower) {
                                 writes.powerOff++;
                                 await sendVetroKey('XF86PowerOff');
@@ -345,13 +347,14 @@ module.exports = function (ctx, {listenHost = '0.0.0.0', advertise = true, acces
                         } finally {
                             sending = false;
                         }
-                        if (r === true) response.value = isMute ? Boolean(value) : value;
+                        if (r === true) response.value = confirmedPower ?? (isMute ? Boolean(value) : value);
                     }
                 }
                 if (ev === true) connection.enableEventNotifications(aid, iid);
                 if (ev === false) connection.disableEventNotifications(aid, iid);
                 if (iid === muteKey && ev !== undefined) muteSubscription(connection, ev);
                 if (iid === powerKey && ev !== undefined) powerSubscription(connection, ev);
+                if (confirmedPower !== undefined) server?.sendEventNotifications(aid, iid, confirmedPower);
                 return response;
             })).then(results => callback(undefined, {characteristics: results}), () => callback(invalidRequest));
         });

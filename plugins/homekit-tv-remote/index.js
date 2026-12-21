@@ -6,7 +6,7 @@ var path = require('path');
 var helper = {
     name: 'homekit-remote-0.2.4.cjs',
     url: 'https://raw.githubusercontent.com/andrearicci93/vetro-plugins/main/helpers/homekit-remote-0.2.4.cjs',
-    sha256: '5b3d4ce75b1ee15fed453b17ec9f3fcc0e07971153e0459238371ba7d46def27'
+    sha256: 'cce272896c333f7cb72c6e688f65b2ad8e4090d8a2716f092c6da7782961121b'
 };
 var maxBytes = 1024 * 1024;
 var panelRoute = /^\/plugins\/homekit-tv-remote\/s\/([0-9a-f]{32})\/api\/(?:ui|accessory-name)$/;
@@ -64,7 +64,7 @@ var panel = '<style>:root{color-scheme:dark;--bg:#080f23;--surface:#101c35;--rai
     'function read(response){return response.json().then(function(result){' +
     'if(!response.ok)throw Error(result.error||"Open the Shard again from Vetro.");return result;});}' +
     'function refresh(){fetch("accessory-name").then(read).then(function(result){' +
-    'show(result,false);setTimeout(refresh,2500);' +
+    'show(result,false);if(!result.paired)setTimeout(refresh,2500);' +
     '}).catch(function(error){loaded=false;qr.hidden=true;qr.removeAttribute("src");editor.hidden=true;' +
     'edit.setAttribute("aria-expanded","false");input.disabled=true;edit.disabled=true;save.disabled=true;' +
     'pairing.textContent=error.message;});}' +
